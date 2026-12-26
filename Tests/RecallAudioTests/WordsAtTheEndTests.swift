@@ -1,3 +1,4 @@
+import FluidAudio
 import Foundation
 import Testing
 
@@ -18,18 +19,31 @@ import Testing
         private(set) var given: [[Float]] = []
         private let answer: [TimedWord]?
         private let length: TimeInterval
+        private let sureness: [Float]
 
-        init(_ answer: [TimedWord]?, length: TimeInterval = 30) {
+        init(
+            _ answer: [TimedWord]?,
+            length: TimeInterval = 30,
+            sureness: [Float] = [0.9, 0.9]
+        ) {
             self.answer = answer
             self.length = length
+            self.sureness = sureness
         }
 
-        func read(_ samples: [Float]) throws -> [TimedWord] {
+        func read(_ samples: [Float]) throws -> [WordsAtTheEnd.Heard] {
             given.append(samples)
             guard let answer else { throw CocoaError(.fileReadUnknown) }
             let offset = length - Double(samples.count) / TestAudio.rate
             return answer.map {
-                TimedWord(text: $0.text, start: $0.start - offset, end: $0.end - offset)
+                WordsAtTheEnd.Heard(
+                    word: TimedWord(
+                        text: $0.text,
+                        start: $0.start - offset,
+                        end: $0.end - offset
+                    ),
+                    sureness: sureness
+                )
             }
         }
     }
@@ -131,6 +145,40 @@ import Testing
         )
     }
 
+    @Test func aRepeatedLastWordIsNotDoubled() async {
+        let early = [
+            TimedWord(text: "No", start: 26.81, end: 26.95),
+            TimedWord(text: "no,", start: 27.11, end: 27.25),
+        ]
+        let thanks = TimedWord(text: "thanks.", start: 27.8, end: 28.3)
+        let again = [
+            TimedWord(text: "No", start: 27, end: 27.2),
+            TimedWord(text: "no,", start: 27.3, end: 27.5),
+            thanks,
+        ]
+
+        let words = await result(early, speechAtTheEnd, Reader(again))
+
+        #expect(isSame(words, early + [thanks]))
+    }
+
+    @Test func wordsTheModelIsNotSureOfAreNotAdded() async {
+        let unsure = Reader(known + missing, sureness: [0.9, 0.4])
+        let sure = Reader(known + missing, sureness: [0.9, 0.6])
+
+        #expect(await result(known, speechAtTheEnd, unsure) == known)
+        #expect(isSame(await result(known, speechAtTheEnd, sure), known + missing))
+    }
+
+    @Test func aSingleTokenIsNotAdded() async {
+        let one = Array(missing.prefix(1))
+
+        #expect(await result(known, speechAtTheEnd, Reader(known + one, sureness: [1])) == known)
+        #expect(
+            isSame(await result(known, speechAtTheEnd, Reader(known + one)), known + one)
+        )
+    }
+
     @Test func aWordBeforeTheEndOfTheLastKnownOneIsNotAdded() async {
         let twice = known + [TimedWord(text: "there.", start: 24.9, end: 25.2)] + missing
 
@@ -160,5 +208,44 @@ import Testing
     @Test func aSecondReadThatFailsOrHearsNothingKeepsTheWords() async {
         #expect(await result(known, speechAtTheEnd, Reader(nil)) == known)
         #expect(await result(known, speechAtTheEnd, Reader([])) == known)
+    }
+
+    @Test func theEngineReadsTheEndAgain() async throws {
+        let first = [token("\u{2581}over", 24, 24.4), token("\u{2581}there", 24.5, 25)]
+        let end = [token("\u{2581}ca", 27.9, 28.2), token("stle", 28.2, 28.5)]
+        let unsure = end.map { token($0.token, $0.startTime, $0.endTime, 0.3) }
+        let samples = speechAtTheEnd
+
+        for (added, text) in [(end, ["over there", "castle"]), (unsure, ["over there"])] {
+            let segments = try await ParakeetEngine.segments(of: samples) { part in
+                let offset = Double(samples.count - part.count) / TestAudio.rate
+                let tokens = part.count == samples.count ? first : first + added
+                return ASRResult(
+                    text: "",
+                    confidence: 1,
+                    duration: Double(part.count) / TestAudio.rate,
+                    processingTime: 0,
+                    tokenTimings: tokens.map {
+                        token(
+                            $0.token,
+                            $0.startTime - offset,
+                            $0.endTime - offset,
+                            $0.confidence
+                        )
+                    }
+                )
+            }
+
+            #expect(segments.map(\.text) == text)
+        }
+    }
+
+    private func token(
+        _ text: String,
+        _ start: TimeInterval,
+        _ end: TimeInterval,
+        _ confidence: Float = 0.9
+    ) -> TokenTiming {
+        TokenTiming(token: text, tokenId: 1, startTime: start, endTime: end, confidence: confidence)
     }
 }

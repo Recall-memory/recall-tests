@@ -1,13 +1,20 @@
 import Foundation
 
 enum WordsAtTheEnd {
-    typealias Read = (_ samples: [Float]) async throws -> [TimedWord]
+    struct Heard: Equatable, Sendable {
+        var word: TimedWord
+        var sureness: [Float]
+    }
+
+    typealias Read = (_ samples: [Float]) async throws -> [Heard]
 
     static let readAtOnce: TimeInterval = 15
     static let secondRead: TimeInterval = 14.8
     static let restOfAWord: TimeInterval = 0.3
     static let leastSound: TimeInterval = 0.15
     static let sameMoment: TimeInterval = 0.5
+    static let leastTokens = 2
+    static let leastSureness: Float = 0.7
 
     private static let rate = Double(AudioChunk.transcriptionSampleRate)
 
@@ -26,29 +33,40 @@ enum WordsAtTheEnd {
         let offset = Double(samples.count - end.count) / rate
         guard let again = try? await read(end) else { return words }
         let moved = again.map {
-            TimedWord(text: $0.text, start: $0.start + offset, end: $0.end + offset)
+            Heard(
+                word: TimedWord(
+                    text: $0.word.text,
+                    start: $0.word.start + offset,
+                    end: $0.word.end + offset
+                ),
+                sureness: $0.sureness
+            )
         }
-        return words
-            + following(last, in: moved, from: offset).filter {
-                $0.start >= last.end && loud.seconds(from: $0.start, to: $0.end + restOfAWord) > 0
-            }
+        let added = following(last, in: moved, from: offset).filter {
+            $0.word.start >= last.end
+                && loud.seconds(from: $0.word.start, to: $0.word.end + restOfAWord) > 0
+        }
+        return isSure(added) ? words + added.map(\.word) : words
     }
 
     private static func following(
         _ last: TimedWord,
-        in again: [TimedWord],
+        in again: [Heard],
         from offset: TimeInterval
-    ) -> ArraySlice<TimedWord> {
+    ) -> ArraySlice<Heard> {
         guard last.end > offset else { return again[...] }
         let known = plain(last.text)
-        let same = again.indices.filter {
-            abs(again[$0].start - last.start) <= sameMoment && plain(again[$0].text) == known
+        let latest = again.lastIndex {
+            abs($0.word.start - last.start) <= sameMoment && plain($0.word.text) == known
         }
-        let closest = same.min {
-            abs(again[$0].start - last.start) < abs(again[$1].start - last.start)
-        }
-        guard let closest else { return [] }
-        return again[(closest + 1)...]
+        guard let latest else { return [] }
+        return again[(latest + 1)...]
+    }
+
+    private static func isSure(_ added: [Heard]) -> Bool {
+        let sureness = added.flatMap(\.sureness)
+        guard sureness.count >= leastTokens else { return false }
+        return sureness.reduce(0, +) / Float(sureness.count) >= leastSureness
     }
 
     private static func plain(_ text: String) -> String {

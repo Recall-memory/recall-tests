@@ -43,26 +43,50 @@ public actor ParakeetEngine: TranscriptionEngine {
         let manager = try await loadedManager()
         guard samples.count >= Self.minimumSamples else { return [] }
 
-        let (words, result) = try await Self.read(samples, with: manager)
+        return try await Self.segments(of: samples) { try await Self.read($0, with: manager) }
+    }
+
+    static func segments(
+        of samples: [Float],
+        read: (_ samples: [Float]) async throws -> ASRResult
+    ) async throws -> [TranscriptSegment] {
+        let result = try await read(samples)
+        let words = buildWordTimings(from: result.tokenTimings ?? []).map(timed)
         if words.isEmpty && !result.text.isEmpty {
             return [TranscriptSegment(start: 0, end: result.duration, text: result.text)]
         }
         let whole = await WordsAtTheEnd.adding(to: words, of: samples) {
-            try await Self.read($0, with: manager).words
+            heard(in: try await read($0).tokenTimings ?? [])
         }
         return TranscriptSegmentBuilder.segments(from: whole)
+    }
+
+    private static func heard(in tokens: [TokenTiming]) -> [WordsAtTheEnd.Heard] {
+        var parts: [[TokenTiming]] = []
+        for token in tokens where !["", "<blank>", "<pad>"].contains(token.token) {
+            if parts.isEmpty || isWordBoundary(token.token) {
+                parts.append([token])
+            } else {
+                parts[parts.count - 1].append(token)
+            }
+        }
+        return parts.flatMap { part in
+            buildWordTimings(from: part).map {
+                WordsAtTheEnd.Heard(word: timed($0), sureness: part.map(\.confidence))
+            }
+        }
+    }
+
+    private static func timed(_ word: WordTiming) -> TimedWord {
+        TimedWord(text: word.word, start: word.startTime, end: word.endTime)
     }
 
     private static func read(
         _ samples: [Float],
         with manager: AsrManager
-    ) async throws -> (words: [TimedWord], result: ASRResult) {
+    ) async throws -> ASRResult {
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-        let result = try await manager.transcribe(samples, decoderState: &state)
-        let words = buildWordTimings(from: result.tokenTimings ?? []).map {
-            TimedWord(text: $0.word, start: $0.startTime, end: $0.endTime)
-        }
-        return (words, result)
+        return try await manager.transcribe(samples, decoderState: &state)
     }
 
     private func loadedManager() async throws -> AsrManager {
