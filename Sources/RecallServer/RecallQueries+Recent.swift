@@ -5,7 +5,11 @@ extension RecallQueries {
     static let onScreenSpanLimit: TimeInterval = 86_400
 
     public func recentActivityNote(_ parameters: QueryParameters) throws -> String {
-        let windows = try recentActivity(parameters).windows
+        try underCurrentRules { try $0.builtRecentActivityNote(parameters) }
+    }
+
+    private func builtRecentActivityNote(_ parameters: QueryParameters) throws -> String {
+        let windows = try builtRecentActivity(parameters).windows
         let range = try parameters.timeRange(defaultSpan: Self.recentActivitySpan)
         var onScreen: [DayRecap.WindowKey: TimeInterval]?
         if range.until.timeIntervalSince(range.since) <= Self.onScreenSpanLimit {

@@ -1,4 +1,5 @@
 import Foundation
+import RecallKit
 import RecallStorage
 import Testing
 
@@ -6,16 +7,29 @@ import Testing
 
 @Test func theDeletePreviewSaysOlderCopiesGoToo() {
     #expect(
-        DeleteCommand.preview(span: "15 minutes") == """
+        DeleteCommand.preview(minutes: 15) == """
             This deletes everything Recall saved in the last 15 minutes, including pins.
             A page already open when that time began is kept, unless it changed since then.
-            If it changed, its older pins and very similar copies go too.
+            If it changed, its older pins and very similar pages from just before go too.
             While Recall is running, Delete Recent in its menu can remove that page too.
+            Older pages can still show some of the same text. To delete those too, use a longer \
+            --last. It also deletes everything newer.
             Recall also deletes any copies of your history it made on this Mac before an upgrade, \
             no matter how old they are.
             It cannot be undone. Run again with --yes to delete.
             """
     )
+}
+
+@Test func theDeletePreviewOffersALongerTimeOnlyWhereThereIsOne() throws {
+    let longest = try #require(RecentDuration.minutes(from: "7d"))
+    for minutes in [1, 60, RecentDuration.minutesPerDay, longest - 1] {
+        #expect(DeleteCommand.preview(minutes: minutes).contains("use a longer --last."))
+    }
+    let text = DeleteCommand.preview(minutes: longest)
+    #expect(text.contains("the last 7 days, including pins."))
+    #expect(text.contains("Older pages can still show some of the same text.\n"))
+    #expect(!text.contains("longer --last"))
 }
 
 @Test func deletingFromAnEmptiedHistoryLeavesItsLastCopies() throws {

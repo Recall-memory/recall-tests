@@ -30,11 +30,16 @@ public final class MomentStore: @unchecked Sendable {
         if isAllowed: () -> Bool,
         _ write: () throws -> Result
     ) throws -> Result {
-        try database.inWriteScope {
-            guard isAllowed() else { throw CancellationError() }
-            let result = try write()
-            guard isAllowed() else { throw CancellationError() }
-            return result
+        do {
+            return try database.inWriteScope {
+                guard isAllowed() else { throw CancellationError() }
+                let result = try write()
+                guard isAllowed() else { throw CancellationError() }
+                return result
+            }
+        } catch {
+            database.failedSaves.note(error)
+            throw error
         }
     }
 

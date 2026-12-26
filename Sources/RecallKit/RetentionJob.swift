@@ -3,13 +3,15 @@ import RecallCore
 import RecallStorage
 
 public struct RetentionJob: Sendable {
-    private let database: RecallDatabase
-    private let mediaFolder: MediaFolder
-    private let policy: RetentionPolicy
+    let database: RecallDatabase
+    let mediaFolder: MediaFolder
+    var policy: RetentionPolicy
+    var keepsDatabaseCopies = false
     private let mediaFiles: LazyMediaFiles?
     private let freeSpace: @Sendable (URL) -> Int64?
     private let lastCleanup: CleanupMark?
-    private let onRemoval: @Sendable () -> Void
+    let onRemoval: @Sendable () -> Void
+    var beforeDeleting: @Sendable (DeletionStep) throws -> Void = { _ in }
 
     public init(
         database: RecallDatabase,
@@ -118,6 +120,24 @@ public struct RetentionJob: Sendable {
         keepsMedia: Bool = false,
         stopsWhenHeld: Bool = false
     ) throws -> RetentionReport {
+        do {
+            return try clean(
+                now: now,
+                dryRun: dryRun,
+                keepsMedia: keepsMedia,
+                stopsWhenHeld: stopsWhenHeld
+            )
+        } catch  where Self.isDiskFull(error) && !dryRun && !keepsMedia {
+            return try cleanFullDisk(now: now, stopsWhenHeld: stopsWhenHeld, after: error)
+        }
+    }
+
+    func clean(
+        now: Date,
+        dryRun: Bool = false,
+        keepsMedia: Bool = false,
+        stopsWhenHeld: Bool = false
+    ) throws -> RetentionReport {
         let directory = mediaFolder.dataDirectory
         var isHeld = false
         func holds() -> Bool {
@@ -133,12 +153,15 @@ public struct RetentionJob: Sendable {
         let expiring = local.expiring
         let witnesses = Set(expiring.flatMap(\.files))
         var copyFiles: [String] = []
+        var note: DriveForgetList.Note?
+        defer { note.map { DriveForgetList.discard($0, unlessGoneFrom: database) } }
         let copyTextCutoff = now.addingTimeInterval(
             -OwnWindowReview.copyLife(textDays: policy.textDays)
         )
         var oldText = RetentionReport(policy: policy, dryRun: false)
         let keepsAged = holds()
         if !dryRun, let textCutoff, !keepsAged {
+            try beforeDeleting(.oldText)
             try deleteOldText(before: textCutoff, copiesBefore: copyTextCutoff, into: &oldText)
         }
         var report = try database.inTransaction {
@@ -163,6 +186,7 @@ public struct RetentionJob: Sendable {
                 }
                 return report
             }
+            try beforeDeleting(.everythingOld)
             var report = RetentionReport(policy: policy, dryRun: false)
             report.textRecords = oldText.textRecords
             if !keepsMedia, !keepsAged {
@@ -188,6 +212,7 @@ public struct RetentionJob: Sendable {
                 copyFiles += expired.videoSegments.map(\.file)
             }
             if report.textRecords > 0 { try database.markPurgePending() }
+            note = try? DriveForgetList.prepare(copyFiles, in: directory)
             return report
         }
         if !dryRun,
@@ -233,11 +258,8 @@ public struct RetentionJob: Sendable {
             report.noteDriveCopies(in: directory)
             return report
         }
-        do {
-            try DriveForgetList.addIfEnabled(copyFiles, in: directory)
-        } catch {
-            report.fileErrors.append("copies on Google Drive: \(error)")
-        }
+        report.fileErrors += DriveForgetList.queue(copyFiles, noted: note, in: directory).errors
+        note = nil
         deleteFiles(of: &report)
         report.videoSegments += oldText.videoSegments
         report.frames += oldText.frames
@@ -260,7 +282,7 @@ public struct RetentionJob: Sendable {
         sweepLeftovers(now: now, into: &report)
         let copies = report.backups
         report.backups = []
-        for name in copies where !holds() {
+        for name in copies where !holds() && !keepsDatabaseCopies {
             report.backups.append(name)
             do {
                 try DatabaseUpgrade.removeBackup(named: name, in: directory)
@@ -284,18 +306,21 @@ public struct RetentionJob: Sendable {
         copiesBefore copyCutoff: Date,
         into report: inout RetentionReport
     ) throws {
-        let copies = try database.deleteCopiesOfOldText(before: cutoff, copiesBefore: copyCutoff)
+        let directory = mediaFolder.dataDirectory
+        var note: DriveForgetList.Note?
+        defer { note.map { DriveForgetList.discard($0, unlessGoneFrom: database) } }
+        let copies = try database.deleteCopiesOfOldText(
+            before: cutoff,
+            copiesBefore: copyCutoff,
+            beforeCommit: { note = try? DriveForgetList.prepare($0.map(\.file), in: directory) }
+        )
         if copies.records > 0 || !copies.videoSegments.isEmpty { onRemoval() }
         report.videoSegments = copies.videoSegments
         report.frames = copies.frames
-        do {
-            try DriveForgetList.addIfEnabled(
-                copies.videoSegments.map(\.file),
-                in: mediaFolder.dataDirectory
-            )
-        } catch {
-            report.fileErrors.append("copies on Google Drive: \(error)")
-        }
+        report.fileErrors +=
+            DriveForgetList.queue(copies.videoSegments.map(\.file), noted: note, in: directory)
+            .errors
+        note = nil
         deleteFiles(of: &report)
         report.textRecords =
             try copies.records
@@ -393,7 +418,7 @@ public struct RetentionJob: Sendable {
         }
     }
 
-    private func removeFolderIfEmpty(containing file: String) throws {
+    func removeFolderIfEmpty(containing file: String) throws {
         let folder = try mediaFolder.url(for: file).deletingLastPathComponent()
         let contents = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
         if contents?.isEmpty == true {
