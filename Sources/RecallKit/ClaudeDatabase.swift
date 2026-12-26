@@ -28,10 +28,20 @@ extension RecallDatabase {
                 unavailableReason: unavailableReason
             ).search(request)
             let rules = try ConfigFile.load(dataDirectory: directory).claudeHidden
-            if !isInPlace || rules == shared.sharingRules { return answer }
+            guard isInPlace else { throw HistoryMoved() }
+            if rules == shared.sharingRules { return answer }
             shared = shared.hiding(rules)
         }
         throw SharingRulesChanging()
+    }
+}
+
+package struct HistoryMoved: Error, CustomStringConvertible {
+    package init() {}
+
+    package var description: String {
+        "The Recall history this connection opened was moved, replaced or deleted. "
+            + "Restart Recall and any `recall server` you started, then reconnect."
     }
 }
 

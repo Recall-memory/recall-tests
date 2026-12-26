@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallKit
+import RecallStorage
 import Testing
 
 @testable import RecallApp
@@ -71,4 +72,10 @@ import Testing
     #expect(config.server.port == 4040)
     #expect(config.exclusions.recordsPrivateWindows)
     #expect(config.exclusions.recordsUnverifiedBrowserAudio)
+
+    try SettingsFileMark.keep(in: directory)
+    try FileManager.default.removeItem(at: file)
+    let lost = AppDelegate.rollbackServerSetting(in: directory, message: failure)
+    #expect(lost == "\(failure)\n\n\(LostSettings.advice)")
+    #expect(!FileManager.default.fileExists(atPath: file.path))
 }
