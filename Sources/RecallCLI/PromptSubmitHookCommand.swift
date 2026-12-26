@@ -154,7 +154,8 @@ struct PromptSubmitHookCommand: ParsableCommand {
     static func keywordHits(
         _ terms: [String],
         dataDirectory: URL,
-        keyStore: KeyStore = KeychainKeyStore(allowsInteraction: false)
+        keyStore: KeyStore = KeychainKeyStore(allowsInteraction: false),
+        beforeAnswering: () throws -> Void = {}
     ) throws -> [PromptHit] {
         guard
             let database = try RecallDatabase.openForClaude(
@@ -165,7 +166,7 @@ struct PromptSubmitHookCommand: ParsableCommand {
         else {
             return []
         }
-        return try database.moments.search(
+        let hits = try database.moments.search(
             terms.joined(separator: " "),
             limit: maximumHits
         ).map { hit in
@@ -177,5 +178,13 @@ struct PromptSubmitHookCommand: ParsableCommand {
                 snippet: hit.snippet
             )
         }
+        try beforeAnswering()
+        guard
+            database.sharingRules.stillHolds(
+                under: try ConfigFile.load(dataDirectory: dataDirectory).claudeHidden
+            ),
+            database.isInPlace
+        else { return [] }
+        return hits
     }
 }
