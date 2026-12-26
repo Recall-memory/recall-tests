@@ -114,7 +114,9 @@ struct QuitCommand: ParsableCommand {
         }
         print(
             "Asked Recall.app (pid \(app.pid)) to quit, but it is still running after "
-                + "\(Int(wait)) seconds. It may still be saving; run `recall status` to check."
+                + "\(Int(wait)) seconds. It may still be saving or deleting and "
+                + "quit by itself soon, or a message in Recall may need an answer. "
+                + "Run `recall status` to check."
         )
         throw ExitCode.failure
     }

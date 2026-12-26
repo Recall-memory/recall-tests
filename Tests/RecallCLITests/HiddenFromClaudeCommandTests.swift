@@ -1,11 +1,11 @@
 import Foundation
 import RecallCore
-import RecallKit
-import RecallServer
 import RecallStorage
 import Testing
 
 @testable import RecallCLI
+@testable import RecallKit
+@testable import RecallServer
 
 private struct FixedKeyStore: KeyStore, Sendable {
     let key = DatabaseKey.random()
@@ -43,6 +43,11 @@ private struct Recorded {
             )
         }
     }
+
+    func hideBoth() throws {
+        let config = #"{"claudeHiddenBundleIDs":["com.example.Vault","com.apple.Notes"]}"#
+        try Data(config.utf8).write(to: folder.appendingPathComponent(UserSettings.fileName))
+    }
 }
 
 @Test func theSessionStartHookAndMCPLeaveOutHiddenApps() throws {
@@ -58,6 +63,83 @@ private struct Recorded {
 
     #expect(context.contains("Garden"))
     #expect(!context.contains("Vault"))
+}
+
+@Test func theContextCommandsFollowARuleAddedMeanwhile() throws {
+    let recorded = try Recorded()
+    let queries = try #require(
+        try ServerSetup.recordedQueries(
+            dataDirectory: recorded.folder,
+            keyStore: recorded.keyStore
+        )
+    )
+
+    let context = try RecallQueries.$whileAnswering.withValue({ try recorded.hideBoth() }) {
+        try queries.currentContext(QueryParameters([:]))
+    }
+
+    #expect(!context.contains("Garden"))
+    #expect(!context.contains("Vault"))
+}
+
+@Test func theContextCommandsGiveNoNoteWhenTheHistoryIsReplacedMeanwhile() throws {
+    let recorded = try Recorded()
+    let queries = try #require(
+        try ServerSetup.recordedQueries(
+            dataDirectory: recorded.folder,
+            keyStore: recorded.keyStore
+        )
+    )
+
+    let replace: @Sendable () throws -> Void = {
+        let aside = recorded.folder.appendingPathExtension("aside")
+        try FileManager.default.moveItem(at: recorded.folder, to: aside)
+        _ = try RecallDatabase.open(in: recorded.folder, keyStore: recorded.keyStore)
+        try Data("{}".utf8)
+            .write(to: recorded.folder.appendingPathComponent(UserSettings.fileName))
+    }
+
+    #expect(throws: HistoryMoved.self) {
+        try RecallQueries.$whileAnswering.withValue(replace) {
+            try queries.currentContext(QueryParameters([:]))
+        }
+    }
+}
+
+@Test func thePromptSubmitHookSaysNothingWhenARuleIsAddedMeanwhile() throws {
+    let recorded = try Recorded()
+
+    let hits = try PromptSubmitHookCommand.keywordHits(
+        ["ledger"],
+        dataDirectory: recorded.folder,
+        keyStore: recorded.keyStore
+    ) { try recorded.hideBoth() }
+
+    #expect(hits.isEmpty)
+}
+
+@Test func thePromptSubmitHookStillAnswersWhenARecallWindowIsRecordedMeanwhile() throws {
+    let recorded = try Recorded()
+    func noteWindowCopy(through: Int64) throws {
+        let rules = WindowCopyRules(
+            rules: try WindowCopyRules.fingerprint(
+                ConfigFile.load(dataDirectory: recorded.folder)
+            ),
+            row: 5,
+            through: through,
+            newest: UUID()
+        )
+        try JSONEncoder().encode(rules).write(to: WindowCopyRules.url(in: recorded.folder))
+    }
+    try noteWindowCopy(through: 6)
+
+    let hits = try PromptSubmitHookCommand.keywordHits(
+        ["ledger"],
+        dataDirectory: recorded.folder,
+        keyStore: recorded.keyStore
+    ) { try noteWindowCopy(through: 7) }
+
+    #expect(hits.map(\.title) == ["Garden"])
 }
 
 @Test func theSearchPageServerStillShowsHiddenApps() throws {

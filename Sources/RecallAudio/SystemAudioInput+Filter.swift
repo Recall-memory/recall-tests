@@ -117,6 +117,7 @@ extension SystemAudioInput {
             }
             forcedMute = note.forcedMute
             unclearSession = nil
+            refusedSession = nil
             if note.unclearUntil != nil {
                 ledger.dropped(.surveyFailed, held.drop(heardBefore: time))
                 edge.away()
@@ -388,7 +389,9 @@ extension SystemAudioInput {
             self?.ledger.surveys.phase("privacy check")
             self?.countSurvey(session: current) { $0.privacy.attempts += 1 }
             let start = self?.reportsSurveyCounts == true ? self?.now() : nil
+            let approved = self?.meeting.app(for: generation)
             var silence = await silencedApps()
+            self?.noteRefusal(of: approved, among: apps, silence: silence, session: current)
             var unclearUntil: ContinuousClock.Instant?
             if self?.needsAnotherLook(
                 at: silence,
@@ -521,6 +524,18 @@ extension SystemAudioInput {
         lock.withLock { if session == current { unclearSession = current } }
         logSurvey("unreadable window looked up again")
         return true
+    }
+
+    func noteRefusal(
+        of app: ListedApp?,
+        among apps: [ListedApp],
+        silence: AudioSilence,
+        session current: Int
+    ) {
+        guard !meeting.isManual, let app,
+            silence.everything || refusal(of: app, among: apps, silence: silence) != nil
+        else { return }
+        lock.withLock { refusedSession = max(refusedSession ?? current, current) }
     }
 
     private func refusal(

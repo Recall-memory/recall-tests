@@ -78,6 +78,7 @@ public struct MediaArchiver: Sendable {
         let audio = try database.audioSegments.segments(from: .distantPast, to: cutoff)
             .filter { $0.endedAt < cutoff }
             .map(\.file)
+        try DriveForgetList.settle(in: mediaFolder.dataDirectory, with: database)
         let forget = try DriveForgetList.loadPending(in: mediaFolder.dataDirectory)
         let finished = (video + audio).filter { !forget.contains($0) && isOnThisMac($0) }
         guard !finished.isEmpty || !forget.isEmpty else { return ArchiveReport() }
@@ -136,6 +137,9 @@ public struct MediaArchiver: Sendable {
     public func forgetPending(knownTo database: RecallDatabase? = nil) async throws
         -> ArchiveReport
     {
+        if let database {
+            try DriveForgetList.settle(in: mediaFolder.dataDirectory, with: database)
+        }
         let pending = try DriveForgetList.loadPending(in: mediaFolder.dataDirectory)
         guard !pending.isEmpty else { return ArchiveReport() }
         let stored = try await drive.list()
@@ -148,6 +152,7 @@ public struct MediaArchiver: Sendable {
     }
 
     package func deleteEveryCopy(ifAnyBelongsTo database: RecallDatabase) async throws -> Int {
+        try? DriveForgetList.settle(in: mediaFolder.dataDirectory, with: database)
         let copies = try await drive.list().filter { Self.isArchived($0.name) }
         let own = try ownNames(database)
         guard copies.contains(where: { own.contains($0.name) }) else { return 0 }
