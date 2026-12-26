@@ -117,7 +117,8 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .unreadAddress: "url site website incognito excluded trial"
         case .recordMicrophone: "mic voice talk speech transcript mute listening"
         case .systemAudio: "speaker speakers sound music computer meeting"
-        case .meetingNotes: "zoom teams microsoft webex call calls mic microphone transcript"
+        case .meetingNotes:
+            "zoom teams microsoft webex google meet browser browsers apps call calls mic microphone transcript"
         case .browserAudio: "sound chrome safari website"
         case .excludedApps:
             "exclude excluded block blacklist ignore skip leave out private password"

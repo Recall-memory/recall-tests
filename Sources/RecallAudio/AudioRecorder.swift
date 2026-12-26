@@ -25,6 +25,7 @@ public actor AudioRecorder: CaptureSource {
     private var lostClips: Set<AudioSegment.Identity> = []
     private var olderParts: [AudioSegment.Identity: AudioChunk] = [:]
     private var started = false
+    private var hasStarted = false
     private var asleep = false
     private var queue: ChunkQueue?
     private var sleepObserver: SleepWakeObserver?
@@ -40,11 +41,13 @@ public actor AudioRecorder: CaptureSource {
         chunkHandler: (any AudioChunkHandler)? = nil,
         options: AudioRecorderOptions = AudioRecorderOptions(),
         silencedApps: SilencedApps? = nil,
+        silencedAppsInBrowserCall: SilencedInBrowserCall? = nil,
         windowEvents: (any WindowEventWatch)? = nil,
         watchesSleep: Bool = true,
         speechCheck: (any SpeechCheck)? = nil,
         reportsStreamCounts: Bool = false,
         isAway: @escaping @Sendable () -> Bool = { false },
+        refuses: @escaping @Sendable (ContinuousClock.Instant) -> Bool = { _ in false },
         audioEpoch: @escaping @Sendable () -> Int? = { 0 },
         savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
         isPaused: @escaping @Sendable () -> Bool = { false },
@@ -62,6 +65,7 @@ public actor AudioRecorder: CaptureSource {
                 ),
                 .system: SystemAudioInput(
                     silencedApps: silenced,
+                    silencedAppsInBrowserCall: silencedAppsInBrowserCall,
                     source: ScreenCaptureAudioSource(reportsDelivery: reportsStreamCounts),
                     audioEpoch: audioEpoch,
                     savedControl: savedControl,
@@ -75,6 +79,7 @@ public actor AudioRecorder: CaptureSource {
             speechCheck: speechCheck,
             reportsStreamCounts: reportsStreamCounts,
             isAway: isAway,
+            refuses: refuses,
             isMicrophoneOff: isMicrophoneOff,
             savedControl: savedControl
         )
@@ -93,6 +98,7 @@ public actor AudioRecorder: CaptureSource {
         replayCut: ReplayCutRules = .standard,
         busyRetry: BusyRetry = .standard,
         isAway: @escaping @Sendable () -> Bool = { false },
+        refuses: @escaping @Sendable (ContinuousClock.Instant) -> Bool = { _ in false },
         isMicrophoneOff: @escaping @Sendable () -> Bool = { false },
         savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
@@ -134,6 +140,7 @@ public actor AudioRecorder: CaptureSource {
                 },
                 reportsStreamCounts: reportsStreamCounts,
                 isAway: { isAway() || (isMicrophone && isMicrophoneOff()) },
+                refuses: refuses,
                 now: now
             )
         }
@@ -159,7 +166,9 @@ public actor AudioRecorder: CaptureSource {
     package nonisolated func updateMeetingAudio(
         bundleID: String,
         pid: Int32,
-        continuing: Bool = false
+        continuing: Bool = false,
+        includingPrivateWindows: Bool = false,
+        mayWait: Bool = false
     ) -> Bool {
         guard pid > 0, !bundleID.isEmpty, let input = systemInput, !input.meeting.isManual else {
             endMeetingAudio()
@@ -169,12 +178,32 @@ public actor AudioRecorder: CaptureSource {
         guard
             input.meeting.renew(
                 ListedApp(processID: pid, bundleID: bundleID),
-                continuing: continuing
+                continuing: continuing,
+                includingPrivateWindows: includingPrivateWindows,
+                mayWait: mayWait
             )
         else { return false }
         if previous != input.meeting.generation, !input.meeting.isEnding { input.discardHeld() }
         Task { await self.reconcileMeetingAudio() }
         return true
+    }
+
+    package static let longestUnclearCall: Duration = .seconds(5)
+
+    package nonisolated func waitUnclearMeeting(bundleID: String, pid: Int32) -> Bool {
+        guard let input = systemInput,
+            input.meeting.waitUnclear(ListedApp(processID: pid, bundleID: bundleID))
+        else { return false }
+        Task { await self.reconcileMeetingAudio() }
+        return true
+    }
+
+    package nonisolated func refuseMeetingWait() {
+        systemInput?.meeting.refuseWait()
+    }
+
+    package nonisolated func isMeetingBlocked(pid: Int32) -> Bool {
+        systemInput?.meeting.isBlocked(pid) == true
     }
 
     package nonisolated func endMeetingAudio() {
@@ -238,6 +267,7 @@ public actor AudioRecorder: CaptureSource {
         saver.rememberClipsFromBefore()
         queue = ChunkQueue(handler: chunkHandler)
         started = true
+        hasStarted = true
         asleep = false
         startCount += 1
         if watchesSleep {
@@ -317,7 +347,7 @@ public actor AudioRecorder: CaptureSource {
     public func apply(_ state: RecordingState) async {
         self.state = state
         if state.paused { saveGate.discardSaves() }
-        looksForUnknownFiles = state.paused && pausedSpeech == nil && started
+        looksForUnknownFiles = state.paused && pausedSpeech == nil && hasStarted
         pausedSpeech = state.paused ? pausedSpeech ?? saver.recentClips.pausedSpeech() : nil
         systemInput?.applyManualMode(state.recordsSystemAudio)
         if state.paused, manualDrain != nil { systemInput?.meeting.useManual(false) }

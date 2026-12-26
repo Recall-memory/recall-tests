@@ -111,7 +111,7 @@ struct MeetingNotesPage: View {
             .textFieldStyle(.plain)
             .font(.largeTitle.bold())
             .accessibilityLabel("Meeting title")
-            Text("\(model.app.displayName)  ·  \(model.range.shown())")
+            Text("\(model.appName)  ·  \(model.range.shown())")
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
             HStack(alignment: .firstTextBaseline, spacing: 12) {

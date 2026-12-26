@@ -38,6 +38,8 @@ nonisolated struct MeetingInviteEvent: Sendable {
             return host == "webex.com" || host.hasSuffix(".webex.com")
         case .meet:
             return host == "meet.google.com"
+        case .other:
+            return MeetingApp.allCases.contains(where: matches)
         }
     }
 
