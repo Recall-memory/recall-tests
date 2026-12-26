@@ -38,6 +38,8 @@ public struct AudioSilence: Equatable, Sendable {
     public var findings: [String: [String]]
     public var unreadOnly: Set<String>
     public var everySoundUnreadOnly: Bool
+    public var wasNotChecked: Bool
+    public var isBlockedSite: Bool
 
     public init(
         bundleIDs: Set<String>,
@@ -47,7 +49,9 @@ public struct AudioSilence: Equatable, Sendable {
         whilePlaying: [PlaybackSilence] = [],
         findings: [String: [String]] = [:],
         unreadOnly: Set<String> = [],
-        everySoundUnreadOnly: Bool = false
+        everySoundUnreadOnly: Bool = false,
+        wasNotChecked: Bool = false,
+        isBlockedSite: Bool = false
     ) {
         self.bundleIDs = bundleIDs
         self.everything = everything
@@ -57,7 +61,13 @@ public struct AudioSilence: Equatable, Sendable {
         self.findings = findings
         self.unreadOnly = unreadOnly
         self.everySoundUnreadOnly = everySoundUnreadOnly
+        self.wasNotChecked = wasNotChecked
+        self.isBlockedSite = isBlockedSite
     }
 }
 
 public typealias SilencedApps = @Sendable () async -> AudioSilence
+public typealias SilencedInBrowserCall =
+    @Sendable (
+        _ browser: String, _ processID: Int32
+    ) async -> AudioSilence

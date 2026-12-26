@@ -23,8 +23,20 @@ struct StoredRecordings: Sendable {
 
     func copy(of file: String, in line: UUID) -> DriveFile? { lines[line]?[file] }
 
-    func copy(of file: String, outside line: UUID) -> DriveFile? {
-        lines.filter { $0.key != line }.compactMap { $0.value[file] }.max { $0.isOlder(than: $1) }
+    func wholeCopy(of recording: SavedRecording, in line: UUID) -> DriveFile? {
+        copy(of: recording.file, in: line).flatMap { $0.isCutShort(recording) ? nil : $0 }
+    }
+
+    func copyToTake(
+        of recording: SavedRecording,
+        for line: UUID,
+        from source: UUID? = nil
+    ) -> DriveFile? {
+        let others = lines.filter { $0.key != line && (source == nil || $0.key == source) }
+            .compactMap { $0.value[recording.file] }
+        let whole = others.filter { !$0.isCutShort(recording) }
+        let hasOwn = copy(of: recording.file, in: line) != nil
+        return (whole.isEmpty && !hasOwn ? others : whole).max { $0.isOlder(than: $1) }
     }
 
     func copy(of file: String, preferring line: UUID?) -> DriveFile? {
@@ -34,6 +46,12 @@ struct StoredRecordings: Sendable {
 
     func count(outside line: UUID?) -> Int {
         lines.filter { line == nil || $0.key != line }.reduce(0) { $0 + $1.value.count }
+    }
+}
+
+extension DriveFile {
+    fileprivate func isCutShort(_ recording: SavedRecording) -> Bool {
+        size.map { $0 < Int64(recording.bytes) } ?? false
     }
 }
 

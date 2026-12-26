@@ -32,11 +32,11 @@ extension SystemAudioInput {
     }
 
     func stopAtMeetingEnd(generation: Int) async -> MeetingEndCheck {
-        let (waiting, events, deliver, away, whole, unclearAtEnd) = lock.withLock {
+        let (waiting, events, deliver, away, whole, unclearAtEnd, ended) = lock.withLock {
             defer { held = HeldSystemAudio() }
             return (
                 held, windowEventTimes, onSamples, sessionAway, heldAtEnd == held.heldSeconds,
-                unclearSession == session
+                unclearSession == session, session
             )
         }
         var tail = waiting
@@ -56,7 +56,8 @@ extension SystemAudioInput {
         }
         guard case .success((.only, let note)) = checked, allowsEnding(generation: generation)
         else { return .unsafe }
-        if unclearAtEnd { ledger.dropped(.surveyFailed, tail.dropAll()) }
+        let refusedAtEnd = lock.withLock { refusedSession == ended }
+        if unclearAtEnd || refusedAtEnd { ledger.dropped(.surveyFailed, tail.dropUncleared()) }
         if let unclear = note.unclearUntil {
             ledger.dropped(.surveyFailed, tail.drop(heardBefore: unclear))
         }

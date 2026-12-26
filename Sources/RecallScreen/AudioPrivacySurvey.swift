@@ -57,6 +57,16 @@ public struct BrowserDoubts: Hashable, Sendable {
     }
 }
 
+public struct CallBrowser: Equatable, Sendable {
+    public var bundleID: String
+    public var processID: Int32
+
+    public init(bundleID: String, processID: Int32) {
+        self.bundleID = bundleID
+        self.processID = processID
+    }
+}
+
 public enum AudioDoubt: Hashable, Sendable, Comparable {
     case privateWindow(app: String)
     case blockedSite(app: String)
@@ -103,20 +113,22 @@ public enum AudioPrivacySurvey {
 
     public static func current(
         exclusions: ExclusionList,
+        browser: CallBrowser? = nil,
         memory: WindowRecords? = nil,
         detection: BrowserDetection = .shared
     ) async -> AudioPrivacy {
         guard CGPreflightScreenCaptureAccess(),
             let content = try? await SCShareableContent.everything()
         else {
-            return AudioPrivacy(
-                excludedBundleIDs: exclusions.bundleIDs,
-                doubts: [.noWindowList],
-                findings: ["": [AudioDoubt.noWindowList.kind]]
-            )
+            return withoutWindowList(exclusions)
         }
-        let apps = content.screenApps(detection: detection, forSound: true)
-        let windows = content.screenWindows()
+        let scoped = scope(
+            apps: content.screenApps(detection: detection, forSound: true),
+            windows: content.screenWindows(),
+            to: browser,
+            memory: memory
+        )
+        guard let (apps, windows) = scoped else { return withoutWindowList(exclusions) }
         let browsers = Set(
             apps.filter(\.isBrowser).map(\.processID)
         )
@@ -130,7 +142,12 @@ public enum AudioPrivacySurvey {
             records: memory ?? WindowRecords(),
             deadline: ContinuousClock.now + WindowTitleReads.budget
         )
-        let fresh = addresses.reads(windows: windows, browserPIDs: browsers)
+        let fresh = addresses.reads(
+            windows: windows,
+            browserPIDs: browsers,
+            namesTwins: browser != nil
+        )
+        if browser != nil { memory?.remember(missedIn: fresh) }
         let browserWindows = windows.filter { browsers.contains($0.processID) }
         let reads = memory?.recall(fresh, windows: browserWindows) ?? fresh
         return privacy(
@@ -139,8 +156,39 @@ public enum AudioPrivacySurvey {
             reads: reads,
             exclusions: exclusions,
             titleReads: titleReads,
-            detection: detection
+            detection: detection,
+            inBrowserCall: browser != nil
         )
+    }
+
+    static func scope(
+        apps: [ScreenApp],
+        windows: [ScreenWindow],
+        to browser: CallBrowser?,
+        memory: WindowRecords? = nil
+    ) -> (apps: [ScreenApp], windows: [ScreenWindow])? {
+        guard let browser else { return (apps, windows) }
+        let family = family(of: browser.bundleID)
+        let mine = apps.filter {
+            $0.processID == browser.processID || self.family(of: $0.bundleID) == family
+        }
+        guard mine.contains(where: { $0.processID == browser.processID }) else { return nil }
+        let ordered = windows.filter(\.isOnScreen) + windows.filter { !$0.isOnScreen }
+        return (mine, memory?.readingOrder(ordered) ?? ordered)
+    }
+
+    private static func withoutWindowList(_ exclusions: ExclusionList) -> AudioPrivacy {
+        AudioPrivacy(
+            excludedBundleIDs: exclusions.bundleIDs,
+            doubts: [.noWindowList],
+            findings: ["": [AudioDoubt.noWindowList.kind]]
+        )
+    }
+
+    private static func family(of bundleID: String) -> String {
+        let id = bundleID.lowercased()
+        let ends = [".app.", ".webapp."].compactMap { id.range(of: $0)?.lowerBound }
+        return ends.min().map { String(id[..<$0]) } ?? id
     }
 
     static func privacy(
@@ -149,9 +197,19 @@ public enum AudioPrivacySurvey {
         reads: BrowserWindowReads,
         exclusions: ExclusionList,
         titleReads: WindowTitleReads = WindowTitleReads(),
-        detection: BrowserDetection = .shared
+        detection: BrowserDetection = .shared,
+        inBrowserCall: Bool = false
     ) -> AudioPrivacy {
         var checkedApps: [Int32: ScreenApp] = [:]
+        var leftOut: [Int32: ScreenApp] = [:]
+        if inBrowserCall {
+            for app in apps
+            where exclusions.exclusionReason(bundleID: app.bundleID, windowTitle: "", url: nil)
+                != nil
+            {
+                leftOut[app.processID] = app
+            }
+        }
         for app in apps
         where exclusions.exclusionReason(bundleID: app.bundleID, windowTitle: "", url: nil) == nil {
             if app.isBrowser
@@ -165,9 +223,14 @@ public enum AudioPrivacySurvey {
         var unread: [String: [WindowDoubt]] = [:]
         var findings: [String: [String]] = [:]
         for window in windows {
-            guard let app = checkedApps[window.processID] else { continue }
+            guard let app = checkedApps[window.processID] ?? leftOut[window.processID] else {
+                continue
+            }
             let found: AudioDoubt?
-            if app.isBrowser {
+            if leftOut[window.processID] != nil {
+                guard window.mayShowAPage, window.mayHoldAPage(among: windows) else { continue }
+                found = .blockedSite(app: app.displayName)
+            } else if app.isBrowser {
                 found = doubt(
                     about: window,
                     in: app,
@@ -207,6 +270,15 @@ public enum AudioPrivacySurvey {
                 )
             }
         }
+        for app in checkedApps.values where inBrowserCall && app.isBrowser {
+            let found = AudioDoubt.blockedSite(app: app.name.isEmpty ? app.bundleID : app.name)
+            guard perBrowser[app.processID]?.contains(found) != true,
+                isBlocked(reads.openPages[app.processID], in: app, exclusions: exclusions)
+            else { continue }
+            doubts.insert(found)
+            findings[app.bundleID, default: []].append("\(found.kind), without its window")
+            perBrowser[app.processID, default: []].insert(found)
+        }
         return AudioPrivacy(
             excludedBundleIDs: exclusions.bundleIDs,
             doubts: doubts.sorted(),
@@ -214,7 +286,7 @@ public enum AudioPrivacySurvey {
                 AppWindowDoubts(app: $0, windows: unread[$0] ?? [])
             },
             browsers: perBrowser.keys.sorted().compactMap { processID in
-                guard let app = checkedApps[processID] else { return nil }
+                guard let app = checkedApps[processID] ?? leftOut[processID] else { return nil }
                 return BrowserDoubts(
                     processID: processID,
                     bundleID: app.bundleID,
@@ -224,6 +296,19 @@ public enum AudioPrivacySurvey {
             },
             findings: findings
         )
+    }
+
+    private static func isBlocked(
+        _ pages: [String]?,
+        in app: ScreenApp,
+        exclusions: ExclusionList
+    ) -> Bool {
+        pages?.contains {
+            switch exclusions.exclusionReason(bundleID: app.bundleID, windowTitle: "", url: $0) {
+            case nil, .privateWindow: false
+            case .some: true
+            }
+        } == true
     }
 
     private static func doubt(
@@ -249,6 +334,9 @@ public enum AudioPrivacySurvey {
             || ScreenPrivacy.isAlwaysPrivate(bundleID: app.bundleID, exclusions: exclusions)
         {
             return .privateWindow(app: name)
+        }
+        if isBlocked(reads.facts[window.windowID]?.possible, in: app, exclusions: exclusions) {
+            return .blockedSite(app: name)
         }
         let isInternal = reads.internalPages.contains(window.windowID)
         let unread =

@@ -49,6 +49,8 @@ enum ProblemAlert {
         switch error {
         case let error as UserSettingsError:
             return settingsAdvice(error.description)
+        case let error as ConfigFileError where error.isLost:
+            return LostSettings.advice
         case let error as ConfigFileError where error.isSettingsProblem:
             return settingsAdvice(error.reason)
         case is ConfigFileError, ConfigFile.BrowserAudio.Failure.unsafeFile:
