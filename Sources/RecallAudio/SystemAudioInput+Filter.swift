@@ -149,6 +149,7 @@ extension SystemAudioInput {
         let (released, deliver) = lock.withLock {
             () -> ([AudioSamples], (@Sendable (AudioSamples) -> Void)?) in
             guard session == current, filter != nil else { return ([], nil) }
+            let unclearSince = meeting.unclearSince
             guard allowsMeetingAudio(generation: captureGeneration) else {
                 ledger.dropped(.silenced, held.dropAll())
                 return ([], nil)
@@ -162,7 +163,8 @@ extension SystemAudioInput {
             let (released, dropped) = held.release(
                 surveyedAt: surveyedAt,
                 suspectFrom: suspectFrom,
-                dropping: playbackRanges()
+                dropping: playbackRanges(),
+                unclearSince: unclearSince
             )
             ledger.dropped(dropped)
             ledger.released(released.reduce(0) { $0 + $1.seconds })
@@ -494,7 +496,8 @@ extension SystemAudioInput {
             spare?.end()
             note = "silenced: the privacy check \(reason)"
             noteDetails = []
-            ledger.dropped(.surveyFailed, held.dropAll())
+            let hasEnded = error is CancellationError && meeting.isEnding
+            ledger.dropped(.surveyFailed, hasEnded ? held.dropUncleared() : held.dropAll())
         }
         guard !refused else { return }
         AudioLog.logger.error("system audio survey \(reason, privacy: .public)")

@@ -37,18 +37,25 @@ enum DeleteDialogs {
             "Recall deletes the screen text, pins, transcripts, audio and video it saved "
             + "in the last \(span). A recording that only partly falls in that time is deleted "
             + "whole.\n\nIf a page was already open when that time began, its saved text, title, "
-            + "address and pins go too, with very similar copies from just before. If Recall can’t "
-            + "tell whether it was open, it keeps the page and says so. Pictures of it from before "
-            + "that time stay in your Timeline and still show the page.\n\nA long chat or Terminal "
-            + "window is saved in parts. If one was open then, its last part from before that time "
-            + "and the part before it go too, and so do earlier parts that were still mostly in "
-            + "the window, even if they were saved long before. Recall knows this only for parts "
-            + "saved since it last started."
+            + "address and pins go too, with very similar pages from just before. Of a long chat "
+            + "or Terminal window, older parts can go too, even if they were saved long before. "
+            + "If Recall can’t tell whether a page was open, it keeps it and says so.\n\nOlder "
+            + "pages can still show some of the same text, and older pictures in your Timeline "
+            + "can still show the page. \(olderPagesAdvice(minutes: minutes))"
             + "\(recallWindows)\n\n\(RecentDeleter.olderCopiesNote) This cannot be undone."
         alert.addButton(withTitle: "Cancel")
         let delete = alert.addButton(withTitle: "Delete")
         delete.markDestructive()
         return alert
+    }
+
+    private static func olderPagesAdvice(minutes: Int) -> String {
+        guard minutes >= RecentDuration.minutesPerDay else {
+            return "To delete those too, choose a longer time. It also deletes everything newer."
+        }
+        return "To delete those too, use the recall delete command, which reaches back up to "
+            + "7 days. It also deletes everything newer. How to run it: see “The recall command "
+            + "in a downloaded copy” in Recall’s README."
     }
 
     static func showResult(

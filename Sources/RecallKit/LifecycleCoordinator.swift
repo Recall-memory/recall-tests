@@ -38,6 +38,7 @@ public final class LifecycleCoordinator {
     private var systemSource: (any SystemStateSource)?
     private var tail: Task<Void, Never>?
     private var resumeOnWake = false
+    private var followsRequests = false
     private var unlockedProbes = 0
     private var handledSimulation: Date?
     private var sourcesRunning = false
@@ -214,13 +215,28 @@ public final class LifecycleCoordinator {
         }
         lockWins()
         running = true
+        followsRequests = false
         enqueue({ [control] in await $0.start(control: control) }, transition: true)
         publish()
     }
 
+    @discardableResult
+    package func stopSourcesButFollowRequests() -> Task<Void, Never>? {
+        resumeOnWake = false
+        followsRequests = true
+        guard running else { return enqueue { await $0.followRequestsWhileStopped() } }
+        running = false
+        sources?.endStartRetries()
+        defer { publish() }
+        return enqueue({ await $0.stopButFollowRequests() }, transition: true)
+    }
+
     public func stopSources() {
         resumeOnWake = false
-        guard running else { return }
+        guard running else {
+            if followsRequests { enqueue { await $0.followLastRequest() } }
+            return
+        }
         running = false
         sources?.endStartRetries()
         enqueue({ await $0.stop() }, transition: true)

@@ -484,6 +484,7 @@ func whatCannotBeToldInTheOtherFolderLeavesTheAnswerOpen(_ name: String) throws 
     #expect(report.summary.contains("copies on Google Drive is pending"))
     let note = EarlierRecordingsNote.find(in: database, dataDirectory: history.folder)
     #expect(note?.advice.hasPrefix("While Google Drive is on, they stay on this Mac. ") == true)
+    #expect(note?.advice(settingsAreMissing: true) == note?.advice)
 }
 
 @Test func aClockThatWasSetBackDoesNotCostTheRecordings() throws {
