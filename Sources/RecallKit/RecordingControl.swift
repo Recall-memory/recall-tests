@@ -342,14 +342,7 @@ public struct RecordingControl: Sendable {
         guard stat(fileURL.path, &info) == 0 else {
             return errno == ENOENT && controlIsMissing() ? .missing : nil
         }
-        return .present(
-            modified: info.st_mtimespec.tv_sec,
-            modifiedNanos: info.st_mtimespec.tv_nsec,
-            changed: info.st_ctimespec.tv_sec,
-            changedNanos: info.st_ctimespec.tv_nsec,
-            inode: info.st_ino,
-            size: info.st_size
-        )
+        return .of(info)
     }
 }
 
@@ -363,6 +356,17 @@ enum FileStamp: Equatable {
         inode: UInt64,
         size: Int64
     )
+
+    static func of(_ info: stat) -> FileStamp {
+        .present(
+            modified: info.st_mtimespec.tv_sec,
+            modifiedNanos: info.st_mtimespec.tv_nsec,
+            changed: info.st_ctimespec.tv_sec,
+            changedNanos: info.st_ctimespec.tv_nsec,
+            inode: info.st_ino,
+            size: info.st_size
+        )
+    }
 }
 
 public final class RecordingObservation: Sendable {

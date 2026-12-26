@@ -38,6 +38,14 @@ struct PanelPage: Sendable {
 struct LatestMark: Equatable, Sendable {
     var speech: TranscriptStore.Mark?
     var screen: RecentPosition?
+    var pages: [Int64: Double] = [:]
+    var pagesFrom = Date.distantPast
+
+    func hasMore(than earlier: LatestMark?) -> Bool {
+        guard let earlier else { return true }
+        return (speech != nil && speech != earlier.speech)
+            || pages.contains { earlier.pages[$0.key] != $0.value }
+    }
 }
 
 struct LatestArrivals: Equatable, Sendable {
@@ -117,6 +125,7 @@ struct PanelSearch: Sendable {
     let context: CaptureContext
     let offloaded: OffloadedMedia?
     private let search: ServiceSearch
+    private static let longestSave: TimeInterval = 300
 
     init(context: CaptureContext, search: ServiceSearch, offloaded: OffloadedMedia? = nil) {
         self.context = context
@@ -279,6 +288,28 @@ struct PanelSearch: Sendable {
                     before: nil,
                     limit: 1
                 ).first?.position
+            }
+            return mark
+        }
+    }
+
+    func savedMark(
+        _ request: SearchRequest,
+        after earlier: LatestMark? = nil
+    ) async throws -> LatestMark {
+        try await detached(priority: earlier == nil ? .userInitiated : .utility) {
+            let feeds = Self.feeds(request)
+            let now = Date()
+            var mark = LatestMark(pagesFrom: now.addingTimeInterval(-Self.longestSave))
+            if feeds.audio { mark.speech = try context.database.transcripts.newestMark() }
+            if feeds.screens {
+                let start = min(earlier?.pagesFrom ?? mark.pagesFrom, mark.pagesFrom)
+                let pages = try context.database.moments.lastSeen(
+                    from: start,
+                    through: now,
+                    app: request.app
+                )
+                for page in pages { mark.pages[page.row] = page.time }
             }
             return mark
         }

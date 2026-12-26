@@ -460,16 +460,16 @@ func otherwiseSetupIsNotMentioned(_ reason: String) {
     var state = MenuState()
     #expect(
         !infoLines(SettingsSection.aiApps.entries(for: state)).contains {
-            $0.hasPrefix("Claude asked")
+            $0.hasPrefix("AI apps asked")
         }
     )
-    state.claudeLine = "Claude asked 4 times today, about 1.2k tokens"
+    state.claudeLine = "AI apps asked 4 times today, about 1.2k tokens"
     let entries = SettingsSection.aiApps.entries(for: state)
     let connect = entries.firstIndex {
         if case .button(let button) = $0 { return button.action == .connectClaude }
         return false
     }
-    let line = entries.firstIndex(of: .info("Claude asked 4 times today, about 1.2k tokens"))
+    let line = entries.firstIndex(of: .info("AI apps asked 4 times today, about 1.2k tokens"))
     #expect(line == connect.map { $0 + 1 })
 }
 
@@ -1072,6 +1072,17 @@ func theMenuSaysInPlainWordsThatVideoIsNotSaved(video: String, note: [String]) {
     #expect(state.menuWarning?.action == .settings(.diagnostics))
     #expect(details().contains { $0.hasPrefix("12 recordings from before ") })
     #expect(details().contains(state.earlierRecordings?.advice ?? "none"))
+    state.storageLimitNote = "Recall deleted video. To keep more, set storage.budgetGB"
+    #expect(state.shownStorageLimitNote == state.storageLimitNote)
+    state.settingsWentMissing = true
+    #expect(!details().contains { $0.contains("config.json") })
+    #expect(details().contains { $0.contains("If you put back an older recall.db") })
+    #expect(state.shownStorageLimitNote == "Recall deleted video.")
+    state.settingsWentMissing = false
+    var withoutHistory = state
+    withoutHistory.markDatabaseLost()
+    #expect(withoutHistory.shownStorageLimitNote == "Recall deleted video.")
+    #expect(withoutHistory.leavesOutLimitAdvice)
 
     state.earlierRecordings = EarlierRecordingsNote(count: 12, since: Date() - 8 * 86_400)
     #expect(state.menuWarning == nil)

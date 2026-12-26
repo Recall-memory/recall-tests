@@ -79,7 +79,7 @@ public struct CallReceipt: Codable, Equatable, Sendable {
 
     public var line: String {
         let times = calls == 1 ? "1 time" : "\(calls) times"
-        return "Claude asked \(times) today, about \(Self.tokens(bytes)) tokens"
+        return "AI apps asked \(times) today, about \(Self.tokens(bytes)) tokens"
     }
 
     static func tokens(_ bytes: Int) -> String {

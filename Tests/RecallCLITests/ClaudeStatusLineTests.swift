@@ -31,7 +31,7 @@ import Testing
 
     #expect(
         ClaudeStatusLine.receiptLines(for: status, now: now) == [
-            "Claude asked 2 times today, about 750 tokens",
+            "AI apps asked 2 times today, about 750 tokens",
             "  get_current_context: 1 call, 1000 bytes",
             "  search: 1 call, 2000 bytes",
         ]

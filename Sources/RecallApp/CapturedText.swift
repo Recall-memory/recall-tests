@@ -215,15 +215,21 @@ extension CapturedText {
         let parts = found.components(separatedBy: "**")
         let marks = parts.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)
         let plain = flat(parts.joined()).trimmingCharacters(in: CharacterSet(charactersIn: "… "))
-        guard !plain.isEmpty, flat(text).contains(plain) else { return found }
+        let whole = flat(text)
+        guard !plain.isEmpty, let place = whole.range(of: plain) else { return found }
         let pieces = CapturedText(text).pieces
         guard pieces.count > 1 else { return found }
-        let lines = pieces.filter { [.body, .heading].contains($0.style) }
-            .compactMap { $0.source.map { flat(text[$0]) } }.filter { !$0.isEmpty }
+        let sources = pieces.filter { [.body, .heading].contains($0.style) }.compactMap(\.source)
         guard !marks.isEmpty else {
-            let first = lines.firstIndex { plain.contains($0) || $0.contains(plain) } ?? 0
-            return String(lines[first...].joined(separator: " ").prefix(limit))
+            let word = whole[...place.lowerBound].split(whereSeparator: \.isWhitespace).count - 1
+            let start = text.split(whereSeparator: \.isWhitespace)[word].startIndex
+            let rest = sources.drop { $0.upperBound <= start }
+            guard let first = rest.first else { return found }
+            let isCut = first.lowerBound < start && !flat(text[first.lowerBound..<start]).isEmpty
+            let shown = rest.map { flat(text[max($0.lowerBound, start)..<$0.upperBound]) }
+            return String(((isCut ? "…" : "") + shown.joined(separator: " ")).prefix(limit))
         }
+        let lines = sources.map { flat(text[$0]) }.filter { !$0.isEmpty }
         guard let first = lines.firstIndex(where: { !words(marks, in: $0).isEmpty }) else {
             return found
         }

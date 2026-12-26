@@ -32,10 +32,19 @@ final class SearchPanelModel: ObservableObject {
     @Published private(set) var settings: SettingsModel?
     private(set) var searchStarted = true
 
+    init() {
+        marks.used = { [weak self] in
+            self?.isTouched = true
+            self?.usedAt = .now
+            self?.stopWaiting()
+        }
+    }
+
     var visibleTimeline: TimelineSession? { settings == nil ? timeline : nil }
 
     func showSettings(_ settings: SettingsModel, starting: Bool) {
         openWhenReady = nil
+        isTouched = true
         timeline?.player.setReplayCovered(true)
         timeline?.player.pause()
         timeline?.player.mute()
@@ -72,7 +81,7 @@ final class SearchPanelModel: ObservableObject {
         let timeline: Bool
     }
 
-    var openWhenReady: Waiting?
+    @Published var openWhenReady: Waiting?
     private var queuedMoves = 0
     var returned = false
     @Published private(set) var attempt = 0
@@ -97,6 +106,7 @@ final class SearchPanelModel: ObservableObject {
     @Published var request = SearchRequest(query: "", limit: 40) {
         didSet {
             if oldValue != request {
+                keepDay()
                 openWhenReady = nil
                 queuedMoves = 0
                 if error != nil {
@@ -109,7 +119,15 @@ final class SearchPanelModel: ObservableObject {
         }
     }
     @Published var period = SearchPeriod.all {
-        didSet { period.apply(to: &request) }
+        didSet { period.apply(to: &request, now: now()) }
+    }
+    var now: @MainActor () -> Date = { Date() }
+
+    private func keepDay() {
+        guard period == .today || period == .yesterday else { return }
+        var current = request
+        period.apply(to: &current, now: now())
+        if current != request { request = current }
     }
     @Published private(set) var search: PanelSearch?
     @Published private(set) var historyUnavailable: String?
@@ -131,14 +149,20 @@ final class SearchPanelModel: ObservableObject {
     var clock: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     private var selectionLostAt: TimeInterval?
     @Published var detail: SearchItem? {
-        didSet { if oldValue?.rowKey != detail?.rowKey { copied = nil } }
+        didSet {
+            if oldValue?.rowKey != detail?.rowKey { copied = nil }
+            if detail != nil { isTouched = true }
+        }
     }
     weak var detailPlayer: MomentDetailModel? {
         willSet { if newValue !== detailPlayer { objectWillChange.send() } }
     }
     @Published var timeline: TimelineSession? {
         didSet {
-            guard timeline == nil else { return }
+            guard timeline == nil else {
+                isTouched = true
+                return
+            }
             typedUnderTimeline = false
             uncover()
         }
@@ -186,7 +210,14 @@ final class SearchPanelModel: ObservableObject {
     private var counted: LatestMark?
     private var catchUp: CatchUp?
     private var lastRead: ContinuousClock.Instant?
+    private var isTouched = false
+    private(set) var returnLook: Task<Void, Never>?
+    private var usedAt = ContinuousClock.now
+    private var lastWordCheck: ContinuousClock.Instant?
+    private var lastWordLook: ContinuousClock.Instant?
     var screenPause: Duration = .seconds(3)
+    var quietAfter: Duration = .seconds(180)
+    var quietPause: Duration = .seconds(30)
     private var version = 0
     private var deferred: Deferred?
     private var extended = false
@@ -238,6 +269,7 @@ final class SearchPanelModel: ObservableObject {
     }
 
     var loading: Bool { completed != request }
+    var showsProgress: Bool { loading || openWhenReady != nil }
     var showsOlderResults: Bool { searching && !items.isEmpty }
 
     var isCleared: Bool { searching && cleared }
@@ -416,6 +448,8 @@ final class SearchPanelModel: ObservableObject {
     }
 
     func stopSearching() {
+        returnLook?.cancel()
+        stopWaiting()
         running?.task.cancel()
         running = nil
         if held != nil { held = nil }
@@ -436,6 +470,7 @@ final class SearchPanelModel: ObservableObject {
 
     private func typed() {
         typedAt = .now
+        usedAt = .now
         typedUnderTimeline = timeline != nil
         if typedUnderTimeline { uncover() }
         marks.placed = marks.viewport
@@ -460,11 +495,16 @@ final class SearchPanelModel: ObservableObject {
         stopSearching()
         runs += 1
         let id = runs
+        let isAsked = input == request
         let task = Task { [weak self] in
             var mark: LatestMark?
             let found: Result<PanelPage, any Error>
             do {
-                if Self.isLatest(input) { mark = try? await search.latestMark(input) }
+                if Self.isLatest(input) {
+                    mark = try? await search.latestMark(input)
+                } else if isAsked {
+                    mark = try? await search.savedMark(input)
+                }
                 found = .success(try await search.page(input))
             } catch {
                 found = .failure(error)
@@ -534,17 +574,106 @@ final class SearchPanelModel: ObservableObject {
     ) {
         guard request == input else { return }
         show(result, for: input, next: next, mark: mark)
-        if let waiting = openWhenReady, waiting.request == input {
-            openWhenReady = nil
-            guard items.indices.contains(selection) else { return }
-            let chosen = items[selection]
-            if waiting.timeline {
-                showMoment(chosen)
-            } else {
-                opened = input
-                detail = chosen
-            }
+        openWaiting()
+    }
+
+    private func openWaiting() {
+        guard let waiting = openWhenReady, waiting.request == completed else { return }
+        openWhenReady = nil
+        guard items.indices.contains(selection) else { return }
+        let chosen = items[selection]
+        if waiting.timeline {
+            showMoment(chosen)
+        } else {
+            opened = completed
+            detail = chosen
         }
+    }
+
+    private func stopWaiting() {
+        if openWhenReady?.request == completed { openWhenReady = nil }
+    }
+
+    private func lookOnceMore(using search: PanelSearch) {
+        waitToOpen(timeline: false)
+        returnLook?.cancel()
+        returnLook = Task { [weak self] in
+            guard let self else { return }
+            await findNewWords(using: search, onReturn: true, allowed: access)
+            guard !Task.isCancelled else { return }
+            if access(), !listCovered { openWaiting() } else { stopWaiting() }
+        }
+    }
+
+    var newWordsWatch: SearchRequest? {
+        guard search != nil, !listCovered, error == nil, !loading, !Self.isBlank(request),
+            items.isEmpty || onlyNearest, request.phrase || request.mode != .meaning,
+            request.until.map({ $0 > Date() }) ?? true
+        else { return nil }
+        return completed
+    }
+
+    private var takesNewWords: Bool {
+        guard marks.phase == .idle else { return false }
+        return items.isEmpty
+            || (choice == .top && !isTouched && marks.selection.isEmpty
+                && (marks.viewport ?? 0) < 1)
+    }
+
+    private var isTimeForNewWords: Bool {
+        if let lastWordLook, .now - lastWordLook < screenPause { return false }
+        guard let lastWordCheck, .now - usedAt >= quietAfter else { return true }
+        return .now - lastWordCheck >= quietPause
+    }
+
+    func watchNewWords(
+        using search: PanelSearch,
+        every interval: Duration = SearchPanelModel.latestInterval,
+        allowed: @MainActor () -> Bool = { true }
+    ) async {
+        while !Task.isCancelled {
+            if allowed() { await findNewWords(using: search, allowed: allowed) }
+            do { try await Task.sleep(for: interval, tolerance: interval / 4) } catch { return }
+        }
+    }
+
+    func findNewWords(
+        using search: PanelSearch,
+        onReturn: Bool = false,
+        allowed: @MainActor () -> Bool = { true }
+    ) async {
+        guard let input = newWordsWatch, takesNewWords, onReturn || isTimeForNewWords
+        else { return }
+        lastWordCheck = .now
+        let (version, seen) = (self.version, latestMark)
+        func isStillAsked() -> Bool {
+            !Task.isCancelled && self.version == version && newWordsWatch == input && takesNewWords
+        }
+        guard let mark = try? await search.savedMark(input, after: seen),
+            mark.hasMore(than: seen), isStillAsked()
+        else { return }
+        lastWordLook = .now
+        var words = input
+        words.mode = .keyword
+        guard var page = try? await search.page(words), allowed(), isStillAsked() else { return }
+        guard page.items.contains(where: { $0.foundBy.contains(.keyword) }) else {
+            latestMark = mark
+            return
+        }
+        let (pressedReturn, reached) = (openWhenReady != nil, furthest)
+        let top = items.first?.rowKey
+        openWhenReady = nil
+        if items.isEmpty { choice = .top }
+        if note != SearchService.weakMatchNote, page.note == nil { page.note = note }
+        show(
+            SearchResponse(items: page.items, mode: page.mode, note: page.note),
+            for: input,
+            next: page.next,
+            mark: mark
+        )
+        if items.first?.rowKey != top { selectionLostAt = clock() }
+        reachedRow(min(reached, items.count - 1))
+        if pressedReturn { speak(listTitle) }
     }
 
     private func show(
@@ -560,6 +689,7 @@ final class SearchPanelModel: ObservableObject {
         furthest = 0
         current(mark)
         extended = false
+        isTouched = false
         if hasLeft { marks.startOver() }
         completed = input
         shownEarly = input.mode != request.mode
@@ -621,6 +751,7 @@ final class SearchPanelModel: ObservableObject {
     }
 
     func move(_ delta: Int) {
+        usedAt = .now
         guard !searching else {
             if !request.query.isEmpty { queuedMoves = max(0, queuedMoves + delta) }
             return
@@ -684,6 +815,7 @@ final class SearchPanelModel: ObservableObject {
     }
 
     func presented() {
+        usedAt = .now
         returned = false
         shown += 1
     }
@@ -810,7 +942,10 @@ final class SearchPanelModel: ObservableObject {
         let index = chosen.flatMap { key in left.firstIndex { $0.rowKey == key } }
         items = left
         selection = index ?? min(selection, max(left.count - 1, 0))
-        if chosen != nil, index == nil { selectionLostAt = clock() }
+        if chosen != nil, index == nil {
+            selectionLostAt = clock()
+            stopWaiting()
+        }
         reachedRow(min(furthest, max(left.count - 1, 0)))
     }
 
@@ -1100,7 +1235,12 @@ final class SearchPanelModel: ObservableObject {
             waitToOpen(timeline: false)
             return
         }
+        usedAt = .now
         guard !lostSelection() else { return }
+        if let search, newWordsWatch != nil, takesNewWords, openWhenReady == nil {
+            lookOnceMore(using: search)
+            return
+        }
         guard items.indices.contains(selection) else { return }
         openWhenReady = nil
         choice = .picked

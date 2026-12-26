@@ -19,13 +19,13 @@ private let morning = Date(timeIntervalSince1970: 1_800_000_000)
     let receipt = status.receiptToday(now: morning, calendar: utc)
     #expect(receipt?.tools["search"] == ToolTally(calls: 2, bytes: 3_400))
     #expect(receipt?.tools["get_current_context"] == ToolTally(calls: 1, bytes: 1_800))
-    #expect(receipt?.line == "Claude asked 3 times today, about 1.3k tokens")
+    #expect(receipt?.line == "AI apps asked 3 times today, about 1.3k tokens")
     #expect(status.lastCallAt == morning)
 }
 
 @Test func aSmallReceiptSaysOneTimeAndExactTokens() {
     let receipt = CallReceipt(day: morning, tools: ["search": ToolTally(calls: 1, bytes: 400)])
-    #expect(receipt.line == "Claude asked 1 time today, about 100 tokens")
+    #expect(receipt.line == "AI apps asked 1 time today, about 100 tokens")
 }
 
 @Test func theReceiptStartsOverEachDay() {

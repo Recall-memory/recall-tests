@@ -45,10 +45,14 @@ const windows = ["First", "Second"].map((app, i) => ({
 }));
 const pending = new Map();
 let imageResponse;
+let laterSpeech = () => Response.json({}, { status: 500 });
 globalThis.fetch = (address) => {
   const path = address.split("?")[0];
   if (path === "/v1/frame") return imageResponse ?? new Response("image");
   if (address.endsWith("span=1")) return Response.json({ moment: null });
+  if (path === "/v1/transcript") {
+    return laterSpeech(Object.fromEntries(new URL(address, "http://127.0.0.1").searchParams));
+  }
   if (path === "/v1/search" || path === "/v1/frames" || path === "/v1/context") {
     const request = Promise.withResolvers();
     pending.set(path, request);
@@ -377,4 +381,93 @@ test("meaning search may return an interior chunk without highlighting", async (
   assert.deepEqual(await highlighted([entry], { ...audio, snippet: chunk.slice(0, 160) + "…" }), [0]);
   const multiline = { ...mic, text: "first line\nopen the map" };
   assert.deepEqual(await highlighted([multiline], { ...audio, snippet: "open the map" }), [0]);
+});
+
+const after = (number) => new Date(Date.parse(mic.startedAt) + number * 1_000).toISOString();
+const line = (number) => ({
+  ...mic, startedAt: after(number), endedAt: after(number + 1), text: `line ${number}`,
+});
+
+function openSpeech(result, page, later, isCurrent = () => true) {
+  const usual = laterSpeech;
+  const asked = [];
+  laterSpeech = (query) => {
+    asked.push(query);
+    return later(query);
+  };
+  const area = new Element();
+  const shown = showTranscript(area, result, isCurrent);
+  pending.get("/v1/context").resolve(Response.json({ transcript: page }));
+  pending.clear();
+  return { area, asked, done: shown.finally(() => { laterSpeech = usual; }) };
+}
+
+test("speech that does not fit one reply is loaded to the end of the minute", async () => {
+  const pages = {
+    [after(10)]: { entries: [line(10), line(20)], hasMore: true, nextSince: after(30) },
+    [after(30)]: { entries: [line(30), line(59)], hasMore: false },
+  };
+  const result = { ...audio, startedAt: after(20), endedAt: after(21), snippet: "**line** 20" };
+  const { area, asked, done } = openSpeech(
+    result,
+    { entries: [line(0)], hasMore: true, nextSince: after(10) },
+    ({ since }) => Response.json(pages[since]),
+  );
+  await done;
+  const rows = area.children[0].children;
+  assert.deepEqual(rows.map(row => row.children[2].text), ["line 0", "line 10", "line 20", "line 30", "line 59"]);
+  assert.deepEqual(rows.map(row => row.class === "hit"), [false, false, true, false, false]);
+  assert.deepEqual(asked, [
+    { since: after(10), until: after(80) }, { since: after(30), until: after(80) },
+  ]);
+  assert.equal(area.children.length, 1);
+});
+
+test("speech that fails to load later keeps the first lines and says so", async () => {
+  const { area, done } = openSpeech(
+    { ...audio },
+    { entries: [mic], hasMore: true, nextSince: after(10) },
+    () => Response.json({}, { status: 500 }),
+  );
+  await done;
+  assert.equal(area.children[0].children.length, 1);
+  assert.match(area.text, /please open the map now/);
+  assert.match(area.text, /could not be loaded/);
+});
+
+test("a closed result asks for no more speech and draws none", async () => {
+  let current = true;
+  const { area, asked, done } = openSpeech(
+    { ...audio },
+    { entries: [mic], hasMore: true, nextSince: after(10) },
+    () => {
+      current = false;
+      return Response.json({ entries: [line(10)], hasMore: true, nextSince: after(30) });
+    },
+    () => current,
+  );
+  await done;
+  assert.equal(asked.length, 1);
+  assert.doesNotMatch(area.text, /line 10/);
+});
+
+test("the first lines show while later speech is still loading", async () => {
+  const waiting = Promise.withResolvers();
+  const asked = Promise.withResolvers();
+  const result = { ...audio, startedAt: after(10), endedAt: after(11), snippet: "**line** 10" };
+  const opened = openSpeech(
+    result,
+    { entries: [line(0)], hasMore: true, nextSince: after(10) },
+    () => {
+      asked.resolve();
+      return waiting.promise;
+    },
+  );
+  await asked.promise;
+  assert.match(opened.area.text, /line 0/);
+  assert.match(opened.area.text, /Loading what was said/);
+  waiting.resolve(Response.json({ entries: [line(10)], hasMore: false }));
+  await opened.done;
+  assert.deepEqual(opened.area.children[0].children.map(row => row.class === "hit"), [false, true]);
+  assert.doesNotMatch(opened.area.text, /Loading what was said/);
 });

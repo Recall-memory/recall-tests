@@ -847,6 +847,92 @@ private final class World {
         #expect(world.told.first?.contains("nothing is being recorded") == true)
     }
 
+    @Test(arguments: [false, true])
+    func goingBackWaitsForAMissingSettingsFile(runs: Bool) throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        let url = rig.data.appendingPathComponent("config.json")
+        update(rig, world) { if runs { world.start(20, open: false, state: .error) } }
+        world.at(6) {
+            try? Data("{}".utf8).write(to: url)
+            try? SettingsFileMark.keep(in: rig.data)
+            try? FileManager.default.removeItem(at: url)
+        }
+        var toldBefore = -1
+        world.at(5_000) {
+            toldBefore = world.told.count
+            #expect(world.stopped.isEmpty)
+            try? Data("{}".utf8).write(to: url)
+        }
+        world.at(8_000) {
+            #expect(world.stopped.isEmpty)
+            world.process = nil
+        }
+
+        #expect(try run(rig, world)?.outcome == .wentBack)
+        #expect(world.uptime > (runs ? 8_000 : 5_000) && toldBefore == (runs ? 0 : 1))
+    }
+
+    @Test func aSettingsFileThatVanishesJustBeforeTheSwapStopsIt() throws {
+        let rig = try Rig()
+        let record = try rig.prepare()
+        try rig.install(version: "1.1.0")
+        let url = rig.data.appendingPathComponent("config.json")
+        try Data("{}".utf8).write(to: url)
+        try SettingsFileMark.keep(in: rig.data)
+        var checks = 0
+        #expect(throws: UpdateWayBack.Failure.inUse) {
+            try rig.goBack(record) {
+                checks += 1
+                if checks == 2 { try FileManager.default.removeItem(at: url) }
+            }
+        }
+        #expect(rig.installed == "1.1.0")
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func aNewVersionThatNeverReportsIsReplacedOnceTheSettingsAreBack() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        let url = rig.data.appendingPathComponent("config.json")
+        update(rig, world) { world.start(20) }
+        world.at(6) {
+            try? Data("{}".utf8).write(to: url)
+            try? SettingsFileMark.keep(in: rig.data)
+            try? FileManager.default.removeItem(at: url)
+        }
+        var toldBefore: [String] = []
+        world.at(5_000) {
+            toldBefore = world.told
+            #expect(world.stopped.isEmpty)
+            try? Data("{}".utf8).write(to: url)
+        }
+
+        #expect(try run(rig, world)?.outcome == .wentBack)
+        #expect(world.stopped == [20] && world.uptime > 5_000)
+        #expect(toldBefore == [UpdateWayBackGuard.settingsMissing])
+    }
+
+    @Test func aRecallThatStartsOnceTheSettingsAreBackEndsTheWatch() throws {
+        let rig = try Rig()
+        _ = try rig.prepare()
+        let world = World()
+        let url = rig.data.appendingPathComponent("config.json")
+        update(rig, world) { world.start(20, open: false, state: .error) }
+        world.at(6) {
+            try? Data("{}".utf8).write(to: url)
+            try? SettingsFileMark.keep(in: rig.data)
+            try? FileManager.default.removeItem(at: url)
+        }
+        world.at(5_000) { try? Data("{}".utf8).write(to: url) }
+        world.at(5_010) { world.report(20, open: true) }
+
+        #expect(try run(rig, world) == nil)
+        #expect(rig.installed == "1.1.0" && world.told.isEmpty)
+    }
+
     @Test func choicesMadeSinceTheUpdateSurviveGoingBack() throws {
         let rig = try Rig()
         _ = try rig.prepare()

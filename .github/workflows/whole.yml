@@ -1,0 +1,104 @@
+name: Whole version
+
+on:
+  push:
+    branches: ['test/whole-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  whole:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        id: build
+        timeout-minutes: 40
+        run: scripts/ci.sh build
+      - name: Main tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/ci.sh main
+      - name: Serial tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/ci.sh serial
+      - name: Legacy tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/ci.sh legacy
+      - name: App tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 25
+        run: |
+          log_names() {
+            tail -n +1 -F "$TEST_EVENTS" 2> /dev/null | /usr/bin/python3 -uc '
+          import json, sys, time
+          for line in sys.stdin:
+              try:
+                  one = json.loads(line)["payload"]
+              except Exception:
+                  continue
+              if one.get("kind") in ("testStarted", "testEnded", "testSkipped"):
+                  print("LIVE", time.strftime("%T"), one["kind"][4:], one.get("testID", "").split("/")[0], flush=True)
+          '
+          }
+          watch_the_tests() {
+            while sleep 15; do
+              [ -s "$TEST_EVENTS" ] || continue
+              quiet=$(( $(date +%s) - $(stat -f %m "$TEST_EVENTS") ))
+              [ "$quiet" -ge "${QUIET:-300}" ] || continue
+              mkdir -p "$RUNNER_TEMP/hang"
+              echo "HANG: no test has started or ended for $quiet seconds."
+              for turn in 1 2; do
+                for pid in $(pgrep -f "${PROGRAM:-swiftpm-testing}" | head -n 4); do
+                  ps -ww -o pid,ppid,etime,state,command -p "$pid" | cut -c1-200
+                  sudo -n sample "$pid" 5 -mayDie > "$RUNNER_TEMP/hang/sample-$turn-$pid.txt" 2>&1
+                  head -n 1500 "$RUNNER_TEMP/hang/sample-$turn-$pid.txt"
+                done
+                sleep 20
+              done
+              cp "$TEST_EVENTS" "$RUNNER_TEMP/hang/events.jsonl"
+              echo "SAMPLES KEPT"
+              return
+            done
+          }
+          mkdir -p "$RUNNER_TEMP/bin"
+          cat > "$RUNNER_TEMP/bin/swift" <<'W'
+          #!/bin/bash
+          real=$(/usr/bin/xcrun --find swift)
+          if [ "${1:-}" = test ] && [ -n "${TEST_EVENTS:-}" ]; then shift; exec "$real" test --event-stream-output-path "$TEST_EVENTS" "$@"; fi
+          exec "$real" "$@"
+          W
+          chmod +x "$RUNNER_TEMP/bin/swift"
+          export TEST_EVENTS="$RUNNER_TEMP/events.jsonl"
+          log_names &
+          watch_the_tests &
+          code=0
+          PATH="$RUNNER_TEMP/bin:$PATH" scripts/ci.sh app || code=$?
+          sleep 2
+          echo "NAMES $(grep -c '"kind":"testEnded"' "$TEST_EVENTS")"
+          jobs -p | xargs kill 2> /dev/null || true
+          exit "$code"
+      - name: Keep what a hang showed
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: hang-${{ matrix.mac }}
+          path: ${{ runner.temp }}/hang
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Check that the tested files are unchanged
+        if: ${{ !cancelled() }}
+        run: git diff --exit-code --stat HEAD
