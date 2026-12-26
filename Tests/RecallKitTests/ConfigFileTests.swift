@@ -382,7 +382,8 @@ func noBrokenConfigFileMessageSaysToDeleteIt(problem: String) throws {
     try ConfigFile.setServerEnabled(false, dataDirectory: directory)
     let filter = try ConfigFile.load(dataDirectory: directory).claudeHidden
     #expect(filter.hides(bundleID: id, url: nil, at: start))
-    #expect(!filter.hides(bundleID: id, url: nil, at: start.addingTimeInterval(-1)))
+    #expect(filter.hides(bundleID: id, url: nil, at: start.addingTimeInterval(-3)))
+    #expect(!filter.hides(bundleID: id, url: nil, at: start.addingTimeInterval(-3.1)))
     #expect(
         filter.hides(bundleID: id + ".webapp.Child", url: nil, at: start.addingTimeInterval(899))
     )
