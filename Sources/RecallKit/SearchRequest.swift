@@ -23,6 +23,7 @@ public struct SearchRequest: Equatable, Sendable {
     package var realMatchesFirst = false
     package var askedAt: Date?
     public var answerLines = false
+    package var excerptLength: Int?
     public var mode: SearchMode
     public var kind: SearchKind
     public var app: String?
