@@ -63,6 +63,7 @@ struct DriveProblem: Equatable {
             "Google Drive didn’t accept the request. Try again later."
         case DriveError.incompleteListing:
             "Google Drive didn’t send its whole list of files. Try again later."
+        case let error as ConfigFileError where error.isLost: LostSettings.advice
         case let error as ConfigFileError where error.isMissing:
             "config.json is missing from Recall’s data folder, but Recall still uses time or space limits from it. Put the file back, then try again."
         case StorageError.keychain, StorageError.keyNotSaved:

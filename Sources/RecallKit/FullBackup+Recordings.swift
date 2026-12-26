@@ -155,10 +155,10 @@ extension FullBackup {
         var reads = 0
         for recording in recordings {
             let file = recording.file
-            let own = stored.copy(of: file, in: line)
+            let own = stored.wholeCopy(of: recording, in: line)
             guard file.hasSuffix(".enc"), let bytes = wholeSize(of: recording) else {
                 if own != nil { continue }
-                if let other = stored.copy(of: file, outside: line) {
+                if let other = stored.copyToTake(of: recording, for: line) {
                     plan.wait(for: recording, with: .copy(file, other))
                 } else if !neverSent.contains(file) || isOnThisMac(file) {
                     plan.missing += 1
@@ -210,9 +210,9 @@ extension FullBackup {
         let name = RecordingName(owner: owner, line: line, file: work.file).text
         do {
             switch work {
-            case .upload(_, let url, _):
+            case .upload(_, let url, let bytes):
                 let stamp = try SavedChecksum.stamp(of: url)
-                let saved = try await store.save(url, as: name)
+                let saved = try await store.save(url, as: name, holding: bytes)
                 if let checksum = saved.md5Checksum {
                     SavedChecksum.save(checksum, for: url, stampedBefore: stamp)
                 }
@@ -248,7 +248,7 @@ extension FullBackup {
         let file = copiesFolder.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
         try await store.download(copy, to: file)
-        _ = try await store.save(file, as: name)
+        _ = try await store.save(file, as: name, holding: copy.size ?? 0)
     }
 
     private var copiesFolder: URL {
@@ -296,8 +296,8 @@ extension FullBackup {
         guard agreed.covers(found) else { throw FullBackupError.oldMacHoldsMore(found) }
         let removal = await SideBySide.run(names) { name in
             if let recording = recordings[name.file], wholeSize(of: recording) == nil,
-                stored.copy(of: name.file, in: line.id) == nil,
-                let old = stored.copy(of: name.file, in: source)
+                stored.wholeCopy(of: recording, in: line.id) == nil,
+                let old = stored.copyToTake(of: recording, for: line.id, from: source)
             {
                 try await send(.copy(name.file, old), to: line.id, through: store)
             }
