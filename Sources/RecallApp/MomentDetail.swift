@@ -5,6 +5,7 @@ import SwiftUI
 
 @MainActor
 struct MomentDetail: View {
+    @Environment(\.glass) private var glass
     let item: RecallKit.SearchItem
     let context: CaptureContext
     var request: SearchRequest?
@@ -39,7 +40,7 @@ struct MomentDetail: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            header.modifier(ThemeWords())
             Divider()
             ScrollViewReader { proxy in
                 ScrollView {
@@ -49,7 +50,7 @@ struct MomentDetail: View {
                                 .frame(maxWidth: .infinity, minHeight: 220)
                         } else if let message = model.message {
                             Label(message, systemImage: "clock.badge.exclamationmark")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.quiet)
                         } else if model.canShowDetails {
                             switch item.source {
                             case .screen(let moment):
@@ -63,14 +64,16 @@ struct MomentDetail: View {
                             surrounding
                         }
                     }
+                    .modifier(ThemeWords())
                     .padding(PanelMetrics.edge)
                 }
+                .modifier(ThemeRimSpace())
                 .onChange(of: model.matchJumps) {
                     Task { proxy.scrollTo(MatchedText.mark, anchor: .center) }
                 }
             }
         }
-        .tint(RecallPalette.accent)
+        .tint(glass == nil ? RecallPalette.accent : glass.control)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .soundConfirmation(
             request: model.pendingSound,
@@ -124,7 +127,7 @@ struct MomentDetail: View {
                         .accessibilityIdentifier("recall.search.time")
                     }
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
                 }
                 .allowsHitTesting(false)
                 .background(PanelDragArea(help: title))
@@ -163,7 +166,7 @@ struct MomentDetail: View {
                 .buttonStyle(PanelIconButton())
                 Image(systemName: "lock.fill")
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.faint)
                     .accessibilityLabel("Encrypted recording")
                     .frame(width: PanelMetrics.control)
                     .allowsHitTesting(false)
@@ -184,7 +187,7 @@ struct MomentDetail: View {
             if count > 1 {
                 Text(model.match.map { "\($0 + 1) of \(count)" } ?? "\(count) matches")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
                     .accessibilityIdentifier("recall.search.match.count")
                     .allowsHitTesting(false)
             }
@@ -219,7 +222,7 @@ struct MomentDetail: View {
                         systemImage: "clock"
                     )
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
                     .padding()
                 } else if model.frameLoading {
                     ProgressView()
@@ -238,7 +241,7 @@ struct MomentDetail: View {
                 HStack(spacing: 12) {
                     Text(MomentDetailModel.frameCaption)
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.quiet)
                         .accessibilityHidden(true)
                     Slider(
                         value: Binding(
@@ -257,7 +260,7 @@ struct MomentDetail: View {
                     if let frame = model.frame {
                         Text(frame.capturedAt, format: .dateTime.hour().minute().second())
                             .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.quiet)
                     }
                 }
             }
@@ -281,7 +284,7 @@ struct MomentDetail: View {
                         systemImage: "clock"
                     )
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
                     .padding()
                 } else if model.frameLoading
                     || (model.screen == nil && model.previewMessage == nil)
@@ -296,7 +299,7 @@ struct MomentDetail: View {
                         systemImage: "display"
                     )
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
                     .padding()
                 }
             }
@@ -319,7 +322,7 @@ struct MomentDetail: View {
                     }
                 }
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.quiet)
                 .accessibilityHidden(true)
             }
         }
@@ -331,7 +334,7 @@ struct MomentDetail: View {
         VStack(alignment: .leading, spacing: 14) {
             Label(record.stream == .mic ? "Microphone" : "System audio", systemImage: "waveform")
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.quiet)
             if let range = model.audioRange {
                 HStack(spacing: 16) {
                     Button {
@@ -341,8 +344,8 @@ struct MomentDetail: View {
                             .font(.title3)
                             .frame(width: 42, height: 42)
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(RecallPalette.button)
+                    .modifier(ThemeProminent(isRound: true))
+                    .tint(glass.control)
                     .buttonBorderShape(.circle)
                     .accessibilityLabel(model.playing ? "Pause audio" : "Play matching audio")
                     .soundTrigger(asking: model.sound == .asking, action: model.togglePlayback)
@@ -368,20 +371,20 @@ struct MomentDetail: View {
                             )
                         }
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.quiet)
                     }
                 }
                 .soundControlGroup()
                 if model.playing, let status = model.soundPlan?.status, !status.isEmpty {
                     Text(status.joined(separator: " · "))
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.quiet)
                         .accessibilityIdentifier("recall.search.sound.status")
                 }
             } else {
                 Label(model.audioMessage ?? "Opening audio…", systemImage: "speaker.slash")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
             }
         }
         .padding(18)
@@ -391,7 +394,7 @@ struct MomentDetail: View {
     private func textSection(_ heading: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text(heading).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                Text(heading).font(.subheadline.weight(.semibold)).foregroundStyle(.quiet)
                 Spacer(minLength: 0)
                 if !text.isEmpty {
                     Button(action: onCopy) {
@@ -430,7 +433,7 @@ struct MomentDetail: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Around this moment")
-                        .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(.quiet)
                     ForEach(Array(moments.prefix(4))) { moment in
                         nearbyRow(
                             time: moment.timestamp,
@@ -456,15 +459,15 @@ struct MomentDetail: View {
 
     private func nearbyRow(time: Date, title: String, text: String, icon: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon).frame(width: 20).foregroundStyle(.secondary)
+            Image(systemName: icon).frame(width: 20).foregroundStyle(.quiet)
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text(title).font(.callout.weight(.medium))
                     Spacer()
                     Text(time, format: .dateTime.hour().minute().second())
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .font(.caption.monospacedDigit()).foregroundStyle(.quiet)
                 }
-                Text(text).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                Text(text).font(.callout).foregroundStyle(.quiet).lineLimit(2)
             }
         }
     }

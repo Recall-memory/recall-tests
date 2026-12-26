@@ -33,6 +33,10 @@ public struct DeletedRecords: Equatable, Sendable {
         self.videoSegments = videoSegments
         self.purged = purged
     }
+
+    package var mediaFiles: [String] {
+        audioSegments.map(\.file) + videoSegments.map(\.file)
+    }
 }
 
 extension RecallDatabase {
@@ -57,19 +61,44 @@ extension RecallDatabase {
         )
     }
 
+    package func deleteRecordsNotingMedia(
+        from start: Date,
+        to end: Date,
+        discardPendingIn folder: MediaFolder?,
+        automatic: Bool = false,
+        beforeCommit note: (DeletedRecords) -> Void,
+        beforeScrub: (DeletedRecords) -> Void = { _ in },
+        onlyScrubLeft: (DeletedRecords) -> Void = { _ in },
+        readingPendingWith store: (() throws -> EncryptedFileStore)? = nil
+    ) throws -> DeletedRecords {
+        try deleteRecords(
+            from: start,
+            to: end,
+            discardPendingIn: folder,
+            automatic: automatic,
+            removePending: PendingMediaRows.unlinkPending,
+            beforeCommit: note,
+            beforeScrub: beforeScrub,
+            onlyScrubLeft: onlyScrubLeft,
+            readingPendingWith: store
+        )
+    }
+
     func deleteRecords(
         from start: Date,
         to end: Date,
         discardPendingIn folder: MediaFolder?,
         automatic: Bool = false,
         removePending: (URL) throws -> Bool,
+        beforeCommit note: (DeletedRecords) -> Void = { _ in },
         beforeScrub: (DeletedRecords) -> Void = { _ in },
+        onlyScrubLeft: (DeletedRecords) -> Void = { _ in },
         readingPendingWith store: (() throws -> EncryptedFileStore)? = nil
     ) throws -> DeletedRecords {
         guard start < end else { throw StorageError.invalidDeletionRange }
         var deleted = try inTransaction {
             try markPurgePending()
-            return try recordingForBackup(from: start, to: end, unless: automatic) {
+            let deleted = try recordingForBackup(from: start, to: end, unless: automatic) {
                 var deleted = DeletedRecords()
                 let framesBefore = try video.frameCount()
                 var earliest = try moments.earliest(overlapping: start, end)
@@ -110,10 +139,11 @@ extension RecallDatabase {
                 deleted.mayHaveKeptOpenPage = openPages.mayHaveKept
                 return deleted
             }
+            note(deleted)
+            return deleted
         }
         beforeScrub(deleted)
         BackupStaging.clearLeftovers(in: directory)
-        deleted.purged = (try? purgeDeletedContent()) ?? false
         do {
             let result = try BackupRetirement.finish(in: database, directory: directory)
             deleted.backups = result.removed
@@ -122,6 +152,8 @@ extension RecallDatabase {
             let failure = error as? BackupRetirement.Failure ?? .incomplete
             deleted.backupErrors = [failure.description]
         }
+        onlyScrubLeft(deleted)
+        deleted.purged = (try? purgeDeletedContent()) ?? false
         return deleted
     }
 }

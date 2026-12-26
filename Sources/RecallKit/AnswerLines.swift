@@ -3,16 +3,20 @@ import Foundation
 public enum AnswerLines {
     public static let maxCharacters = 240
 
-    public static func excerpt(of text: String, for query: String, preserving snippet: String = "")
-        -> String?
-    {
+    public static func excerpt(
+        of text: String,
+        for query: String,
+        preserving snippet: String = "",
+        ignoringMasks: Bool = false
+    ) -> String? {
         let wanted = words(in: query)
         let phrase = AdjacentWords(query)
         let lines = text.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         var best: (index: Int, score: Int)?
-        for (index, line) in lines.enumerated() {
+        for (index, whole) in lines.enumerated() {
+            let line = ignoringMasks ? whole.replacing(/\[REDACTED:[^\]]*\]/, with: "…") : whole
             if let phrase, line.count <= maxCharacters, phrase.matches(line) {
                 best = (index, wanted.count)
                 break

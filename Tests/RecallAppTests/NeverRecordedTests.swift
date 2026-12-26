@@ -68,6 +68,17 @@ import Testing
     #expect(!NeverRecordedSection.unreadable(isMissing: false).contains("missing"))
 }
 
+@MainActor
+@Test func aHelperOfAListedAppCanBeAddedAndRemoved() {
+    let helper = FrontApp(name: "Helper", bundleID: "com.apple.Passwords.MenuBarExtra")
+    let entry = ExclusionEntry.app(helper.bundleID)
+    #expect(NeverRecordedSection.choice((helper, nil), among: []).app == helper)
+    #expect(entry.removalNote(among: [entry]).contains("still leaves out its text and video"))
+    #expect(entry.note(inUse: .defaults)?.contains("config.json") == true)
+    let own = ExclusionEntry.app("com.example.Vault.helper")
+    #expect(own.removalNote(among: [own]).contains("From now on"))
+}
+
 @Test func removingSaysWhenRecallsOwnListStillLeavesItOut() {
     #expect(ExclusionEntry.site("chase.com").removalNote().contains("still leaves it out"))
     #expect(ExclusionEntry.site("a.example").removalNote().contains("From now on"))

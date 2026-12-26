@@ -17,6 +17,8 @@ final class MeetingAudioPermission: @unchecked Sendable {
     private var ending: Ending?
     private var revision = 0
     private var approvedAt: ContinuousClock.Instant?
+    private var confirmedAt: ContinuousClock.Instant?
+    private var unclear = false
     static let longestOrdinaryStart: Duration = .seconds(3)
     static let lifetime: Duration = .milliseconds(2500)
 
@@ -37,8 +39,26 @@ final class MeetingAudioPermission: @unchecked Sendable {
             }
             self.app = app
             until = instant + Self.lifetime
+            confirmedAt = instant
+            unclear = false
             return true
         }
+    }
+
+    func waitUnclear(_ app: ListedApp) -> Bool {
+        lock.withLock {
+            let instant = now()
+            guard !manual, !suspended, self.app == app, let until, instant < until,
+                let confirmedAt, instant - confirmedAt < AudioRecorder.longestUnclearCall
+            else { return false }
+            self.until = instant + Self.lifetime
+            unclear = true
+            return true
+        }
+    }
+
+    var unclearSince: ContinuousClock.Instant? {
+        lock.withLock { !manual && app != nil && unclear ? confirmedAt : nil }
     }
 
     @discardableResult
@@ -62,12 +82,13 @@ final class MeetingAudioPermission: @unchecked Sendable {
 
     func finish() -> Int? {
         lock.withLock {
-            guard !manual, !suspended, let app, let until, now() < until else { return nil }
+            guard !manual, !suspended, let app, let until, now() < until, let confirmedAt
+            else { return nil }
             let generation = revision
             ending = Ending(
                 generation: generation,
                 app: app,
-                through: until - Self.lifetime
+                through: confirmedAt
             )
             revision += 1
             self.app = nil

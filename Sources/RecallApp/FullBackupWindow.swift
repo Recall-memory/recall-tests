@@ -91,6 +91,7 @@ final class SecretClipboard {
     private let board: NSPasteboard
     private(set) var expiry: Task<Void, Never>?
     private var ownChange: Int?
+    var onClear: (() -> Void)?
 
     init(board: NSPasteboard = .general) { self.board = board }
 
@@ -115,5 +116,6 @@ final class SecretClipboard {
         guard let ownChange else { return }
         self.ownChange = nil
         if board.changeCount == ownChange { board.clearContents() }
+        onClear?()
     }
 }

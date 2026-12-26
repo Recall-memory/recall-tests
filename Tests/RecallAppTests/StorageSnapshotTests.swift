@@ -16,6 +16,8 @@ import Testing
         "media/video/day/first": 50,
         "media/video/day/second": 15,
         "media/audio/day/first": 9,
+        "coverage/media/local/day/first": 30,
+        "coverage/media/page/day/first": 4,
         "unrelated": 1_000,
     ]
     for (name, count) in files {
@@ -31,9 +33,9 @@ import Testing
     let snapshot = try await model.storage()
 
     #expect(snapshot.database == 163)
-    #expect(snapshot.video == 65)
+    #expect(snapshot.video == 99)
     #expect(snapshot.audio == 9)
-    #expect(snapshot.total == 237)
+    #expect(snapshot.total == 271)
 }
 
 @Test func storageSnapshotDoesNotCreateMissingFiles() async throws {

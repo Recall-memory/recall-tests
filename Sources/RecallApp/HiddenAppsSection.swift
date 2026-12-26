@@ -22,7 +22,7 @@ struct HiddenAppsSection: View {
                 }
             } else {
                 if model.hiddenApps.isEmpty {
-                    Text("No hidden apps").foregroundStyle(.secondary)
+                    Text("No hidden apps").foregroundStyle(.quiet)
                 }
                 let names = model.hiddenApps.map { FrontApp.name(of: $0.bundleID) }
                 ForEach(Array(zip(model.hiddenApps, names)), id: \.0.bundleID) { rule, name in
@@ -63,6 +63,7 @@ struct HiddenAppsSection: View {
                 choosing = true
             }
         }
+        .modifier(ThemeControl())
         .fixedSize()
         .accessibilityIdentifier("recall.settings.hidden.add")
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.application]) { result in
@@ -77,10 +78,12 @@ struct HiddenAppsSection: View {
                 Button(duration.menuTitle) { model.handle(.setAppHide(app, duration)) }
             }
         } message: { _ in
-            Text("Always hides old and new screens. The others hide new screens only.")
+            Text(
+                "Always hides old and new screens. The others hide new screens and the last 3 seconds."
+            )
         }
         if let problem {
-            Text(problem).foregroundStyle(.secondary)
+            Text(problem).foregroundStyle(.quiet)
         }
     }
 
@@ -105,23 +108,24 @@ struct HiddenAppsSection: View {
                     Image(nsImage: icon)
                 } else {
                     Image(systemName: "app.dashed").font(.system(size: 22))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.quiet)
                 }
             }
             .frame(width: 28, height: 28)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: app.name)
-                Text(rule.until == nil ? "Old and new screens" : "New screens only")
-                    .font(.subheadline).foregroundStyle(.secondary)
+                Text(rule.until == nil ? "Old and new screens" : "New screens")
+                    .font(.subheadline).foregroundStyle(.quiet)
                 if isShared {
                     Text(verbatim: rule.bundleID)
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.quiet)
                 }
             }
             .help(rule.bundleID)
             Spacer(minLength: 0)
             Menu(rule.expiryLabel) { choices(for: app) }
+                .modifier(ThemeControl())
                 .fixedSize()
                 .accessibilityLabel("Change duration for \(app.name)")
                 .accessibilityValue(rule.expiryLabel)

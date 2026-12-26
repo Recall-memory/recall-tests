@@ -20,6 +20,7 @@ public struct RetentionReport: Equatable, Sendable {
     public var textRecords = 0
     public var pins = 0
     public var isHeld = false
+    public var madeRoom = false
     var driveCopiesStay = false
 
     public init(
@@ -94,9 +95,17 @@ public struct RetentionReport: Equatable, Sendable {
             verb: verb
         )
         return ages + kept + removed + unread + earlierNote
+            + (madeRoom ? Self.roomNote(policy) : "")
             + (budget.map { " " + $0.summary } ?? "")
             + (driveCopiesStay ? " " + DriveCopiesLeft.cleanupNote : "")
             + (isHeld ? " Then stopped, because the old Google Drive archive is on." : "")
+    }
+
+    private static func roomNote(_ policy: RetentionPolicy) -> String {
+        " The disk was full, so some expired recordings went first, to make room. What went "
+            + "before the disk filled up isn't counted."
+            + (policy.budgetBytes == nil
+                ? "" : " The storage limit waits until the next cleanup.")
     }
 
     private static func earlierNote(expired: Int, kept: Int, verb: String) -> String {
