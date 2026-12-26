@@ -185,6 +185,14 @@ private final class Mac: @unchecked Sendable {
         try handle.truncate(atOffset: 10)
     }
 
+    func sweep() throws -> MediaSweepReport {
+        try MediaSweep(
+            database: database,
+            mediaFolder: MediaFolder(dataDirectory: folder),
+            playbackFolder: folder.appendingPathComponent("playback")
+        ).run(now: day.addingTimeInterval(86_400))
+    }
+
     func has(_ file: String) -> Bool {
         FileManager.default.fileExists(atPath: folder.appendingPathComponent(file).path)
     }
@@ -1003,6 +1011,93 @@ private final class Mac: @unchecked Sendable {
         #expect(!copy.isEmpty && still.map(\.id) == copy.map(\.id))
     }
 
+    @Test func aCopyThatDriveNamesTwiceIsNeverRemoved() async throws {
+        let mac = try Mac()
+        for index in 0..<8 { try mac.addSound(index) }
+        try await mac.turnOn()
+        #expect(try await mac.copy().uploaded == 8)
+        let ids = Set(mac.drive.files().map(\.id))
+        mac.drive.repeatFilesOnTheNextPage()
+        for _ in 0..<2 {
+            #expect(try await mac.copy() == RecordingsReport())
+        }
+        #expect(Set(mac.drive.files().map(\.id)) == ids)
+
+        let name = try #require(mac.drive.names().first { RecordingName($0) != nil })
+        let older = mac.drive.add(name, Data("wrong".utf8), isOldest: true)
+        #expect(mac.drive.files().contains { $0.id == older })
+        #expect(try await mac.copy() == RecordingsReport())
+        #expect(Set(mac.drive.files().map(\.id)) == ids)
+    }
+
+    @Test func aCleanupKeepsTheGoodCopyOfARecordingThatWasCutShort() async throws {
+        let mac = try Mac()
+        let files = try (0..<3).map { try mac.addSound($0) }
+        try await mac.turnOn()
+        try mac.cutShort(files[2])
+        #expect(try await mac.copy().uploaded == 2)
+        let copy = mac.drive.files().filter { $0.name.hasSuffix(files[0]) }
+        try mac.cutShort(files[0])
+        let sweep = try mac.sweep()
+        #expect(sweep.lost == 2 && sweep.errors.isEmpty)
+        #expect(!mac.has(files[0]) && mac.has(files[1]) && !mac.has(files[2]))
+        let report = try await mac.copy()
+        #expect(report.removed == 0 && report.uploaded == 0)
+        #expect(report.count == RecordingsCount(missing: 1))
+        let still = mac.drive.files().filter { $0.name.hasSuffix(files[0]) }
+        #expect(!copy.isEmpty && still.map(\.id) == copy.map(\.id))
+        #expect(try await mac.play(files[0]) == Data("sound 0".utf8))
+        try mac.deleteSound(0)
+        #expect(try await mac.copy().removed == 1)
+        #expect(try mac.onDrive() == [files[1]])
+    }
+
+    @Test func aRestoredMacKeepsTheOnlyCopyOfARecordingThatWasCutShort() async throws {
+        let old = try Mac()
+        let file = try old.addSound(0)
+        try await old.turnOn()
+        try await old.copy()
+        let new = try await old.restored()
+        #expect(try await new.play(file) == Data("sound 0".utf8))
+        try new.cutShort(file)
+        _ = try new.sweep()
+        #expect(!new.has(file))
+        try await new.turnOn()
+        try await new.copy()
+        #expect(try new.onDrive() == [file])
+        #expect(try await new.play(file) == Data("sound 0".utf8))
+    }
+
+    @Test func aBackupAfterARestoreGoesOnAndCanBeRestoredAgain() async throws {
+        let began = Date() - 1
+        let old = try Mac()
+        try HistoryStart.mark(old.database.fileURL, at: began - 30 * 86_400)
+        let files = try [old.addSound(0), old.addSound(1), old.addVideo()]
+        try await old.turnOn()
+        try await old.copy()
+        let new = try await old.restored()
+        #expect(try #require(HistoryStart(of: new.database.fileURL)).date > began)
+        let line = try new.line()
+        try await new.turnOn()
+        #expect(try await new.copy().count == RecordingsCount())
+        let uploads = new.drive.requests.count { $0.contains("/session/") }
+        #expect(try await new.copy().uploaded == 0)
+        #expect(new.drive.requests.count { $0.contains("/session/") } == uploads)
+
+        let again = try #require(
+            try RecallDatabase.openExisting(in: new.folder, keyStore: new.keys)
+        )
+        #expect(try again.backupLine().id.uuidString == line)
+        _ = try await new.backup().run(now: later.addingTimeInterval(86_400))
+        #expect(try new.line() == line && new.onDrive() == Set(files))
+
+        try await new.backup().removeOldMacsBackup()
+        let third = try await new.restored()
+        #expect(try third.database.mediaFilePaths() == Set(files))
+        #expect(try await third.play(files[0]) == Data("sound 0".utf8))
+        #expect(try await third.play(files[2]) == Data("video".utf8))
+    }
+
     @Test func theNewestOfTwoCopiesIsPlayedAndTheOtherGoes() async throws {
         let mac = try Mac()
         let file = try mac.addSound(0)
@@ -1192,10 +1287,18 @@ private final class Counter: @unchecked Sendable {
     }
 
     private func delete(on mac: Mac) throws -> DeletionReport {
-        try RecentDeleter(
+        var beforeScrub: DeletionReport?
+        let report = try RecentDeleter(
             database: mac.database,
             mediaFolder: MediaFolder(dataDirectory: mac.folder)
-        ).delete(from: .distantPast, to: day.addingTimeInterval(90))
+        ).delete(
+            from: .distantPast,
+            to: day.addingTimeInterval(90),
+            onlyScrubLeft: { beforeScrub = $0 }
+        )
+        #expect(beforeScrub?.backupStays == report.backupStays)
+        #expect(beforeScrub?.isComplete == report.isComplete)
+        return report
     }
 
     private func lines(for state: FullBackupState) -> [String] {

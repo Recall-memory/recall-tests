@@ -14,9 +14,11 @@ struct CleanupBatch {
 }
 
 extension RecallDatabase {
-    public func deleteCopiesOfOldText(before cutoff: Date, copiesBefore copyCutoff: Date) throws
-        -> (records: Int, frames: Int, videoSegments: [VideoSegment])
-    {
+    public func deleteCopiesOfOldText(
+        before cutoff: Date,
+        copiesBefore copyCutoff: Date,
+        beforeCommit note: ([VideoSegment]) -> Void = { _ in }
+    ) throws -> (records: Int, frames: Int, videoSegments: [VideoSegment]) {
         try inTransaction {
             let old = try database.prepare(
                 """
@@ -30,9 +32,9 @@ extension RecallDatabase {
             let framesBefore = try video.frameCount()
             let copies = try deleteCopies(from: .distantPast, to: copyCutoff)
             if copies.moments > 0 { try markPurgePending() }
-            return (
-                copies.moments, framesBefore - (try video.frameCount()), copies.videoSegments
-            )
+            let frames = framesBefore - (try video.frameCount())
+            note(copies.videoSegments)
+            return (copies.moments, frames, copies.videoSegments)
         }
     }
 

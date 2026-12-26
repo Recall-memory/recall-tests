@@ -101,7 +101,10 @@ final class MeetingController {
         case over, unclear, late, paused, stopped, settings, refused
     }
 
-    private static let logger = Logger(subsystem: "io.github.harsha0912.recall", category: "audio")
+    nonisolated private static let logger = Logger(
+        subsystem: "io.github.harsha0912.recall",
+        category: "audio"
+    )
     static let longestEnding: Duration = .seconds(5)
     static let longestSoundWait: TimeInterval = 3
 
@@ -139,6 +142,7 @@ final class MeetingController {
     private let addsSound: (MeetingEndpoint) -> Bool
     private let leavesOutSound: (MeetingEndpoint) -> Bool
     private let renew: (MeetingEndpoint, Bool) -> Bool
+    private let waitUnclear: (MeetingEndpoint) -> Bool
     private let endAudio: () -> Void
     private let finishAudio: ((@escaping @Sendable (Bool) -> Void) -> () -> Void)?
     private let finishMicrophone: ((Date, Date, @escaping @Sendable (Bool) -> Void) -> () -> Void)?
@@ -147,6 +151,7 @@ final class MeetingController {
     private let clock: () -> ContinuousClock.Instant
     private let isMessageOpen: () -> Bool
     private let schedulesChecks: Bool
+    private let log: (String) -> Void
     private var consent = MeetingConsent()
     private var revision = UUID()
     private var outstanding: Check?
@@ -158,10 +163,14 @@ final class MeetingController {
     private var start: Date?
     private var lastSeen: Date?
     private var soundEnd = SoundEnd.refused
+    private var doubt: MeetingDoubt?
+    private var confirmedAt: ContinuousClock.Instant?
+    private var waitedFor: MeetingDoubt?
     private var sound = Sound.off {
         didSet {
             guard oldValue == .on, sound != .on else { return }
-            Self.logger.log("call sound ended: \(self.soundEnd.rawValue, privacy: .public)")
+            let why = soundEnd == .unclear ? doubt.map { "; \($0.rawValue)" } ?? "" : ""
+            log("call sound ended: \(soundEnd.rawValue)\(why)")
         }
     }
     private var hiddenCall: MeetingEndpoint?
@@ -190,6 +199,7 @@ final class MeetingController {
         addsSound: @escaping (MeetingEndpoint) -> Bool = { _ in true },
         leavesOutSound: @escaping (MeetingEndpoint) -> Bool = { _ in false },
         renew: @escaping (MeetingEndpoint, Bool) -> Bool,
+        waitUnclear: @escaping (MeetingEndpoint) -> Bool = { _ in false },
         endAudio: @escaping () -> Void,
         finishAudio: ((@escaping @Sendable (Bool) -> Void) -> () -> Void)? = nil,
         finishMicrophone: ((Date, Date, @escaping @Sendable (Bool) -> Void) -> () -> Void)? = nil,
@@ -197,7 +207,10 @@ final class MeetingController {
         now: @escaping () -> Date = Date.init,
         clock: @escaping () -> ContinuousClock.Instant = { .now },
         isMessageOpen: @escaping () -> Bool = { NSApp?.modalWindow != nil },
-        schedulesChecks: Bool = true
+        schedulesChecks: Bool = true,
+        log: @escaping (String) -> Void = { line in
+            MeetingController.logger.log("\(line, privacy: .public)")
+        }
     ) {
         self.preferences = preferences.filter { !$0.key.asksEveryTime || $0.value == .ask }
         self.eligible = eligible
@@ -208,6 +221,7 @@ final class MeetingController {
         self.addsSound = addsSound
         self.leavesOutSound = leavesOutSound
         self.renew = renew
+        self.waitUnclear = waitUnclear
         self.endAudio = endAudio
         self.finishAudio = finishAudio
         self.finishMicrophone = finishMicrophone
@@ -216,6 +230,7 @@ final class MeetingController {
         self.clock = clock
         self.isMessageOpen = isMessageOpen
         self.schedulesChecks = schedulesChecks
+        self.log = log
     }
 
     private var enabled: Set<MeetingApp> {
@@ -286,11 +301,15 @@ final class MeetingController {
         guard let check = beginCheck() else { return }
         let access = access()
         let read = Task.detached(priority: .utility) {
-            MeetingSignalReader(access: access).read(enabled: check.enabled)
+            var doubt: MeetingDoubt?
+            let signal = MeetingSignalReader(access: access).read(enabled: check.enabled) {
+                doubt = $0
+            }
+            return (signal, doubt)
         }
         Task { [weak self] in
-            let answer = await read.value
-            self?.complete(check, signal: answer)
+            let (signal, doubt) = await read.value
+            self?.complete(check, signal: signal, doubt: doubt)
         }
     }
 
@@ -324,15 +343,15 @@ final class MeetingController {
         return check
     }
 
-    func complete(_ check: Check, signal: MeetingSignal) {
+    func complete(_ check: Check, signal: MeetingSignal, doubt: MeetingDoubt? = nil) {
         guard outstanding?.id == check.id else { return }
         outstanding = nil
         guard !closed else { return }
         guard eligible() else { suspend(); return }
         let instant = clock()
-        if instant - check.started >= .seconds(1)
-            || lastSignal.map({ instant - $0 >= .milliseconds(2400) }) == true
-        {
+        let isStale = lastSignal.map { instant - $0 >= .milliseconds(2400) } == true
+        let isSlow = instant - check.started >= .seconds(1)
+        if isStale || (isSlow && sound != .on) {
             soundEnd = .late
             interrupt(lapsing: true)
             return
@@ -342,8 +361,15 @@ final class MeetingController {
             return
         }
         let seen = sameCall(signal)
-        let settled = sound.gaveUp && seen == consent.active.map { .confirmed($0) }
-        var signal = settled ? seen.unconfirmed : seen
+        let isStillOn = seen == consent.active.map { .confirmed($0) }
+        let doubt = isSlow && isStillOn ? .slow : doubt
+        if seen == .uncertain || (isSlow && isStillOn), let doubt, doubt.mayPass,
+            waits(after: check, because: doubt, at: instant)
+        {
+            return
+        }
+        let settled = sound.gaveUp && isStillOn
+        var signal = isSlow ? .uncertain : settled ? seen.unconfirmed : seen
         if case .possible(let endpoint) = signal, endpoint.app == .meet,
             endpoint != consent.active
         {
@@ -351,11 +377,18 @@ final class MeetingController {
         }
         soundEnd =
             switch signal {
+            case _ where isSlow: .late
             case .none: .over
             case .confirmed(let endpoint) where endpoint == consent.active: .refused
             case .possible(let endpoint)
             where endpoint.app == .meet && endpoint == consent.active: .refused
             default: .unclear
+            }
+        self.doubt =
+            switch signal {
+            case .uncertain: doubt
+            case .possible: .missingSign
+            case .none, .confirmed: .otherCall
             }
         if case .possible(let endpoint) = signal, endpoint.app == .meet, sound == .off {
             sound = .refused
@@ -409,6 +442,21 @@ final class MeetingController {
             offerSince = instant
         }
         if signal == .none { closedCards = [:] }
+    }
+
+    private func waits(
+        after check: Check,
+        because doubt: MeetingDoubt,
+        at instant: ContinuousClock.Instant
+    ) -> Bool {
+        guard sound == .on, check.revision == revision,
+            let active = consent.active, active == status.active, active.app != .meet,
+            let confirmedAt,
+            instant - confirmedAt < AudioRecorder.longestUnclearCall, waitUnclear(active)
+        else { return false }
+        waitedFor = doubt
+        lastSignal = instant
+        return true
     }
 
     private func sameCall(_ signal: MeetingSignal) -> MeetingSignal {
@@ -629,6 +677,7 @@ final class MeetingController {
             start = nil
             lastSeen = nil
             sound = .off
+            waitedFor = nil
             soundCameLate = false
             next.active = nil
             next.microphoneOnly = false
@@ -670,6 +719,11 @@ final class MeetingController {
             let mayStart = !endpoint.app.asksEveryTime || soundWasOffered
             let heard = wantsSound && mayStart && renew(endpoint, wasHeard)
             if heard {
+                if let waitedFor {
+                    log("call sound kept through an unclear moment; \(waitedFor.rawValue)")
+                }
+                waitedFor = nil
+                confirmedAt = instant
                 if !wasHeard, let start, date.timeIntervalSince(start) > Self.longestSoundWait {
                     soundCameLate = true
                 }
