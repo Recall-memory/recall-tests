@@ -341,9 +341,9 @@ public struct HistoryRestore: Sendable {
         let clips = try Self.leaveClipsWithoutWords(in: database)
         try database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         try database.execute("PRAGMA journal_mode = DELETE")
-        if let began = try manifest.began ?? Self.firstRecording(in: database) {
-            try? HistoryStart.mark(url, at: began)
-        }
+        let now = Date()
+        let began = manifest.began.flatMap { $0 <= manifest.madeAt ? $0 : nil }
+        try? HistoryStart.mark(url, at: max(began ?? now, now))
         try BackupLine.start(
             in: database,
             at: url,
@@ -367,19 +367,6 @@ public struct HistoryRestore: Sendable {
         )
         guard try !statement.step() else { return 0 }
         return database.changes
-    }
-
-    private static func firstRecording(in database: Database) throws -> Date? {
-        var first: Date?
-        for table in ["audio_segments", "video_segments"]
-        where try Schema.hasTable(table, in: database) {
-            let row = try database.prepare(
-                "SELECT min(started_at) FROM \(table) WHERE started_at > 0"
-            )
-            guard try row.step(), !row.isNull(at: 0) else { continue }
-            first = min(first ?? .distantFuture, row.date(at: 0))
-        }
-        return first
     }
 
     private func finishEarlierRestore(with keys: RecoveryKeys) throws -> RestoredHistory? {
