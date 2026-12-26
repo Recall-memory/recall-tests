@@ -72,9 +72,16 @@ public actor ParakeetEngine: TranscriptionEngine {
         }
         return parts.flatMap { part in
             buildWordTimings(from: part).map {
-                WordsAtTheEnd.Heard(word: timed($0), sureness: part.map(\.confidence))
+                WordsAtTheEnd.Heard(word: timed($0), tokens: part.map(token))
             }
         }
+    }
+
+    private static func token(_ token: TokenTiming) -> WordsAtTheEnd.Token {
+        WordsAtTheEnd.Token(
+            sureness: token.confidence,
+            isPunctuation: !token.token.contains { $0.isLetter || $0.isNumber }
+        )
     }
 
     private static func timed(_ word: WordTiming) -> TimedWord {

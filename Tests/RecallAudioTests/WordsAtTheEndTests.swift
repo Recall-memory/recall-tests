@@ -42,7 +42,7 @@ import Testing
                         start: $0.start - offset,
                         end: $0.end - offset
                     ),
-                    sureness: sureness
+                    tokens: sureness.map { WordsAtTheEnd.Token(sureness: $0) }
                 )
             }
         }
@@ -217,26 +217,57 @@ import Testing
         let samples = speechAtTheEnd
 
         for (added, text) in [(end, ["over there", "castle"]), (unsure, ["over there"])] {
-            let segments = try await ParakeetEngine.segments(of: samples) { part in
-                let offset = Double(samples.count - part.count) / TestAudio.rate
-                let tokens = part.count == samples.count ? first : first + added
-                return ASRResult(
-                    text: "",
-                    confidence: 1,
-                    duration: Double(part.count) / TestAudio.rate,
-                    processingTime: 0,
-                    tokenTimings: tokens.map {
-                        token(
-                            $0.token,
-                            $0.startTime - offset,
-                            $0.endTime - offset,
-                            $0.confidence
-                        )
-                    }
-                )
-            }
+            let segments = try await engine(first, then: first + added, of: samples)
 
             #expect(segments.map(\.text) == text)
+        }
+    }
+
+    @Test func aSureFullStopDoesNotCarryAnUnsureWord() async throws {
+        let first = [token("\u{2581}over", 24, 24.4), token("\u{2581}there", 24.5, 25)]
+        let samples = speechAtTheEnd
+
+        for (word, stop, text) in [
+            (Float(0.69), Float(0.9), ["over there"]),
+            (0.9, 0.1, ["over there"]),
+            (0.72, 0.9, ["over there", "ice."]),
+        ] {
+            let end = [
+                token("\u{2581}i", 27.9, 28.1, word),
+                token("ce", 28.1, 28.3, word),
+                token(".", 28.3, 28.4, stop),
+            ]
+            let segments = try await engine(first, then: first + end, of: samples)
+
+            #expect(segments.map(\.text) == text)
+        }
+    }
+
+    @Test func punctuationIsNotASecondToken() async throws {
+        let first = [token("\u{2581}over", 24, 24.4), token("\u{2581}there", 24.5, 25)]
+        let end = [token("\u{2581}yeah", 27.9, 28.3), token(".", 28.3, 28.4)]
+        let segments = try await engine(first, then: first + end, of: speechAtTheEnd)
+
+        #expect(segments.map(\.text) == ["over there"])
+    }
+
+    private func engine(
+        _ whole: [TokenTiming],
+        then again: [TokenTiming],
+        of samples: [Float]
+    ) async throws -> [TranscriptSegment] {
+        try await ParakeetEngine.segments(of: samples) { part in
+            let offset = Double(samples.count - part.count) / TestAudio.rate
+            let tokens = part.count == samples.count ? whole : again
+            return ASRResult(
+                text: "",
+                confidence: 1,
+                duration: Double(part.count) / TestAudio.rate,
+                processingTime: 0,
+                tokenTimings: tokens.map {
+                    token($0.token, $0.startTime - offset, $0.endTime - offset, $0.confidence)
+                }
+            )
         }
     }
 

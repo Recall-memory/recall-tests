@@ -1,9 +1,14 @@
 import Foundation
 
 enum WordsAtTheEnd {
+    struct Token: Equatable, Sendable {
+        var sureness: Float
+        var isPunctuation = false
+    }
+
     struct Heard: Equatable, Sendable {
         var word: TimedWord
-        var sureness: [Float]
+        var tokens: [Token]
     }
 
     typealias Read = (_ samples: [Float]) async throws -> [Heard]
@@ -39,7 +44,7 @@ enum WordsAtTheEnd {
                     start: $0.word.start + offset,
                     end: $0.word.end + offset
                 ),
-                sureness: $0.sureness
+                tokens: $0.tokens
             )
         }
         let added = following(last, in: moved, from: offset).filter {
@@ -64,9 +69,11 @@ enum WordsAtTheEnd {
     }
 
     private static func isSure(_ added: [Heard]) -> Bool {
-        let sureness = added.flatMap(\.sureness)
-        guard sureness.count >= leastTokens else { return false }
-        return sureness.reduce(0, +) / Float(sureness.count) >= leastSureness
+        let tokens = added.flatMap(\.tokens)
+        return [tokens, tokens.filter { !$0.isPunctuation }].allSatisfy {
+            $0.count >= leastTokens
+                && $0.map(\.sureness).reduce(0, +) / Float($0.count) >= leastSureness
+        }
     }
 
     private static func plain(_ text: String) -> String {

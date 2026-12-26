@@ -12,7 +12,7 @@ Words are only added after the last known word:
 - If the second read has that word more than once there, the latest one counts. A quickly repeated word can then lack one repetition, but isn't written twice.
 - A word that starts before the last known one ends is left out.
 - A word where the clip has no sound is left out.
-- The words to add need at least two tokens and an average confidence of 0.7. FluidAudio asks the same of its own second try, because noise read again can turn into words. The bar is for all added words together, not for each one.
+- The words to add need at least two tokens and an average confidence of 0.7. FluidAudio asks the same of its own second try, because noise read again can turn into words. Here they have to pass once with punctuation and once without it, so a sure full stop can't carry an unsure word. The bar is for all added words together, not for each one.
 - If the second read fails, the first one stays as it is.
 
 A clip without any words is left as it was, and so is one of up to 15 seconds, because it was already read in one go.
