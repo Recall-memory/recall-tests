@@ -69,13 +69,23 @@ public struct ExclusionList: Equatable, Codable, Sendable {
     }
 
     func excludesApp(bundleID: String) -> Bool {
+        coversApp(bundleID: bundleID, helpers: true)
+    }
+
+    func coversApp(bundleID: String, helpers: Bool = false) -> Bool {
         let wanted = bundleID.lowercased()
         return effectiveBundleIDs.contains { excluded in
             let lowered = excluded.lowercased()
-            return wanted == lowered || wanted.hasPrefix(lowered + ".app.")
-                || wanted.hasPrefix(lowered + ".webapp.")
+            if wanted == lowered { return true }
+            guard wanted.hasPrefix(lowered + ".") else { return false }
+            return wanted.hasPrefix(lowered + ".app.") || wanted.hasPrefix(lowered + ".webapp.")
+                || helpers && Self.builtInBundleIDs.contains(lowered)
         }
     }
+
+    private static let builtInBundleIDs = Set(
+        defaultBundleIDs.union(systemPasswordPrompts).map { $0.lowercased() }
+    )
 
     public func isPrivateWindow(title: String) -> Bool {
         guard !recordsPrivateWindows else { return false }

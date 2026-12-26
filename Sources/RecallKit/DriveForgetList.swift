@@ -22,7 +22,9 @@ public enum DriveForgetList {
 
     package static func turnOffIfEmpty(in directory: URL, at now: Date = Date()) throws -> Bool {
         try ProcessLock.driveForget.held(in: directory) {
-            guard try loadPending(in: directory).isEmpty else { return false }
+            guard try !hasUnsureNotes(in: directory), try loadPending(in: directory).isEmpty else {
+                return false
+            }
             try DriveCopiesLeft.mark(in: directory, at: now)
             try GoogleDriveSwitch.set(false, in: directory)
             return true
@@ -42,6 +44,7 @@ public enum DriveForgetList {
             for name in [fileName, DriveCopiesLeft.fileName] {
                 try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
             }
+            removeEveryNote(in: directory)
         }
     }
 
@@ -50,13 +53,12 @@ public enum DriveForgetList {
     }
 
     package static func loadPending(in dataDirectory: URL) throws -> Set<String> {
-        let url = dataDirectory.appendingPathComponent(fileName)
+        try loadList(in: dataDirectory).union(loadNotes(in: dataDirectory))
+    }
+
+    private static func loadList(in dataDirectory: URL) throws -> Set<String> {
         do {
-            let text = try String(contentsOf: url, encoding: .utf8)
-            guard text.isEmpty || text.hasSuffix("\n") else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
-            return Set(text.split(separator: "\n").map(String.init))
+            return try read(dataDirectory.appendingPathComponent(fileName))
         } catch CocoaError.fileReadNoSuchFile {
             return []
         }
@@ -66,13 +68,14 @@ public enum DriveForgetList {
         guard !handled.isEmpty else { return }
         try ProcessLock.driveForget.held(in: dataDirectory) {
             try updateLocked(in: dataDirectory) { $0.subtract(handled) }
+            try removeFromNotes(handled, in: dataDirectory)
         }
     }
 
     private static func updateLocked(in directory: URL, _ change: (inout Set<String>) -> Void)
         throws
     {
-        let current = try loadPending(in: directory)
+        let current = try loadList(in: directory)
         var next = current
         change(&next)
         guard current != next else { return }
@@ -80,8 +83,7 @@ public enum DriveForgetList {
         if next.isEmpty {
             try FileManager.default.removeItem(at: url)
         } else {
-            let lines = next.sorted().map { $0 + "\n" }.joined()
-            try Data(lines.utf8).write(to: url, options: .atomic)
+            try write(next, to: url)
         }
     }
 }

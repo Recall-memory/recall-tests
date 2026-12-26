@@ -77,7 +77,9 @@ struct HiddenAppsSection: View {
                 Button(duration.menuTitle) { model.handle(.setAppHide(app, duration)) }
             }
         } message: { _ in
-            Text("Always hides old and new screens. The others hide new screens only.")
+            Text(
+                "Always hides old and new screens. The others hide new screens and the last 3 seconds."
+            )
         }
         if let problem {
             Text(problem).foregroundStyle(.secondary)
@@ -112,7 +114,7 @@ struct HiddenAppsSection: View {
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: app.name)
-                Text(rule.until == nil ? "Old and new screens" : "New screens only")
+                Text(rule.until == nil ? "Old and new screens" : "New screens")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if isShared {
                     Text(verbatim: rule.bundleID)
