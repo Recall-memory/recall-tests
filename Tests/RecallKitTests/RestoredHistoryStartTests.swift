@@ -25,7 +25,6 @@ private final class MovedKeys: KeyStore, @unchecked Sendable {
 private struct MovedHistory {
     let root = temporaryFolder()
     let now = Date()
-    let began: Date
     let videos: [String]
     let database: RecallDatabase
 
@@ -37,7 +36,9 @@ private struct MovedHistory {
         Date(timeIntervalSince1970: (now.timeIntervalSince1970 - days * day).rounded(.down))
     }
 
-    init(manifestHasDate: Bool) async throws {
+    init(manifestHasDate: Bool, begunDaysAgo age: Double = 30, backedUpDaysAhead ahead: Double = 0)
+        async throws
+    {
         let (old, disk) = (
             root.appendingPathComponent("old", isDirectory: true),
             root.appendingPathComponent("disk", isDirectory: true)
@@ -73,8 +74,7 @@ private struct MovedHistory {
             videos.append(file)
         }
         self.videos = videos
-        began = Self.at(manifestHasDate ? 30 : 9, before: now)
-        try HistoryStart.mark(source.fileURL, at: Self.at(30, before: now))
+        try HistoryStart.mark(source.fileURL, at: Self.at(age, before: now))
 
         let secrets = try RecoveryKeys(from: keys)
         let code = RecoveryCode()
@@ -87,7 +87,7 @@ private struct MovedHistory {
             store: place
         )
         backup.freeBytes = { _ in 1 << 40 }
-        _ = try await backup.run(now: now)
+        _ = try await backup.run(now: now + ahead * day)
         if !manifestHasDate {
             let name = try #require(
                 try await place.list().map(\.name).first { $0.hasSuffix("/manifest") }
@@ -101,6 +101,7 @@ private struct MovedHistory {
         let newKeys = MovedKeys()
         _ = try await HistoryRestore(store: place, dataDirectory: folder, keyStore: newKeys)
             .run(code: code)
+        try RestoredBackup(account: "sample", backup: UUID(), restoredAt: Date()).save(in: folder)
         database = try #require(try RecallDatabase.openExisting(in: folder, keyStore: newKeys))
         try FileManager.default.copyItem(
             at: old.appendingPathComponent(MediaFolder.folderName),
@@ -122,27 +123,48 @@ private struct MovedHistory {
 }
 
 @Test(arguments: [true, false])
-func aRestoredHistoryKeepsItsAge(manifestHasDate: Bool) async throws {
+func aRestoredHistoryBeginsWithTheRestore(manifestHasDate: Bool) async throws {
     let history = try await MovedHistory(manifestHasDate: manifestHasDate)
     defer { history.remove() }
-    let start = try #require(history.earlier.startedAt)
-    #expect(abs(start.timeIntervalSince(history.began)) < 1)
+    let start = try #require(HistoryStart(of: history.database.fileURL)?.date)
+    #expect(start > history.now - 1)
+    #expect(try #require(history.earlier.startedAt) > start && history.earlier.beganWithRestore)
     #expect(try history.earlier.recordings().isEmpty)
     let line = try #require(try history.database.recordedLine())
     #expect(try history.database.backupLine() == line)
 }
 
+@Test(arguments: [0.0, 2])
+func aLaterDateOfTheOldHistoryStaysOnlyIfItsBackupIsLaterToo(_ daysAhead: Double) async throws {
+    let history = try await MovedHistory(
+        manifestHasDate: true,
+        begunDaysAgo: -1,
+        backedUpDaysAhead: daysAhead
+    )
+    defer { history.remove() }
+    let start = try #require(HistoryStart(of: history.database.fileURL)?.date)
+    let isLater = start > MovedHistory.at(-0.5, before: history.now)
+    #expect(isLater == (daysAhead > 0))
+    let line = try #require(try history.database.recordedLine())
+    #expect(try history.database.backupLine() == line)
+}
+
 @Test(arguments: [true, false])
-func cleanupRemovesWhatARestoredHistoryLeftBehind(manifestHasDate: Bool) async throws {
+func cleanupKeepsWhatIsUnlistedFromBeforeTheRestore(manifestHasDate: Bool) async throws {
     let history = try await MovedHistory(manifestHasDate: manifestHasDate)
     defer { history.remove() }
     try history.forgetRow(of: history.videos[1])
-    #expect(try history.earlier.recordings().isEmpty)
+    #expect(try history.earlier.recordings().count == 1)
 
     let report = try MediaSweep(database: history.database, mediaFolder: history.media)
         .run(now: history.now)
 
-    #expect(report.removed == 1 && report.errors.isEmpty)
+    #expect(report.removed == 0 && report.errors.isEmpty)
+    #expect(history.left() == [true, true, true])
+
+    let deleted = try RecentDeleter(database: history.database, mediaFolder: history.media)
+        .delete(from: history.now - 6 * day, to: history.now - 4 * day)
+    #expect(deleted.earlierDeleted == 1)
     #expect(history.left() == [true, false, true])
 }
 
@@ -163,6 +185,10 @@ func deleteRecentTreatsRestoredRecordingsAsItsOwn(manifestHasDate: Bool) async t
 func theStorageLimitCountsRecordingsOfADatabasePutBack(manifestHasDate: Bool) async throws {
     let history = try await MovedHistory(manifestHasDate: manifestHasDate)
     defer { history.remove() }
+    try FileManager.default.removeItem(
+        at: history.folder.appendingPathComponent(RestoredBackup.fileName)
+    )
+    try HistoryStart.mark(history.database.fileURL, at: MovedHistory.at(30, before: history.now))
     try history.forgetRow(of: history.videos[2])
     #expect(try history.earlier.files().videoBytes >= Int64(3 * size))
     try history.database.purgeDeletedContent()

@@ -9,7 +9,7 @@ import RecallStorage
 enum NewInstall {
     private static let files = [
         OnboardingRecord.fileName, RecordingControl.fileName, RecallDatabase.fileName,
-        UserSettings.fileName, "media",
+        UserSettings.fileName, SettingsFileMark.fileName, "media",
     ]
 
     @discardableResult

@@ -1072,6 +1072,17 @@ func theMenuSaysInPlainWordsThatVideoIsNotSaved(video: String, note: [String]) {
     #expect(state.menuWarning?.action == .settings(.diagnostics))
     #expect(details().contains { $0.hasPrefix("12 recordings from before ") })
     #expect(details().contains(state.earlierRecordings?.advice ?? "none"))
+    state.storageLimitNote = "Recall deleted video. To keep more, set storage.budgetGB"
+    #expect(state.shownStorageLimitNote == state.storageLimitNote)
+    state.settingsWentMissing = true
+    #expect(!details().contains { $0.contains("config.json") })
+    #expect(details().contains { $0.contains("If you put back an older recall.db") })
+    #expect(state.shownStorageLimitNote == "Recall deleted video.")
+    state.settingsWentMissing = false
+    var withoutHistory = state
+    withoutHistory.markDatabaseLost()
+    #expect(withoutHistory.shownStorageLimitNote == "Recall deleted video.")
+    #expect(withoutHistory.leavesOutLimitAdvice)
 
     state.earlierRecordings = EarlierRecordingsNote(count: 12, since: Date() - 8 * 86_400)
     #expect(state.menuWarning == nil)
