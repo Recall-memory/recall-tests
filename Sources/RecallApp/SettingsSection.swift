@@ -9,6 +9,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case aiApps = "AI Apps on This Mac"
     case cloudApps = "Cloud AI Apps"
     case hiddenApps = "Hidden from AI"
+    case theme = "Theme"
     case shortcuts = "Shortcuts"
     case storage = "Storage"
     case general = "Startup & Updates"
@@ -21,7 +22,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     static let sidebar: [[SettingsSection]] = [
         [.recording, .sound, .neverRecorded],
         [.aiApps, .cloudApps, .hiddenApps],
-        [.shortcuts, .storage, .general, .permissions, .diagnostics, .developer],
+        [.theme, .shortcuts, .storage, .general, .permissions, .diagnostics, .developer],
     ]
 
     static let screenImagesSetup =
@@ -58,6 +59,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .hiddenApps: "eye.slash"
         case .storage: "externaldrive"
         case .permissions: "hand.raised"
+        case .theme: "paintpalette"
         case .shortcuts: "keyboard"
         case .diagnostics: "waveform.path.ecg"
         case .developer: "terminal"
@@ -73,6 +75,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .cloudApps:
             "For AI apps that run online instead of on this Mac. Also called Remote MCP."
         case .hiddenApps: "Keep an app’s screens away from AI apps. Recall still records them."
+        case .theme: "The color of Recall’s window."
         case .shortcuts: "Keys that work from any app."
         case .storage: "How much space your history takes, where it is and how to remove it."
         case .general: "Open Recall when you log in, and choose how it updates."
@@ -179,7 +182,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 }
                 entries.append(.info(Self.screenImagesSetup))
             }
-        case .cloudApps, .neverRecorded: break
+        case .cloudApps, .neverRecorded, .theme: break
         case .hiddenApps:
             entries.append(.info(FrontApp.hiddenAppsNote))
         case .storage:

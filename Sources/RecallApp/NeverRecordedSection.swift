@@ -25,7 +25,7 @@ struct NeverRecordedSection: View {
             Section("Apps") {
                 rows(entries.filter(\.isApp), empty: "No apps added")
                 add(entries).marked(.excludedApps, model.mark)
-                if let appProblem { Text(appProblem).foregroundStyle(.secondary) }
+                if let appProblem { Text(appProblem).foregroundStyle(.quiet) }
             }
             Section {
                 rows(entries.filter { !$0.isApp }, empty: "No websites added")
@@ -38,7 +38,7 @@ struct NeverRecordedSection: View {
                         .accessibilityLabel("Add website")
                 }
                 .marked(.excludedSites, model.mark)
-                if let problem { Text(problem).foregroundStyle(.secondary) }
+                if let problem { Text(problem).foregroundStyle(.quiet) }
             } header: {
                 Text("Websites")
             } footer: {
@@ -47,7 +47,7 @@ struct NeverRecordedSection: View {
             Section {
                 DisclosureGroup("Left out by Recall") {
                     Text("Password apps, banks and similar websites. They can’t be removed.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.quiet)
                     ForEach(ExclusionList.builtInApps, id: \.self) { Text(verbatim: $0) }
                     ForEach(ExclusionList.defaults.hosts, id: \.self) { Text(verbatim: $0) }
                 }
@@ -65,7 +65,7 @@ struct NeverRecordedSection: View {
     }
 
     @ViewBuilder private func rows(_ entries: [ExclusionEntry], empty: String) -> some View {
-        if entries.isEmpty { Text(empty).foregroundStyle(.secondary) }
+        if entries.isEmpty { Text(empty).foregroundStyle(.quiet) }
         ForEach(Self.unique(entries), id: \.self) { row($0, among: entries) }
     }
 
@@ -80,7 +80,7 @@ struct NeverRecordedSection: View {
                 Text(verbatim: entry.name)
                 if let note = entry.note(inUse: model.exclusionsInUse()) {
                     Text(note)
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.quiet)
                 }
             }
             .help(entry.text)
@@ -119,6 +119,7 @@ struct NeverRecordedSection: View {
                 choosing = true
             }
         }
+        .modifier(ThemeControl())
         .fixedSize()
         .accessibilityIdentifier("recall.settings.never.add")
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.application]) { result in
@@ -194,9 +195,13 @@ extension ExclusionEntry {
             case .site(let host): rest.hosts.append(host)
             }
         }
-        return isCovered(by: rest)
-            ? "Another entry in your list still leaves it out."
-            : "From now on, Recall records it like anything else."
+        if isCovered(by: rest) { return "Another entry in your list still leaves it out." }
+        if case .app(let id) = self,
+            ExclusionList.defaults.exclusionReason(bundleID: id, windowTitle: "", url: nil) != nil
+        {
+            return "Recall’s own list still leaves out its text and video."
+        }
+        return "From now on, Recall records it like anything else."
     }
 
     func note(inUse list: ExclusionList?) -> String? {

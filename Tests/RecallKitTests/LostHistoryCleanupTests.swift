@@ -486,6 +486,65 @@ func whatCannotBeToldInTheOtherFolderLeavesTheAnswerOpen(_ name: String) throws 
     #expect(note?.advice.hasPrefix("While Google Drive is on, they stay on this Mac. ") == true)
 }
 
+@Test func deleteRecentNotesUnlistedRecordingsWhenTheDriveListIsDamaged() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let paths = try history.fill()
+    try history.loseDatabase(.missing)
+    let database = try history.open()
+    try GoogleDriveSwitch.set(true, in: history.folder)
+    let list = history.folder.appendingPathComponent(DriveForgetList.fileName)
+    try Data("truncated".utf8).write(to: list)
+
+    let report = try RecentDeleter(database: database, mediaFolder: history.mediaFolder)
+        .delete(from: history.now - 6 * day, to: .distantFuture)
+
+    #expect(history.left(paths) == 2)
+    #expect(report.fileErrors.contains { $0.contains("until it can read its list") })
+    try FileManager.default.removeItem(at: list)
+    #expect(try DriveForgetList.loadPending(in: history.folder) == Set(paths.suffix(4)))
+}
+
+@Test(arguments: HistoryLoss.allCases)
+func aLostHistoryKeepsItsDriveCopies(loss: HistoryLoss) throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let paths = try history.fill()
+    try GoogleDriveSwitch.set(true, in: history.folder)
+    _ = try #require(try DriveForgetList.prepare(paths, in: history.folder))
+    try history.loseDatabase(loss)
+    let database = try history.open()
+
+    for later in [0, day, 3 * day] {
+        try DriveForgetList.settle(in: history.folder, with: database, now: history.now + later)
+        for cleanup in CleanupRun.allCases {
+            try history.cleanUp(database, cleanup, at: history.now + later)
+        }
+        #expect(try DriveForgetList.loadPending(in: history.folder).isEmpty)
+        #expect(history.left(paths) == 6)
+    }
+    #expect(try !DriveForgetList.hasUnsureNotes(in: history.folder))
+}
+
+@Test func aFinishedDeleteStillReachesDriveWhenItsFilesAreLeft() throws {
+    let history = SavedHistory()
+    defer { history.clean() }
+    let paths = try history.fill()
+    let database = try history.open()
+    try GoogleDriveSwitch.set(true, in: history.folder)
+    _ = try database.deleteRecordsNotingMedia(
+        from: .distantPast,
+        to: .distantFuture,
+        discardPendingIn: nil,
+        beforeCommit: { _ = try? DriveForgetList.prepare($0.mediaFiles, in: history.folder) }
+    )
+    try #require(history.left(paths) == 6)
+
+    try DriveForgetList.settle(in: history.folder, with: database)
+
+    #expect(try DriveForgetList.loadPending(in: history.folder) == Set(paths))
+}
+
 @Test func aClockThatWasSetBackDoesNotCostTheRecordings() throws {
     let history = SavedHistory()
     defer { history.clean() }

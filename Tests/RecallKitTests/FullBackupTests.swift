@@ -854,6 +854,32 @@ private final class BackedUpMac: @unchecked Sendable {
         #expect(try mac.titles().count == 30)
     }
 
+    @Test func aRestoreFinishedLaterCountsFromItsEnd() async throws {
+        let mac = try BackedUpMac(moments: 3)
+        try await mac.backup().turnOn(code: mac.code, now: day)
+        _ = try await mac.backup().run(now: day)
+        let new = mac.folder.appendingPathComponent("new", isDirectory: true)
+        let keys = TestKeys()
+        var stopping = mac.restore(into: new, keys: keys)
+        stopping.reached = { if $0 == .databasePlaced { throw CocoaError(.userCancelled) } }
+        await #expect(throws: CocoaError.self) { _ = try await stopping.run(code: mac.code) }
+        let long = Date(timeIntervalSince1970: 1_000_000_000)
+        func age() throws {
+            var source = try #require(RestoredBackup.load(in: new))
+            source.restoredAt = long
+            try source.save(in: new)
+        }
+        try age()
+        let before = Date()
+        _ = try await mac.restore(into: new, keys: keys).run(code: mac.code)
+        #expect(try #require(RestoredBackup.load(in: new)?.restoredAt) >= before)
+
+        try age()
+        let onlyKeys = try await mac.restore(into: new, keys: TestKeys()).run(code: mac.code)
+        #expect(onlyKeys.madeAt == nil)
+        #expect(RestoredBackup.load(in: new)?.restoredAt == long)
+    }
+
     @Test func aFailedRestoreLeavesDriveAsItWas() async throws {
         let mac = try BackedUpMac()
         let new = mac.folder.appendingPathComponent("new", isDirectory: true)

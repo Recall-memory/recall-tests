@@ -246,7 +246,7 @@ struct RemoteAccessView: View {
                     Text(access.connection == nil ? "Proposed URL" : "Server URL")
                         .font(.headline).accessibilityAddTraits(.isHeader)
                     Spacer()
-                    Text("⌘C").font(.callout).foregroundStyle(.secondary).accessibilityHidden(true)
+                    Text("⌘C").font(.callout).foregroundStyle(.quiet).accessibilityHidden(true)
                     Button("Copy URL", systemImage: "doc.on.doc") { access.copyURL(server) }
                         .accessibilityLabel("Copy URL")
                         .accessibilityValue(access.urlStatus)
@@ -263,7 +263,7 @@ struct RemoteAccessView: View {
                     Text(
                         "Use this address as the server URL. It goes live after you start the funnel."
                     )
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
                     .wrapped()
                 }
             }

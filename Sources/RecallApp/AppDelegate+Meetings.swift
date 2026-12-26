@@ -85,6 +85,13 @@ extension AppDelegate {
                     continuing: continuing
                 )
             },
+            waitUnclear: { [weak self] endpoint in
+                guard let self, let context, let audio = statusItem.audio,
+                    meetingDetectionAvailable, CGPreflightScreenCaptureAccess(),
+                    let bundleID = MeetingAccess.soundSource(of: endpoint, in: context)
+                else { return false }
+                return audio.waitUnclearMeeting(bundleID: bundleID, pid: endpoint.pid)
+            },
             endAudio: { [weak self] in self?.statusItem.audio?.endMeetingAudio() },
             finishAudio: { [weak self] report in
                 guard let audio = self?.statusItem.audio else {
