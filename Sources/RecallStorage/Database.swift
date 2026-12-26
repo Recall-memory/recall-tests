@@ -6,12 +6,16 @@ final class Database {
 
     static let sqlCipherStartStatus: Int32 = sqlite3_initialize()
 
+    private let url: URL
+    private let key: MaskedKey
     private let handle: OpaquePointer
 
     private let lock = NSRecursiveLock()
 
     private var afterCommit: [() -> Void] = []
 
+    let failedSaves = FailedSaves()
+    let savedPages = SavedPages()
     var hasDamagedBackupTables = false
     var momentSpan = MomentSpan()
     var knownApps: [Bool: KnownApps] = [:]
@@ -23,6 +27,8 @@ final class Database {
         creates: Bool = true,
         busyMilliseconds: Int32 = busyTimeoutMilliseconds
     ) throws {
+        self.url = url
+        self.key = MaskedKey(key)
         guard key.count == DatabaseKey.byteCount else {
             throw StorageError.badKeyLength(key.count)
         }
@@ -55,6 +61,10 @@ final class Database {
 
     deinit {
         sqlite3_close(handle)
+    }
+
+    func connectAgain() throws -> Database {
+        try Database(url: url, key: key.plain, creates: false)
     }
 
     func setBusyTimeout(milliseconds: Int32) {
