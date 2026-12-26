@@ -481,11 +481,16 @@ public struct HistoryBackup: Sendable {
     }
 
     private func readSettings() throws -> Data? {
-        let data: Data
+        let file = directory.appendingPathComponent(UserSettings.fileName)
+        var data: Data
         do {
-            data = try Data(contentsOf: directory.appendingPathComponent(UserSettings.fileName))
+            data = try Data(contentsOf: file)
         } catch CocoaError.fileReadNoSuchFile {
-            return nil
+            guard !SettingsFileMark.settingsAreLost(in: directory) else {
+                throw HistoryBackupError.settingsMissing
+            }
+            guard SettingsFileMark.hasSettings(in: directory) else { return nil }
+            data = try Data(contentsOf: file)
         }
         do {
             _ = try UserSettings.decode(from: data)
@@ -557,9 +562,11 @@ public struct HistoryBackup: Sendable {
         let best = try noteNewestComplete(of: manifests, names: names, in: files)
         let started = try database.startedBackups()
         let withManifest = Set(files.compactMap { names.backupID(ofManifest: $0.name) })
+        let withFiles = Set(files.compactMap { names.backupID(ofFile: $0.name) })
         let kept =
-            best?.id
+            try best?.id
             ?? started.last(where: withManifest.contains)
+            ?? database.finishedBackups().last(where: withFiles.contains)
         guard try await removeOwnBackups(except: kept, names: names, in: files).isEmpty else {
             throw HistoryBackupError.cannotRemoveOldFiles
         }
@@ -589,7 +596,8 @@ public struct HistoryBackup: Sendable {
             started.first { name.hasPrefix(names.backup($0)) }
         }
         let old = stored.filter { $0.key != nil && $0.key != kept }
-        let leftovers = await remove(old.flatMap(\.value))
+        let manifests = old.keys.compactMap { $0.map(names.manifest) }
+        let leftovers = await remove(Array(Set(old.values.joined()).union(manifests)))
         if leftovers.isEmpty {
             let seen = Set(stored.keys.compactMap { $0 })
             let whole = Set(try database.backupsThatMayBeWhole())

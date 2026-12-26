@@ -20,6 +20,18 @@ struct ConfigCommand: ParsableCommand {
 
         func run() {
             print(ConfigFile.url(in: data.directory).path)
+            if let warning = Self.warning(in: data.directory) {
+                FileHandle.standardError.write(Data("\(warning)\n".utf8))
+            }
+        }
+
+        static func warning(in directory: URL) -> String? {
+            do {
+                try ConfigFile.requireSettings(in: directory)
+                return nil
+            } catch {
+                return "\(error)"
+            }
         }
     }
 
@@ -33,8 +45,9 @@ struct ConfigCommand: ParsableCommand {
 
         func run() throws {
             let fileURL = ConfigFile.url(in: data.directory)
-            let exists = ConfigFile.exists(in: data.directory)
-            print("Config file:   \(fileURL.path)\(exists ? "" : " (not found, using defaults)")")
+            try ConfigFile.requireSettings(in: data.directory)
+            let isGone = ConfigFile.isGone(in: data.directory)
+            print("Config file:   \(fileURL.path)\(isGone ? " (not found, using defaults)" : "")")
 
             let config = try ConfigFile.load(dataDirectory: data.directory)
             for line in ConfigSummary.lines(config: config, hardware: HardwareTier.current()) {

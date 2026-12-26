@@ -27,6 +27,8 @@ final class FakeGoogleDrive: DriveTransport, @unchecked Sendable {
     private var currentAccount = "first"
     private var quota: Int64?
     private var hangs = false
+    private var repeats = false
+    private var hidden: (start: String, lists: Int)?
     private var fault: (Int, String) -> Fault? = { _, _ in nil }
 
     var requests: [String] { lock.withLock { log } }
@@ -37,6 +39,12 @@ final class FakeGoogleDrive: DriveTransport, @unchecked Sendable {
     func limit(to bytes: Int64?) { lock.withLock { quota = bytes } }
 
     func hangUploads(_ hangs: Bool) { lock.withLock { self.hangs = hangs } }
+
+    func repeatFilesOnTheNextPage() { lock.withLock { repeats = true } }
+
+    func hide(_ start: String, inTheNext lists: Int) {
+        lock.withLock { hidden = lists > 0 ? (start, lists) : nil }
+    }
 
     func onRequest(_ fault: @escaping (Int, String) -> Fault?) {
         lock.withLock {
@@ -144,10 +152,19 @@ final class FakeGoogleDrive: DriveTransport, @unchecked Sendable {
                 $0.dropFirst("name = '".count).dropLast().replacingOccurrences(of: "\\'", with: "'")
                     .replacingOccurrences(of: "\\\\", with: "\\")
             }
-            let stored = stored.filter { wanted == nil || $0.name == wanted }
+            let stored = stored.filter { file in
+                guard let wanted else {
+                    return hidden.map { file.name.hasPrefix($0.start) } != true
+                }
+                return file.name == wanted
+            }
             let page = stored.dropFirst(start).prefix(3).map(Self.describe)
             var body: [String: Any] = ["files": page]
-            if start + 3 < stored.count { body["nextPageToken"] = String(start + 3) }
+            if start + 3 < stored.count {
+                body["nextPageToken"] = String(start + (repeats ? 1 : 3))
+            } else if wanted == nil, let now = hidden {
+                hidden = now.lists > 1 ? (now.start, now.lists - 1) : nil
+            }
             return try reply(url, body)
         case ("POST", "/upload/drive/v3/files"):
             let body = try JSONSerialization.jsonObject(with: request.httpBody ?? Data())
