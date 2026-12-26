@@ -534,6 +534,45 @@ private let day = backupDay
         #expect(result.madeAt == day.addingTimeInterval(60))
     }
 
+    @Test func aFinishedBackupStaysWhenOnlyItsManifestIsNotListed() async throws {
+        let old = try OldMac()
+        _ = try await old.backup().run(now: day)
+        let files = Set(try await old.files())
+        let manifest = try #require(files.first { $0.hasSuffix("/manifest") })
+        let failing = ForgetfulStore(inner: old.store, hidden: manifest, takesParts: false)
+        _ = try old.database.deleteRecords(
+            from: day.addingTimeInterval(3),
+            to: day.addingTimeInterval(6)
+        )
+        for round in 1...2 {
+            await #expect(throws: BackupStop.self) {
+                _ = try await old.backup(to: failing).run(
+                    now: day.addingTimeInterval(Double(round) * 60)
+                )
+            }
+            #expect(try await files.isSubset(of: old.files()))
+        }
+        let first = old.newMac()
+        let result = try await first.restore(from: old.store).run(code: old.code)
+        #expect(result.madeAt == day && result.deletionsReplayed == 1)
+        try expectSame(try first.open(), as: old.database)
+
+        let line = try old.database.backupLine()
+        let working = ForgetfulStore(inner: old.store, hidden: manifest, takesParts: true)
+        #expect(
+            try await old.backup(to: working).run(now: day.addingTimeInterval(180))
+                .leftovers.isEmpty
+        )
+        let earlier = files.filter { $0.contains("/history/") }
+        #expect(try await earlier.isDisjoint(with: old.files()))
+        _ = try await old.backup().run(now: day.addingTimeInterval(240))
+        #expect(try old.database.backupLine() == line)
+        #expect(try await old.files().count { $0.hasSuffix("/manifest") } == 1)
+        let new = old.newMac("later")
+        _ = try await new.restore(from: old.store).run(code: old.code)
+        try expectSame(try new.open(), as: old.database)
+    }
+
     @Test func aBackupThatWasOutOfSightIsStillRemovedLater() async throws {
         let old = try OldMac()
         for round in 0..<3 {
@@ -1297,6 +1336,27 @@ private struct UnfinishedStore: BackupStore {
 
     func put(_ file: URL, as name: String) async throws {
         guard !name.hasSuffix("/manifest") else { throw BackupStop.now }
+        try await inner.put(file, as: name)
+    }
+
+    func get(_ name: String, to destination: URL) async throws {
+        try await inner.get(name, to: destination)
+    }
+
+    func delete(_ name: String) async throws { try await inner.delete(name) }
+}
+
+private struct ForgetfulStore: BackupStore {
+    let inner: FolderBackupStore
+    let hidden: String
+    let takesParts: Bool
+
+    func list() async throws -> [BackupFile] {
+        try await inner.list().filter { $0.name != hidden }
+    }
+
+    func put(_ file: URL, as name: String) async throws {
+        guard takesParts || !name.contains("/history/") else { throw BackupStop.now }
         try await inner.put(file, as: name)
     }
 
