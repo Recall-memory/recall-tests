@@ -12,8 +12,13 @@ package struct ClaudeSharing: Sendable {
 
     func current(in directory: URL, keeping: @Sendable () -> Bool) throws -> ShareFilter? {
         try lastFilter.withLock { previous in
-            let current = try ConfigFile.claudeFilter(in: directory)
-            guard keeping() else {
+            var current = try ConfigFile.claudeFilter(in: directory)
+            var isInPlace = keeping()
+            if isInPlace, current == nil {
+                current = try ConfigFile.savedFilter(in: directory)
+                isInPlace = keeping()
+            }
+            guard isInPlace else {
                 var passing = current ?? previous
                 passing?.windowCopies = nil
                 return passing
@@ -34,8 +39,8 @@ public struct RecallQueries: Sendable {
     let recordingControl: RecordingControl
     let dataDirectory: URL
     let mediaFiles: LazyMediaFiles?
-    private var followsSharing = false
-    private let sharing = ClaudeSharing()
+    var followsSharing = false
+    private var sharing = ClaudeSharing()
     let frameCache = DecryptedSegmentCache()
 
     public init(
@@ -59,7 +64,8 @@ public struct RecallQueries: Sendable {
         do {
             var current = self
             current.followsSharing = true
-            let filter = try (session ?? sharing).current(in: dataDirectory) {
+            current.sharing = session ?? sharing
+            let filter = try current.sharing.current(in: dataDirectory) {
                 database.isInPlace
             }
             if let filter { return current.hiding(filter) }
@@ -67,6 +73,15 @@ public struct RecallQueries: Sendable {
             guard launched.windowCopies != nil else { return current }
             launched.windowCopies = nil
             return current.hiding(launched)
+        } catch let error as ConfigFileError where error.isLost {
+            throw APIError(
+                status: 500,
+                code: "config",
+                message: "Recall's settings file is missing, so nothing is shared. "
+                    + "Only the person who uses that Mac can fix this. Don't create or change "
+                    + "the file. Ask them to look in the Recall menu there, or to open Recall "
+                    + "if it's closed."
+            )
         } catch {
             throw APIError(
                 status: 500,
@@ -94,14 +109,15 @@ public struct RecallQueries: Sendable {
         _ parameters: QueryParameters,
         answerLines: Bool = false
     ) async throws -> SearchReply {
-        try await search(parameters, answerLines: answerLines, phrase: false)
+        try await search(parameters, answerLines: answerLines, phrase: false, excerptLength: nil)
     }
 
     func search(
         _ parameters: QueryParameters,
         answerLines: Bool,
         phrase: Bool,
-        groupsRepeatedSpeech: Bool = false
+        groupsRepeatedSpeech: Bool = false,
+        excerptLength: Int?
     ) async throws -> SearchReply {
         try parameters.requireOnly(
             ["q", "mode", "kind", "app", "speaker", "since", "until", "limit", "cwd"]
@@ -137,24 +153,24 @@ public struct RecallQueries: Sendable {
         request.phrase = phrase
         request.answerLines = answerLines && !phrase
         request.groupsRepeatedSpeech = groupsRepeatedSpeech
+        request.excerptLength = excerptLength
         request.newerFirst = NewerFirst.forApps
         request.askedAt = parameters.now
         guard followsSharing else { return try await searcher.search(request) }
         var current = self
         for _ in 1...SearchService.maximumReads {
             let reply = try await current.searcher.search(request)
-            let fresh = try current.refreshingClaudeFilter()
-            if fresh.database.sharingRules == current.database.sharingRules { return reply }
+            guard let fresh = try current.withRulesNow() else { return reply }
             current = fresh
         }
-        throw APIError(
-            status: 503,
-            code: "config",
-            message: SharingRulesChanging().description
-        )
+        throw Self.rulesKeepChanging
     }
 
     public func timeline(_ parameters: QueryParameters) throws -> TimelinePage {
+        try underCurrentRules { try $0.builtTimeline(parameters) }
+    }
+
+    private func builtTimeline(_ parameters: QueryParameters) throws -> TimelinePage {
         try parameters.requireOnly(["since", "until", "limit"])
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
         let limit = try parameters.limit(default: 30, max: 1_000)
@@ -206,6 +222,13 @@ public struct RecallQueries: Sendable {
     }
 
     func transcript(_ parameters: QueryParameters, micOnly: Bool) throws -> RecordPage {
+        try underCurrentRules { try $0.builtTranscript(parameters, micOnly: micOnly) }
+    }
+
+    private func builtTranscript(
+        _ parameters: QueryParameters,
+        micOnly: Bool
+    ) throws -> RecordPage {
         let fields = ["since", "until", "speaker", "limit"]
         try parameters.requireOnly(micOnly ? fields : fields + ["conversations", "call"])
         let call = try callRange(parameters)
@@ -356,6 +379,10 @@ public struct RecallQueries: Sendable {
         "Page ended near 6 KB, before limit. Next: since=nextSince, same until and speaker."
 
     public func digest(_ parameters: QueryParameters) throws -> DigestResponse {
+        try underCurrentRules { try $0.builtDigest(parameters) }
+    }
+
+    private func builtDigest(_ parameters: QueryParameters) throws -> DigestResponse {
         try parameters.requireOnly(["date"])
         guard let asked = try parameters.string("date") else {
             throw APIError.badRequest("date is required, like 2026-11-28.")
