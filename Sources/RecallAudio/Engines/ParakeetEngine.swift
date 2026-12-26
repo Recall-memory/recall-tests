@@ -43,15 +43,26 @@ public actor ParakeetEngine: TranscriptionEngine {
         let manager = try await loadedManager()
         guard samples.count >= Self.minimumSamples else { return [] }
 
+        let (words, result) = try await Self.read(samples, with: manager)
+        if words.isEmpty && !result.text.isEmpty {
+            return [TranscriptSegment(start: 0, end: result.duration, text: result.text)]
+        }
+        let whole = await WordsAtTheEnd.adding(to: words, of: samples) {
+            try await Self.read($0, with: manager).words
+        }
+        return TranscriptSegmentBuilder.segments(from: whole)
+    }
+
+    private static func read(
+        _ samples: [Float],
+        with manager: AsrManager
+    ) async throws -> (words: [TimedWord], result: ASRResult) {
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         let result = try await manager.transcribe(samples, decoderState: &state)
         let words = buildWordTimings(from: result.tokenTimings ?? []).map {
             TimedWord(text: $0.word, start: $0.startTime, end: $0.endTime)
         }
-        if words.isEmpty && !result.text.isEmpty {
-            return [TranscriptSegment(start: 0, end: result.duration, text: result.text)]
-        }
-        return TranscriptSegmentBuilder.segments(from: words)
+        return (words, result)
     }
 
     private func loadedManager() async throws -> AsrManager {

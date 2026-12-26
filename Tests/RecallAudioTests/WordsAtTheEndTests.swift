@@ -1,0 +1,135 @@
+import Foundation
+import Testing
+
+@testable import RecallAudio
+
+@Suite struct WordsAtTheEndTests {
+    private let known = [
+        TimedWord(text: "over", start: 24, end: 24.4),
+        TimedWord(text: "there.", start: 24.5, end: 25),
+    ]
+    private let missing = [
+        TimedWord(text: "near", start: 27.3, end: 27.6),
+        TimedWord(text: "the", start: 27.7, end: 27.8),
+        TimedWord(text: "castle", start: 27.9, end: 28.5),
+    ]
+
+    private actor Reader {
+        private(set) var given: [[Float]] = []
+        private let answer: [TimedWord]?
+
+        init(_ answer: [TimedWord]?) { self.answer = answer }
+
+        func read(_ samples: [Float]) throws -> [TimedWord] {
+            given.append(samples)
+            guard let answer else { throw CocoaError(.fileReadUnknown) }
+            let offset = 30 - Double(samples.count) / TestAudio.rate
+            return answer.map {
+                TimedWord(text: $0.text, start: $0.start - offset, end: $0.end - offset)
+            }
+        }
+    }
+
+    private func clip(end: [Float]) -> [Float] {
+        TestAudio.silence(seconds: 1) + TestAudio.tone(seconds: 24)
+            + TestAudio.silence(seconds: 2) + end
+    }
+
+    private var speechAtTheEnd: [Float] {
+        clip(end: TestAudio.tone(seconds: 2) + TestAudio.silence(seconds: 1))
+    }
+
+    private func result(_ words: [TimedWord], _ samples: [Float], _ reader: Reader) async
+        -> [TimedWord]
+    {
+        await WordsAtTheEnd.adding(to: words, of: samples) { try await reader.read($0) }
+    }
+
+    private func isSame(_ first: [TimedWord], _ second: [TimedWord]) -> Bool {
+        first.map(\.text) == second.map(\.text)
+            && zip(first, second).allSatisfy {
+                abs($0.start - $1.start) < 0.001 && abs($0.end - $1.end) < 0.001
+            }
+    }
+
+    @Test func wordsMissingAtTheEndAreReadAgainAndAdded() async {
+        let reader = Reader(known + missing)
+        let samples = speechAtTheEnd
+
+        let words = await result(known, samples, reader)
+
+        #expect(isSame(words, known + missing))
+        let given = await reader.given
+        #expect(given == [Array(samples.suffix(Int(14.8 * TestAudio.rate)))])
+    }
+
+    @Test func aQuietEndIsNotReadAgain() async {
+        let reader = Reader(known + missing)
+
+        let words = await result(known, clip(end: TestAudio.silence(seconds: 3)), reader)
+
+        #expect(words == known)
+        #expect(await reader.given.isEmpty)
+    }
+
+    @Test func aClipReadInOneGoIsNotReadAgain() async {
+        let reader = Reader(known + missing)
+        let words = [TimedWord(text: "there.", start: 4, end: 5)]
+        let samples =
+            TestAudio.silence(seconds: 1) + TestAudio.tone(seconds: 4)
+            + TestAudio.silence(seconds: 2) + TestAudio.tone(seconds: 7)
+
+        #expect(await result(words, samples, reader) == words)
+        #expect(await reader.given.isEmpty)
+    }
+
+    @Test func aClipWithoutAnyWordsIsLeftAlone() async {
+        let reader = Reader(missing)
+
+        #expect(await result([], speechAtTheEnd, reader).isEmpty)
+        #expect(await reader.given.isEmpty)
+    }
+
+    @Test func knownWordsAreNeverDoubled() async {
+        let late = [
+            TimedWord(text: "over", start: 24.1, end: 24.5),
+            TimedWord(text: "There", start: 24.6, end: 25.1),
+        ]
+
+        #expect(await result(known, speechAtTheEnd, Reader(late)) == known)
+        #expect(
+            isSame(await result(known, speechAtTheEnd, Reader(late + missing)), known + missing)
+        )
+    }
+
+    @Test func aWordBeforeTheEndOfTheLastKnownOneIsNotAdded() async {
+        let twice = known + [TimedWord(text: "there.", start: 24.9, end: 25.2)] + missing
+
+        #expect(isSame(await result(known, speechAtTheEnd, Reader(twice)), known + missing))
+    }
+
+    @Test func nothingIsAddedWhenTheSecondReadLacksTheLastKnownWord() async {
+        let other = [TimedWord(text: "somewhere", start: 24.5, end: 25)] + missing
+
+        #expect(await result(known, speechAtTheEnd, Reader(other)) == known)
+    }
+
+    @Test func aLastKnownWordBeforeTheSecondReadNeedsNoMatch() async {
+        let early = [TimedWord(text: "Hello.", start: 2, end: 3)]
+
+        #expect(
+            isSame(await result(early, speechAtTheEnd, Reader(missing)), early + missing)
+        )
+    }
+
+    @Test func wordsWithoutSoundAreNotAdded() async {
+        let invented = [TimedWord(text: "Okay.", start: 26, end: 26.3)]
+
+        #expect(await result(known, speechAtTheEnd, Reader(known + invented)) == known)
+    }
+
+    @Test func aSecondReadThatFailsOrHearsNothingKeepsTheWords() async {
+        #expect(await result(known, speechAtTheEnd, Reader(nil)) == known)
+        #expect(await result(known, speechAtTheEnd, Reader([])) == known)
+    }
+}
