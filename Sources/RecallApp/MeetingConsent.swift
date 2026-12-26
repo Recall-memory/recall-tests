@@ -86,6 +86,9 @@ nonisolated struct MeetingConsent: Sendable {
         soundGaveUp = true
     }
 
+    var givenUp: [MeetingEndpoint] { refused.filter { $0.app == .other } }
+    var askedAgain: MeetingEndpoint? { lapsed.last { $0.app == .other } }
+
     func isSuppressed(_ endpoint: MeetingEndpoint) -> Bool {
         refused.contains(endpoint) || lapsed.contains(endpoint)
     }

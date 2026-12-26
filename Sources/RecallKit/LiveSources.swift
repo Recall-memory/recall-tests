@@ -5,6 +5,17 @@ import RecallScreen
 import RecallStorage
 import os
 
+struct SoundWindowMemory: Sendable {
+    private let ordinary = WindowRecords()
+    private let inBrowserCall = WindowRecords()
+
+    func records(for browser: CallBrowser?) -> WindowRecords {
+        guard browser != nil else { return ordinary }
+        inBrowserCall.addMissing(from: ordinary)
+        return inBrowserCall
+    }
+}
+
 public actor LiveSources {
     public struct Report: Equatable, Sendable {
         public var running: Bool
@@ -46,6 +57,7 @@ public actor LiveSources {
     private let onDiscard: @Sendable (Date?) -> Void
     private let stopWait: @Sendable (TimeInterval) async throws -> Void
     private var started = false
+    private var followsWhileStopped = false
     private var startedControl: RecordingControl?
     private var stillStopping: Set<Int> = []
     private var confirmedPaused: Set<Int> = []
@@ -91,22 +103,27 @@ public actor LiveSources {
 
     public func report() async -> Report {
         var lines: [String] = []
-        for source in sources where started && SourceTrouble.sources.contains(source.name) {
+        for source in sources
+        where (started || followsWhileStopped) && SourceTrouble.sources.contains(source.name) {
             lines.append(await line(of: source).text)
         }
         var stillStopping = unclosed.map { sources[$0].name }
-        if startedControl?.currentOrPaused().paused == true, !stillStopping.contains("Audio"),
-            lines.contains(where: { $0.hasPrefix("Audio: ") && $0.contains(" not answering") })
-        {
-            stillStopping.append("Audio")
-        }
         let isClosing = lines.contains {
             $0.hasPrefix("Audio: ") && $0.contains(" still closing")
+        }
+        if followsWhileStopped || startedControl?.currentOrPaused().paused == true,
+            !stillStopping.contains("Audio"),
+            followsWhileStopped && isClosing
+                || lines.contains(where: {
+                    $0.hasPrefix("Audio: ") && $0.contains(" not answering")
+                })
+        {
+            stillStopping.append("Audio")
         }
         return Report(
             running: started,
             stillStopping: stillStopping,
-            trouble: SourceTrouble(lines: lines),
+            trouble: SourceTrouble(lines: started ? lines : []),
             pauseConfirmed: stillStopping.isEmpty && !isClosing
                 && (!started || confirmedPaused.isSuperset(of: sources.indices))
         )
@@ -122,6 +139,37 @@ public actor LiveSources {
     public func pauseSeen(_ state: RecordingState) async {
         guard let control = startedControl else { return }
         await controlChanged(control, seen: state)
+    }
+
+    package func followRequestsWhileStopped() async {
+        await inOrder { await self.followWhileStopped() }
+    }
+
+    package func followLastRequest() async {
+        await inOrder { await self.followLast() }
+    }
+
+    private func followLast() async {
+        guard followsWhileStopped, let control = startedControl else { return }
+        await followStopped(currentState(control))
+    }
+
+    private func followStopped(_ state: RecordingState) async {
+        if state.paused {
+            for index in sources.indices { await applyOne(index, state) }
+        }
+        await discardIfAsked(state)
+    }
+
+    private func followWhileStopped() async {
+        guard !started, let control = startedControl else { return }
+        followsWhileStopped = true
+        if observation == nil {
+            observation = control.observeReads { [weak self] seen in
+                Task { await self?.controlChanged(control, seen: seen) }
+            }
+        }
+        await followStopped(currentState(control))
     }
 
     func controlChanged(_ control: RecordingControl, seen: RecordingState?) async {
@@ -164,12 +212,27 @@ public actor LiveSources {
         }
     }
 
-    static func soundRules(
+    package static func soundRules(
         _ list: LiveExclusions,
         windows: any WindowEventWatch,
-        read: @escaping @Sendable (ExclusionList) async -> AudioSilence
-    ) -> (silencedApps: SilencedApps, events: any WindowEventWatch) {
-        ({ await read(list.current) }, ListChangeEvents(windows, list: list))
+        read: @escaping @Sendable (ExclusionList, CallBrowser?) async -> AudioSilence
+    ) -> (
+        silencedApps: SilencedApps, inBrowserCall: SilencedInBrowserCall,
+        events: any WindowEventWatch
+    ) {
+        (
+            { await read(list.current, nil) },
+            { bundleID, processID in
+                var rules = list.current
+                rules.recordsPrivateWindows = true
+                rules.recordsUnverifiedBrowserAudio = true
+                return await read(
+                    rules,
+                    CallBrowser(bundleID: bundleID, processID: processID)
+                )
+            },
+            ListChangeEvents(windows, list: list)
+        )
     }
 
     public static func standard(
@@ -177,6 +240,7 @@ public actor LiveSources {
         screenText: ScreenTextSource,
         isAway: @escaping @Sendable () -> Bool = { false },
         audioAway: @escaping @Sendable () -> Bool = { false },
+        refusesSound: @escaping @Sendable (ContinuousClock.Instant) -> Bool = { _ in false },
         audioEpoch: @escaping @Sendable () -> Int? = { 0 },
         savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
         isPaused: @escaping @Sendable () -> Bool = { false },
@@ -187,14 +251,19 @@ public actor LiveSources {
         guard let launch = VerificationLaunch.current else { return [] }
         let detection = BrowserDetection(config: context.config)
         let transcription = TranscribingChunkHandler(context: context)
-        let memory = WindowRecords()
+        let memory = SoundWindowMemory()
         let sound = soundRules(
             context.exclusions,
             windows: BrowserWindowEvents(
                 host: LiveBrowserWatchHost(detection: detection, live: context.exclusions)
             )
         ) {
-            await SystemAudioPrivacy.silence(exclusions: $0, memory: memory, detection: detection)
+            await SystemAudioPrivacy.silence(
+                exclusions: $0,
+                browser: $1,
+                memory: memory.records(for: $1),
+                detection: detection
+            )
         }
         return [
             screenText,
@@ -203,11 +272,13 @@ public actor LiveSources {
                 chunkHandler: transcription,
                 options: launch.audio,
                 silencedApps: sound.silencedApps,
+                silencedAppsInBrowserCall: sound.inBrowserCall,
                 windowEvents: sound.events,
                 watchesSleep: false,
                 speechCheck: SileroSpeechCheck(),
                 reportsStreamCounts: VerificationLaunch.marked,
                 isAway: audioAway,
+                refuses: refusesSound,
                 audioEpoch: audioEpoch,
                 savedControl: savedControl,
                 isPaused: isPaused,
@@ -236,6 +307,7 @@ public actor LiveSources {
             Task { await self?.controlChanged(control, seen: seen) }
         }
         observation = watcher
+        followsWhileStopped = false
         let state = watcher.initial
         handledDiscardRequest = state.discardBuffersRequestedAt
         startedControl = control
@@ -486,6 +558,10 @@ public actor LiveSources {
     func follow(_ control: RecordingControl) async {
         await inOrder {
             let state = await self.currentState(control)
+            guard await !self.followsWhileStopped else {
+                await self.followStopped(state)
+                return
+            }
             await self.applySaved(control)
             await self.discardIfAsked(state)
             await self.followStartRetries(state)
@@ -700,11 +776,21 @@ public actor LiveSources {
         await inOrder { await self.stopNow() }
     }
 
-    private func stopNow() async {
+    package func stopButFollowRequests() async {
+        dropStartRetries()
+        await inOrder {
+            await self.stopNow(keepsWatching: true)
+            await self.followWhileStopped()
+        }
+    }
+
+    private func stopNow(keepsWatching: Bool = false) async {
         dropRetry()
         dropStartRetries()
-        observation?.cancel()
-        observation = nil
+        if !keepsWatching {
+            observation?.cancel()
+            observation = nil
+        }
         started = false
         for index in sources.indices.reversed() where !stillStopping.contains(index) {
             let source = sources[index]

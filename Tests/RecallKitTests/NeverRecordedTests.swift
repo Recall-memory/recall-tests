@@ -297,10 +297,77 @@ private func fields(in folder: URL) throws -> [String: Any] {
     _ = try ConfigFile.setExclusion(.app("com.example.New"), on: true, dataDirectory: folder)
     _ = try ConfigFile.setExclusion(.site("new.example"), on: true, dataDirectory: folder)
     #expect(!context.exclusions.current.hosts.contains("new.example"))
-    try ConfigFile.useSavedExclusions(in: &context)
+    try ConfigFile.useSaved(in: &context)
     for list in [context.exclusions.current, context.config.exclusions] {
         #expect(list.bundleIDs.contains("com.example.New") && list.hosts.contains("new.example"))
     }
+}
+
+@Test func everySettingChangedWhileRecallOpensItsHistoryCounts() throws {
+    let made = try makeContext()
+    defer { try? FileManager.default.removeItem(at: made.dataDirectory) }
+    let file = ConfigFile.url(in: made.dataDirectory)
+    func write(_ settings: String) throws {
+        try Data(settings.utf8).write(to: file, options: .atomic)
+    }
+    func opened() throws -> CaptureContext {
+        CaptureContext(
+            config: try ConfigFile.load(dataDirectory: made.dataDirectory),
+            hardware: made.hardware,
+            database: made.database,
+            mediaFiles: made.mediaFiles
+        )
+    }
+    try write(
+        """
+        {"recordPrivateWindows": true, "visualRecord": {"enabled": true},
+         "server": {"enabled": true}}
+        """
+    )
+    var context = try opened()
+    #expect(context.visualRecord.enabled && context.config.server.isEnabled)
+    #expect(context.exclusions.current.recordsPrivateWindows)
+    try write(
+        """
+        {"recordPrivateWindows": false, "visualRecord": {"enabled": false},
+         "server": {"enabled": false}, "claudeHiddenBundleIDs": ["com.example.Vault"],
+         "excludedHosts": ["new.example"]}
+        """
+    )
+    try ConfigFile.useSaved(in: &context)
+    #expect(context.config == (try ConfigFile.load(dataDirectory: made.dataDirectory)))
+    #expect(!context.visualRecord.enabled && !context.config.server.isEnabled)
+    #expect(!context.exclusions.current.recordsPrivateWindows)
+    #expect(context.exclusions.current == context.config.exclusions)
+    #expect(context.config.claudeHidden.bundleIDs.contains("com.example.Vault"))
+    #expect(context.database === made.database && context.mediaFiles === made.mediaFiles)
+}
+
+@Test func aFileThatBreaksWhileRecallOpensItsHistoryStopsTheStart() throws {
+    var context = try makeContext()
+    defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
+    let file = ConfigFile.url(in: context.dataDirectory)
+    try Data("{".utf8).write(to: file, options: .atomic)
+    #expect(throws: ConfigFileError.self) { try ConfigFile.useSaved(in: &context) }
+}
+
+@Test(arguments: [true, false])
+func longerLimitsStayWhenTheFileGoesWhileRecallOpensItsHistory(wasSeen: Bool) throws {
+    var context = try makeContext()
+    defer { try? FileManager.default.removeItem(at: context.dataDirectory) }
+    let file = ConfigFile.url(in: context.dataDirectory)
+    context.config.storage.textRetentionDays = 3650
+    if wasSeen {
+        try Data(#"{"storage": {"textRetentionDays": 3650}}"#.utf8).write(to: file)
+        #expect(
+            try ConfigFile.load(dataDirectory: context.dataDirectory).storage
+                == context.config.storage
+        )
+        try FileManager.default.removeItem(at: file)
+    }
+    let limits = context.retention
+    #expect(throws: ConfigFileError.self) { try ConfigFile.useSaved(in: &context) }
+    #expect(context.retention == limits)
 }
 
 private final class Windows: WindowEventWatch, @unchecked Sendable {
@@ -331,8 +398,8 @@ private final class Windows: WindowEventWatch, @unchecked Sendable {
 
 @Test func theRecorderOfSystemSoundFollowsTheListWhileItRuns() async {
     let (list, log) = (LiveExclusions(.defaults), Log())
-    let sound = LiveSources.soundRules(list, windows: Windows()) {
-        AudioSilence(bundleIDs: $0.bundleIDs)
+    let sound = LiveSources.soundRules(list, windows: Windows()) { rules, _ in
+        AudioSilence(bundleIDs: rules.bundleIDs)
     }
     sound.events.start { log.add("check") }
     #expect(await !sound.silencedApps().bundleIDs.contains("com.example.New"))
@@ -340,6 +407,31 @@ private final class Windows: WindowEventWatch, @unchecked Sendable {
     #expect(await sound.silencedApps().bundleIDs.contains("com.example.New"))
     #expect(log.all.count == 1)
     sound.events.stop()
+}
+
+@Test func aBrowserCallChecksWithPrivateWindowsAndKeepsEveryOtherRule() async {
+    var exclusions = ExclusionList.defaults
+    exclusions.recordsPrivateWindows = false
+    let list = LiveExclusions(exclusions)
+    list.replace(bundleIDs: ["com.example.New"], hosts: [])
+    let sound = LiveSources.soundRules(list, windows: Windows()) {
+        AudioSilence(
+            bundleIDs: $0.bundleIDs,
+            reason:
+                "\($0.recordsPrivateWindows) \($0.recordsUnverifiedBrowserAudio) \($1.map { "\($0.bundleID) \($0.processID)" } ?? "every app")"
+        )
+    }
+    #expect(await sound.silencedApps().reason == "false false every app")
+    #expect(
+        await sound.inBrowserCall("com.example.browser", 30).reason
+            == "true true com.example.browser 30"
+    )
+    #expect(
+        await sound.inBrowserCall("com.example.browser", 30).bundleIDs
+            == sound.silencedApps().bundleIDs
+    )
+    #expect(!list.current.recordsPrivateWindows)
+    #expect(!list.current.recordsUnverifiedBrowserAudio)
 }
 
 @Test func screenTextFollowsTheListBetweenTwoReads() throws {

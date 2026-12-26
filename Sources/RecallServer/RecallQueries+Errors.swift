@@ -12,6 +12,10 @@ extension RecallQueries {
     static let noErrors = "No error lines were on screen in that time."
 
     public func recentErrors(_ parameters: QueryParameters) throws -> String {
+        try underCurrentRules { try $0.builtRecentErrors(parameters) }
+    }
+
+    private func builtRecentErrors(_ parameters: QueryParameters) throws -> String {
         try parameters.requireOnly(["since", "until", "limit"])
         let range = try parameters.timeRange(defaultSpan: 7_200)
         let limit = try parameters.limit(default: Self.errorLimit, max: 20)
