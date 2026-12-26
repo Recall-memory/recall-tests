@@ -35,7 +35,8 @@ private struct EndingCall {
         app bundleID: String = "com.example.meeting",
         handler other: (any AudioChunkHandler)? = nil,
         context: CaptureContext? = nil,
-        busyRetry: BusyRetry = .standard
+        busyRetry: BusyRetry = .standard,
+        refuses: @escaping @Sendable (ContinuousClock.Instant) -> Bool = { _ in false }
     ) throws {
         let app = ListedApp(processID: 10, bundleID: bundleID)
         self.app = app
@@ -72,6 +73,7 @@ private struct EndingCall {
             watchesSleep: false,
             speechCheck: WordsOnly(),
             busyRetry: busyRetry,
+            refuses: refuses,
             savedControl: { control.withLock { $0 } },
             now: { clock.instant },
             recentClips: RecentClips(wallClock: { clock.now })
@@ -1295,6 +1297,32 @@ struct MeetingEndTests {
         call.hangUp()
         #expect(await call.report() == databaseFreesUp)
         #expect(try call.saved().count == (databaseFreesUp ? 2 : 1))
+        await call.close()
+    }
+
+    @Test(arguments: [true, false])
+    func soundRefusedAfterALockMakesTheReviewIncomplete(audible: Bool) async throws {
+        let locked = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
+        let call = try EndingCall(
+            refuses: { heard in locked.withLock { $0.map { heard >= $0 } ?? false } }
+        )
+        call.input.meeting.useManual(false)
+        call.confirm(at: 0, continuing: false)
+        try await call.recorder.start()
+        try #require(await call.startsRecording())
+        call.confirm(at: 1)
+        call.source.push(TestAudio.syllables(seconds: 3), startingAt: call.at(1))
+        for second in 2...4 { call.confirm(at: second) }
+        await call.input.refreshFilter()
+        locked.withLock { $0 = call.clock.heard(at: call.at(4)) }
+        call.source.push(
+            audible ? TestAudio.syllables(seconds: 1) : TestAudio.silence(seconds: 1),
+            startingAt: call.at(4)
+        )
+        call.confirm(at: 5)
+        call.hangUp()
+        #expect(await call.report() == !audible)
+        #expect(try call.saved().count == 1)
         await call.close()
     }
 

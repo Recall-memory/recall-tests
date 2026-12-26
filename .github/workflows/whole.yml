@@ -1,0 +1,46 @@
+name: Whole version
+
+on:
+  push:
+    branches: ['test/whole-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  whole:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        id: build
+        timeout-minutes: 40
+        run: scripts/ci.sh build
+      - name: Main tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/ci.sh main
+      - name: Serial tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/ci.sh serial
+      - name: Legacy tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/ci.sh legacy
+      - name: App tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: scripts/ci.sh app
+      - name: Check that the tested files are unchanged
+        if: ${{ !cancelled() }}
+        run: git diff --exit-code --stat HEAD
