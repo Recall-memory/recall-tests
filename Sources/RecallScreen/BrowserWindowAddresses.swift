@@ -9,7 +9,8 @@ struct BrowserWindowAddresses: Sendable {
     func reads(
         windows: [ScreenWindow],
         browserPIDs: Set<Int32>,
-        deadline: ContinuousClock.Instant? = nil
+        deadline: ContinuousClock.Instant? = nil,
+        namesTwins: Bool = false
     ) -> BrowserWindowReads {
         let browserWindows = windows.filter { browserPIDs.contains($0.processID) }
         guard AccessibilityReader.isTrusted else { return Self.untrusted(browserWindows) }
@@ -17,6 +18,7 @@ struct BrowserWindowAddresses: Sendable {
         return Self.reads(
             windows: browserWindows,
             inTime: { ContinuousClock.now < deadline },
+            namesTwins: namesTwins,
             candidates: { AXBrowserWindow.all(of: $0, urlReader: urlReader) }
         )
     }
@@ -45,6 +47,30 @@ struct BrowserWindowAddresses: Sendable {
     static func reads<Source: WindowAddressSource>(
         windows: [ScreenWindow],
         inTime: () -> Bool,
+        namesTwins: Bool = false,
+        candidates: (Int32) -> [Source]
+    ) -> BrowserWindowReads {
+        guard namesTwins else {
+            return reads(of: windows, inTime: inTime, namesTwins: false, candidates: candidates)
+        }
+        var opened: [Int32: [ReadOnce<Source>]] = [:]
+        var reads = reads(of: windows, inTime: inTime, namesTwins: true) { processID in
+            let found = candidates(processID).map(ReadOnce.init)
+            opened[processID] = found
+            return found
+        }
+        for (processID, sources) in opened {
+            var walks: [PageWalk] = []
+            for source in sources where source.wasRead || inTime() { walks.append(source.walk()) }
+            reads.openPages[processID] = addresses(of: walks)
+        }
+        return reads
+    }
+
+    private static func reads<Source: WindowAddressSource>(
+        of windows: [ScreenWindow],
+        inTime: () -> Bool,
+        namesTwins: Bool,
         candidates: (Int32) -> [Source]
     ) -> BrowserWindowReads {
         var reads = BrowserWindowReads()
@@ -57,7 +83,12 @@ struct BrowserWindowAddresses: Sendable {
             }
             let found = candidatesByApp[window.processID] ?? candidates(window.processID)
             candidatesByApp[window.processID] = found
-            let (read, facts) = examine(window, among: found, alongside: windows)
+            let (read, facts) = examine(
+                window,
+                among: found,
+                alongside: windows,
+                namesTwins: namesTwins
+            )
             reads.facts[window.windowID] = facts
             switch read {
             case .address(let address): reads.addresses[window.windowID] = address
@@ -94,7 +125,8 @@ struct BrowserWindowAddresses: Sendable {
     static func examine(
         _ window: ScreenWindow,
         among candidates: [some WindowAddressSource],
-        alongside windows: [ScreenWindow]
+        alongside windows: [ScreenWindow],
+        namesTwins: Bool = false
     ) -> (read: WindowRead?, facts: WindowReadFacts) {
         let samePlace = candidates.filter { candidate in
             guard let frame = candidate.frame else { return false }
@@ -117,12 +149,19 @@ struct BrowserWindowAddresses: Sendable {
         if !samePlace.isEmpty, samePlace.count < placeWindows.count,
             !Self.pairsOneToOne(placeWindows, samePlace.map(\.title))
         {
+            if namesTwins { facts.possible = Self.addresses(of: samePlace.map { $0.walk() }) }
             return (.unreadable, facts)
         }
         let matching = samePlace.filter {
             Self.titleMatches(accessibility: $0.title, of: window)
         }
         guard !matching.isEmpty else {
+            if namesTwins {
+                let near = samePlace + sameTitle
+                facts.possible = Self.addresses(
+                    of: (near.isEmpty ? candidates : near).map { $0.walk() }
+                )
+            }
             if facts.listed, window.title.isEmpty {
                 facts.mismatch = .emptyWindowTitle
             } else if samePlace.count == 1, sameTitle.isEmpty {
@@ -141,17 +180,32 @@ struct BrowserWindowAddresses: Sendable {
                 Self.titleMatches(accessibility: $0.title, of: twin)
             }
         }
-        guard matching.count > titleTwins.count else { return (.unreadable, facts) }
+        guard matching.count > titleTwins.count else {
+            if namesTwins { facts.possible = Self.addresses(of: matching.map { $0.walk() }) }
+            return (.unreadable, facts)
+        }
         let walks = matching.map { $0.walk() }
         facts.walk = walks.first
         facts.walk?.hitLimit = walks.contains { $0.hitLimit }
         let found = Set(walks.map(\.page))
-        guard found.count == 1, let only = found.first else { return (.unreadable, facts) }
+        guard found.count == 1, let only = found.first else {
+            if namesTwins { facts.possible = Self.addresses(of: walks) }
+            return (.unreadable, facts)
+        }
         switch only {
         case .address(let address): return (.address(address), facts)
         case .internalPage: return (.internalPage, facts)
         case .sourceView(let address): return (.sourceView(address), facts)
         case .unread: return (.unreadable, facts)
+        }
+    }
+
+    private static func addresses(of walks: [PageWalk]) -> [String] {
+        walks.compactMap { walk in
+            switch walk.page {
+            case .address(let address), .sourceView(let address): address
+            case .internalPage, .unread: nil
+            }
         }
     }
 
@@ -214,6 +268,7 @@ struct BrowserWindowReads: Equatable, Sendable {
     var videoReadFailures: [UInt32: String] = [:]
     var accessibilityTitles: [UInt32: [String]] = [:]
     var unreadAddressTitles: [UInt32: String] = [:]
+    var openPages: [Int32: [String]] = [:]
 
     func page(of windowID: UInt32) -> WindowRead? {
         if let address = addresses[windowID] { return .address(address) }
@@ -263,6 +318,7 @@ struct WindowReadFacts: Equatable, Sendable {
     var sharesFrame = false
     var outOfTime = false
     var accessibilityTitles: [String]?
+    var possible: [String] = []
 
     var videoReadFailure: String {
         if !listed { return "no matching Accessibility window" }
@@ -301,6 +357,34 @@ extension WindowAddressSource {
 
     func walk() -> PageWalk {
         PageWalk(page: page())
+    }
+}
+
+private final class ReadOnce<Source: WindowAddressSource>: WindowAddressSource {
+    private let source: Source
+    private var walked: PageWalk?
+    let frame: CGRect?
+    let title: String?
+    let minimized: Bool?
+
+    init(_ source: Source) {
+        self.source = source
+        frame = source.frame
+        title = source.title
+        minimized = source.minimized
+    }
+
+    var wasRead: Bool { walked != nil }
+
+    func address() -> String? { source.address() }
+
+    func page() -> BrowserPage { walk().page }
+
+    func walk() -> PageWalk {
+        if let walked { return walked }
+        let walk = source.walk()
+        walked = walk
+        return walk
     }
 }
 

@@ -17,9 +17,11 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         let range: MeetingNotesRange
         let noticed: Date?
         let app: MeetingApp
+        let source: CallSource?
         let microphoneOnly: Bool
         let soundLost: Bool
         let soundCameLate: Bool
+        let ranOut: Int?
         let isIncomplete: @MainActor () -> Bool
         let deleteRequest: Date?
         let knowsDeleteRequest: Bool
@@ -166,9 +168,11 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         end: Date,
         noticed: Date?,
         app: MeetingApp,
+        source: CallSource? = nil,
         microphoneOnly: Bool,
         soundLost: Bool,
         soundCameLate: Bool,
+        ranOut: Int? = nil,
         isIncomplete: @escaping @MainActor () -> Bool,
         isAway: @escaping @MainActor () -> Bool = { false },
         canAccess: @escaping @MainActor () -> Bool
@@ -187,9 +191,11 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             range: range,
             noticed: noticed,
             app: app,
+            source: source,
             microphoneOnly: microphoneOnly,
             soundLost: soundLost,
             soundCameLate: soundCameLate,
+            ranOut: ranOut,
             isIncomplete: isIncomplete,
             deleteRequest: request,
             knowsDeleteRequest: knowsRequest
@@ -211,11 +217,13 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
             context: context,
             range: opened.range,
             app: opened.app,
+            source: opened.source,
             board: board,
             noticed: opened.noticed,
             microphoneOnly: opened.microphoneOnly,
             soundLost: opened.soundLost,
             soundCameLate: opened.soundCameLate,
+            ranOut: opened.ranOut,
             isIncomplete: opened.isIncomplete,
             isAway: isAway,
             canAccess: canAccess
@@ -344,7 +352,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         guard let model, model.checkAccess() else { return }
         switch response {
         case .alertFirstButtonReturn:
-            guard model.copy(notes: true) else { return }
+            guard model.copy(notes: true), !model.waitsForQuotes else { return }
         case .alertThirdButtonReturn: break
         default: return
         }
@@ -426,14 +434,27 @@ private final class ClosableWindow: NSWindow {
 final class MeetingNotesModel: ObservableObject {
     let range: MeetingNotesRange
     let app: MeetingApp
+    private let callSource: CallSource?
+    var appName: String { callSource?.name ?? app.displayName }
+    private var hearsBrowser: Bool { app == .meet || callSource?.isBrowser == true }
     private let noticed: Date?
     let microphoneOnly: Bool
     let soundLost: Bool
     let soundCameLate: Bool
+    private let ranOut: Int?
     @Published var draft = MeetingNotesDraft() {
-        didSet { if feedback == Self.copiedNote, draft != oldValue { feedback = "" } }
+        didSet {
+            let copied = [Self.copiedNote, Self.copiedWithoutQuotesNote]
+            if copied.contains(feedback), draft != oldValue { feedback = "" }
+        }
     }
     private static let copiedNote = "Copied notes and edited fields."
+    static let copiedWithoutQuotesNote =
+        "Copied without the quotes and any lines you changed in them. Keep this page open. "
+        + "Once Recall’s settings file is back, choose Refresh Transcript and copy again."
+    static let onlyQuotesNote =
+        "Nothing was copied. Your changes are in quotes, and those can’t load while Recall’s "
+        + "settings file is missing. Keep this page open. Once the file is back, choose Refresh Transcript."
     private static let inviteNote =
         "Calendar suggestions were left out. Choose Fill From Calendar to add them again."
     private static let quotesNote =
@@ -452,6 +473,8 @@ final class MeetingNotesModel: ObservableObject {
     private var hasEdits: Bool {
         edited || !draft.title.isEmpty || !draft.participants.isEmpty
     }
+
+    var waitsForQuotes: Bool { awaited != nil }
 
     var hasUncopiedEdits: Bool {
         if awaited != nil { return true }
@@ -519,6 +542,8 @@ final class MeetingNotesModel: ObservableObject {
     @Published private(set) var endsMidSpeech = false
     @Published private(set) var missesSound = false
     var coverageIncomplete: Bool { incomplete || endsMidSpeech }
+    static let browserNote =
+        "These notes use sound from the whole browser. Other tabs, private windows, windows Recall can’t read or another call may be in them."
     static let silentNote =
         "No sound from the browser was recorded, so other people may be missing."
     static let incompleteNote = "Coverage is incomplete. Parts of this call may be missing."
@@ -529,11 +554,13 @@ final class MeetingNotesModel: ObservableObject {
         context: CaptureContext,
         range: MeetingNotesRange,
         app: MeetingApp,
+        source: CallSource? = nil,
         board: NSPasteboard = .general,
         noticed: Date? = nil,
         microphoneOnly: Bool = false,
         soundLost: Bool = false,
         soundCameLate: Bool = false,
+        ranOut: Int? = nil,
         isIncomplete: @escaping @MainActor () -> Bool = { false },
         isAway: @escaping @MainActor () -> Bool = { false },
         canAccess: @escaping @MainActor () -> Bool
@@ -545,10 +572,12 @@ final class MeetingNotesModel: ObservableObject {
         self.context = context
         self.range = range
         self.app = app
+        callSource = source
         self.noticed = noticed
         self.microphoneOnly = microphoneOnly
         self.soundLost = soundLost
         self.soundCameLate = soundCameLate
+        self.ranOut = ranOut
         self.canAccess = canAccess
     }
 
@@ -622,13 +651,13 @@ final class MeetingNotesModel: ObservableObject {
         concern = nil
         loading = true
         status = "Loading permitted transcript…"
-        task = Task { [weak self, range, app, microphoneOnly, noticed] in
+        task = Task { [weak self, range, app, hearsBrowser, microphoneOnly, noticed] in
             do {
                 let preview = try await MeetingNotesPreview.load(
                     context: context,
                     range: range,
                     micOnly: microphoneOnly,
-                    expectsSound: app == .meet && !microphoneOnly,
+                    expectsSound: (hearsBrowser || app == .other) && !microphoneOnly,
                     noticed: noticed
                 )
                 guard let self, !Task.isCancelled, token == generation, checkAccess() else {
@@ -738,32 +767,46 @@ final class MeetingNotesModel: ObservableObject {
     var source: String {
         if microphoneOnly {
             return
-                "Microphone only. \(app.displayName)’s sound wasn’t added, so other people may be missing. May include unrelated speech."
+                "Microphone only. \(appName)’s sound wasn’t added, so other people may be missing. May include unrelated speech."
         }
-        return app == .meet
+        if callSource?.isBrowser == true { return Self.browserNote }
+        return hearsBrowser
             ? "Microphone and sound from every tab in the browser. May include other tabs, another call and unrelated speech."
             : "Microphone and system audio may include unrelated speech."
+    }
+
+    private func ranOutNote(after minutes: Int) -> String {
+        "Recall stopped by itself because \(appName) hadn’t used your microphone for \(minutes) minutes or more. If the call went on, the rest isn’t in these notes."
     }
 
     var gap: String {
         if soundCameLate {
             return
-                "Coverage is incomplete. \(app.displayName)’s sound was on for only part of this call, so other people may be missing."
+                "Coverage is incomplete. \(appName)’s sound was on for only part of this call, so other people may be missing."
         }
         return soundLost
-            ? "Coverage is incomplete. \(app.displayName)’s sound stopped during this call, so other people may be missing."
+            ? "Coverage is incomplete. \(appName)’s sound stopped during this call, so other people may be missing."
             : Self.incompleteNote
     }
 
+    private var silentNote: String {
+        hearsBrowser
+            ? Self.silentNote
+            : "No sound from \(appName) was recorded, so other people may be missing."
+    }
+
     var warnings: [String] {
-        (missesSound ? [Self.silentNote] : []) + (coverageIncomplete ? [gap] : [])
+        (missesSound ? [silentNote] : []) + (coverageIncomplete ? [gap] : [])
+            + (ranOut.map { [ranOutNote(after: $0)] } ?? [])
     }
 
     var contextText: String {
         var text = draft.context(range: range, micOnly: microphoneOnly)
-        if app == .meet, !microphoneOnly {
+        if hearsBrowser, !microphoneOnly {
             text +=
-                "\nSystem audio covers every tab in the browser. Some of it may be from other tabs or another call."
+                callSource?.isBrowser == true
+                ? "\n" + Self.browserNote
+                : "\nSystem audio covers every tab in the browser. Some of it may be from other tabs or another call."
         }
         return ([text] + warnings).joined(separator: "\n")
     }
@@ -771,13 +814,16 @@ final class MeetingNotesModel: ObservableObject {
     @discardableResult
     func copy(notes: Bool) -> Bool {
         guard checkAccess() else { return false }
-        if notes, awaited != nil || (loading && filled && !edited) {
+        let lacksQuotes = notes && awaited != nil && !loading && settingsAreLost
+        if notes, !lacksQuotes, awaited != nil || (loading && filled && !edited) {
             feedback = loading ? Self.waitNote : Self.reloadNote
             return false
         }
         let text = notes ? draft.export : contextText
         guard !text.isEmpty else {
-            feedback = "Enter a title, labels or notes before copying."
+            feedback =
+                lacksQuotes
+                ? Self.onlyQuotesNote : "Enter a title, labels or notes before copying."
             return false
         }
         let change = board.clearContents()
@@ -787,8 +833,14 @@ final class MeetingNotesModel: ObservableObject {
         }
         if notes { copied = (text, change) }
         feedback =
-            notes ? Self.copiedNote : "Copied interval, request and any labels."
+            lacksQuotes
+            ? Self.copiedWithoutQuotesNote
+            : notes ? Self.copiedNote : "Copied interval, request and any labels."
         return true
+    }
+
+    private var settingsAreLost: Bool {
+        context.map { SettingsFileMark.settingsAreLost(in: $0.dataDirectory) } ?? false
     }
 
     func keepOpenForEdits() -> Bool {

@@ -19,6 +19,7 @@ public final class WindowRecords: @unchecked Sendable {
     private var strays: [Int32: [String]] = [:]
     private var lastTried: [Int32: Int] = [:]
     private var surveys = 0
+    private var missed: Set<UInt32> = []
 
     public convenience init() {
         self.init(now: { ContinuousClock.now })
@@ -139,6 +140,22 @@ public final class WindowRecords: @unchecked Sendable {
             }
             return reads
         }
+    }
+
+    public func addMissing(from other: WindowRecords) {
+        let known = other.lock.withLock { other.records }
+        lock.withLock { records.merge(known) { $0.readAt >= $1.readAt ? $0 : $1 } }
+    }
+
+    func readingOrder(_ windows: [ScreenWindow]) -> [ScreenWindow] {
+        let missed = lock.withLock { missed }
+        return windows.filter { missed.contains($0.windowID) }
+            + windows.filter { !missed.contains($0.windowID) }
+    }
+
+    func remember(missedIn reads: BrowserWindowReads) {
+        let late = Set(reads.facts.filter(\.value.outOfTime).keys)
+        lock.withLock { missed = late }
     }
 
     func recall(_ fresh: BrowserWindowReads, windows: [ScreenWindow]) -> BrowserWindowReads {

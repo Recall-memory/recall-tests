@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallStorage
+import RecallTestSupport
 import Testing
 
 @testable import RecallServer

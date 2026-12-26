@@ -13,6 +13,7 @@ struct HeldSystemAudio: Sendable {
     private static let mostSamples = Int(longestHold / .seconds(1) * rate)
 
     private var pieces: [AudioSamples] = []
+    private var unconfirmed: [AudioSamples] = []
     private var heldSamples = 0
     private var keptFrom: ContinuousClock.Instant?
     private var soundMissed: TimeInterval = 0
@@ -37,7 +38,7 @@ struct HeldSystemAudio: Sendable {
     }
 
     var heldSeconds: TimeInterval {
-        Double(heldSamples) / Self.rate
+        unconfirmed.reduce(Double(heldSamples) / Self.rate) { $0 + $1.seconds }
     }
 
     mutating func hold(_ piece: AudioSamples) -> [AudioDrop: TimeInterval] {
@@ -61,7 +62,8 @@ struct HeldSystemAudio: Sendable {
     mutating func release(
         surveyedAt: ContinuousClock.Instant,
         suspectFrom: ContinuousClock.Instant? = nil,
-        dropping silenced: [DropStretch] = []
+        dropping silenced: [DropStretch] = [],
+        unclearSince confirmed: ContinuousClock.Instant? = nil
     ) -> (released: [AudioSamples], dropped: [AudioDrop: TimeInterval]) {
         let cleared = min(surveyedAt, suspectFrom ?? surveyedAt)
         let count = pieces.prefix { $0.heardUntil <= cleared }.count
@@ -82,6 +84,13 @@ struct HeldSystemAudio: Sendable {
         if suspectSeconds > 0 { dropped[.windowEvent, default: 0] += suspectSeconds }
         pieces.removeFirst(suspect.count)
         heldSamples = pieces.reduce(0) { $0 + $1.samples.count }
+        released = unconfirmed + released
+        unconfirmed = []
+        if let confirmed {
+            let known = released.prefix { $0.heardUntil <= confirmed }.count
+            unconfirmed = Array(released.dropFirst(known))
+            released.removeSubrange(known...)
+        }
         return (released, dropped)
     }
 
@@ -109,12 +118,22 @@ struct HeldSystemAudio: Sendable {
         return dropped
     }
 
-    mutating func dropAll() -> TimeInterval {
+    mutating func dropUncleared() -> TimeInterval {
+        for piece in pieces { miss(piece.samples[...]) }
         defer {
             pieces = []
             heldSamples = 0
         }
-        for piece in pieces { miss(piece.samples[...]) }
+        return pieces.reduce(0) { $0 + $1.seconds }
+    }
+
+    mutating func dropAll() -> TimeInterval {
+        defer {
+            pieces = []
+            unconfirmed = []
+            heldSamples = 0
+        }
+        for piece in unconfirmed + pieces { miss(piece.samples[...]) }
         return heldSeconds
     }
 }

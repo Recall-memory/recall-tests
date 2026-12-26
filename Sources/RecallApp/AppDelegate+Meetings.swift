@@ -34,17 +34,57 @@ extension AppDelegate {
         return meetingSessionOpen
     }
 
-    func makeMeetingController() -> MeetingController {
-        let defaults = meetingPreferencesEnabled ? UserDefaults.standard : nil
-        let prefix = "meetingNotesPreference."
+    static let meetingPreferencePrefix = "meetingNotesPreference."
+
+    static func meetingPreferences(
+        in defaults: UserDefaults?,
+        offersAnyCall: Bool = AnyCall.isOffered
+    ) -> [MeetingApp: MeetingPreference] {
+        guard let defaults else { return [:] }
         var preferences: [MeetingApp: MeetingPreference] = [:]
-        if let defaults {
-            for app in MeetingApp.allCases {
-                if let saved = defaults.string(forKey: prefix + app.rawValue) {
-                    preferences[app] = MeetingPreference(rawValue: saved)
-                }
+        for app in MeetingApp.allCases {
+            if let saved = defaults.string(forKey: meetingPreferencePrefix + app.rawValue) {
+                preferences[app] = MeetingPreference(rawValue: saved)
             }
         }
+        if AnyCall.isSwitchedOn(defaults, isOffered: offersAnyCall) {
+            preferences[.other] = .ask
+        }
+        return preferences
+    }
+
+    static func switchAnyCall(_ isOn: Bool, in defaults: UserDefaults?) {
+        defaults?.set(isOn, forKey: AnyCall.switchKey)
+    }
+
+    static func anyCallCheck(
+        in defaults: UserDefaults?,
+        isOffered: Bool = AnyCall.isOffered
+    ) -> MeetingController.AnyCallCheck? {
+        guard AnyCall.isSwitchedOn(defaults, isOffered: isOffered) else { return nil }
+        return { ordinary, enabled, check, access in
+            AnyCall.check(
+                ordinary: ordinary,
+                enabled: enabled,
+                never: check.never,
+                accepted: check.accepted,
+                refused: check.refused,
+                interrupted: check.interrupted,
+                holding: check.holding,
+                kept: check.kept,
+                stopped: check.stopped,
+                access: access
+            )
+        }
+    }
+
+    func makeMeetingController() -> MeetingController {
+        let defaults = meetingPreferencesEnabled ? UserDefaults.standard : nil
+        let preferences = Self.meetingPreferences(in: defaults)
+        let anyCall = Self.anyCallCheck(in: defaults)
+        let neverAsk =
+            anyCall == nil
+            ? nil : defaults?.dictionary(forKey: AnyCall.neverKey) as? [String: String]
         let monitor = MeetingController(
             preferences: preferences,
             eligible: { [weak self] in self?.meetingDetectionAvailable == true },
@@ -60,7 +100,13 @@ extension AppDelegate {
                 guard let context = self?.context else { return { nil } }
                 return { MeetingAccess(context) }
             },
-            save: { app, value in defaults?.set(value.rawValue, forKey: prefix + app.rawValue) },
+            save: { app, value in
+                defaults?.set(value.rawValue, forKey: Self.meetingPreferencePrefix + app.rawValue)
+            },
+            anyCall: anyCall,
+            neverAsk: neverAsk ?? [:],
+            saveNeverAsk: { defaults?.set($0, forKey: AnyCall.neverKey) },
+            saveAnyCall: { Self.switchAnyCall($0, in: defaults) },
             addsSound: { [weak self] endpoint in
                 guard let context = self?.context, CGPreflightScreenCaptureAccess() else {
                     return false
@@ -70,7 +116,7 @@ extension AppDelegate {
             leavesOutSound: { [weak self] endpoint in
                 guard let context = self?.context else { return false }
                 return MeetingAccess.leavesOutSound(
-                    of: endpoint.app,
+                    of: endpoint,
                     in: context.exclusions.current
                 )
             },
@@ -82,8 +128,22 @@ extension AppDelegate {
                 return audio.updateMeetingAudio(
                     bundleID: bundleID,
                     pid: endpoint.pid,
-                    continuing: continuing
+                    continuing: continuing,
+                    includingPrivateWindows: MeetingAccess.keepsPrivateWindows(
+                        in: endpoint,
+                        asksAnyCall: meetings.offersAnyCall
+                    )
                 )
+            },
+            waitUnclear: { [weak self] endpoint in
+                guard let self, let context, let audio = statusItem.audio,
+                    meetingDetectionAvailable, CGPreflightScreenCaptureAccess(),
+                    let bundleID = MeetingAccess.soundSource(of: endpoint, in: context)
+                else { return false }
+                return audio.waitUnclearMeeting(bundleID: bundleID, pid: endpoint.pid)
+            },
+            isBlocked: { [weak self] endpoint in
+                self?.statusItem.audio?.isMeetingBlocked(pid: endpoint.pid) == true
             },
             endAudio: { [weak self] in self?.statusItem.audio?.endMeetingAudio() },
             finishAudio: { [weak self] report in
@@ -109,9 +169,19 @@ extension AppDelegate {
         monitor.onStatus = { [weak self, weak monitor] status in
             guard let self else { return }
             statusItem.updateMeeting(status)
-            meetingPrompt.show(status.offer) { [weak monitor] offer, accept in
-                monitor?.respond(to: offer, accept: accept)
+            if status.offer == nil, let reminder = status.reminder {
+                meetingPrompt.remind(
+                    reminder,
+                    keep: { [weak monitor] in monitor?.keepRecording($0) },
+                    stop: { [weak monitor] in monitor?.stop($0.episode) }
+                )
+                return
             }
+            meetingPrompt.show(
+                status.offer,
+                never: { [weak monitor] in monitor?.neverAsk(for: $0) },
+                answer: { [weak monitor] in monitor?.respond(to: $0, accept: $1) }
+            )
         }
         return monitor
     }
@@ -127,20 +197,23 @@ extension AppDelegate {
             || controller.state.isAsleep || !lifecycleCoordinator.confirmedSession
     }
 
-    private func meetingAccess(to context: CaptureContext) -> (@MainActor () -> Bool)? {
+    private func meetingAccess(
+        to context: CaptureContext,
+        reopening: Bool = false
+    ) -> (@MainActor () -> Bool)? {
         guard meetingSessionOpen, canAccess(context),
-            let original = try? TimelineLocalScreen.hidden(in: context)
+            let allows = TimelineLocalScreen.notesAccess(to: context, reopening: reopening)
         else { return nil }
         return { [weak self] in
             guard let self, meetingSessionOpen, canAccess(context) else { return false }
-            return (try? TimelineLocalScreen.hidden(in: context)) == original
+            return allows()
         }
     }
 
     func reopenMeetingNotes(atOnce: Bool = false) {
-        guard meetingNotes.holdsNotes, let context, let access = meetingAccess(to: context) else {
-            return
-        }
+        guard meetingNotes.holdsNotes, let context,
+            let access = meetingAccess(to: context, reopening: true)
+        else { return }
         meetingNotes.reopen(
             context: context,
             atOnce: atOnce,
@@ -161,9 +234,11 @@ extension AppDelegate {
             end: review.end,
             noticed: review.noticed,
             app: review.app,
+            source: review.source,
             microphoneOnly: review.microphoneOnly,
             soundLost: review.soundLost,
             soundCameLate: review.soundCameLate,
+            ranOut: review.ranOut,
             isIncomplete: { [weak self] in
                 self?.meetings.incompleteReviews.contains(review.id) ?? true
             },
