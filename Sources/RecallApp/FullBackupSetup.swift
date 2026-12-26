@@ -107,6 +107,9 @@ final class FullBackupSetup {
 struct FullBackupSetupView: View {
     @Bindable var model: FullBackupSetup
     @FocusState private var isTyping: Bool
+    @State private var problemHeight: CGFloat = 0
+    @State private var textHeight: CGFloat = 0
+    var screenHeight = NSScreen.main?.visibleFrame.height
     let onClose: () -> Void
 
     var body: some View {
@@ -135,21 +138,51 @@ struct FullBackupSetupView: View {
         }
     }
 
-    private var code: some View {
-        Group {
-            Text("Save Your Recovery Code").font(.title2).bold()
+    static func roomForText(onScreen height: CGFloat?, problemHeight: CGFloat) -> CGFloat {
+        max(60, (height ?? 800) - 355 - (problemHeight > 0 ? problemHeight + 16 : 0))
+    }
+
+    private var beforeTheCode: some View {
+        VStack(alignment: .leading, spacing: 16) {
             ConnectedLabel(account: model.account)
             text(
                 "You need this code to open your backup on a new Mac. Google can’t read the backup, "
                     + "and Recall can’t show the code again. Save it in a password manager or on "
                     + "paper."
             )
-            if model.hasOlderBackup { text(FullBackupStatus.earlierCode) }
-            text(FullBackupStatus.updateOtherMacs(isRestored: model.isRestored))
             text(
                 "Don’t save it in Notes or a document on this Mac: Recall may record it there. Don’t "
                     + "share your screen while it’s showing: others can see it."
             )
+            if model.hasOlderBackup { text(FullBackupStatus.earlierCode) }
+            text(FullBackupStatus.updateOtherMacs(isRestored: model.isRestored))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) {
+            $0.size.height
+        } action: {
+            textHeight = $0
+        }
+    }
+
+    private var roomForText: CGFloat {
+        Self.roomForText(
+            onScreen: screenHeight,
+            problemHeight: model.problem == nil ? 0 : problemHeight
+        )
+    }
+
+    private var code: some View {
+        Group {
+            Text("Save Your Recovery Code").font(.title2).bold()
+            ScrollView { beforeTheCode }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicatorsFlash(onAppear: true)
+                .frame(maxHeight: roomForText)
+                .fixedSize(horizontal: false, vertical: true)
+                .overlay(alignment: .bottom) {
+                    if textHeight > roomForText + 1 { Divider() }
+                }
             shownCode
             HStack {
                 Button(model.isCopied ? "Copied" : "Copy") { model.copy() }
@@ -170,7 +203,14 @@ struct FullBackupSetupView: View {
                 .onAppear { isTyping = true }
                 .disabled(model.step == .starting)
                 .onChange(of: model.typed) { Task { await model.check() } }
-            problem
+            if model.problem != nil {
+                problem
+                    .onGeometryChange(for: CGFloat.self) {
+                        $0.size.height
+                    } action: {
+                        problemHeight = $0
+                    }
+            }
             HStack {
                 if model.step == .starting {
                     ProgressView().controlSize(.small)

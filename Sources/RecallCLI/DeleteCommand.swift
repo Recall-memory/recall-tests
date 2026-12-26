@@ -27,13 +27,15 @@ struct DeleteCommand: ParsableCommand {
     func run() throws {
         let minutes = try minutes()
         guard yes else {
-            let span = RecentDuration.phrase(minutes: minutes)
-            print(Self.preview(span: span))
+            print(Self.preview(minutes: minutes))
             throw ExitCode.failure
         }
         let found: RecallDatabase?
         do {
-            found = try Self.open(in: data.directory)
+            found = try Self.open(
+                in: data.directory,
+                deletingSince: Date() - Double(minutes) * 60
+            )
         } catch StorageError.historyMissing {
             let message =
                 "The main database is empty, so its history is missing. Nothing was deleted.\n"
@@ -103,20 +105,49 @@ struct DeleteCommand: ParsableCommand {
         )
     }
 
+    static func open(
+        in directory: URL,
+        keyStore: KeyStore = KeychainKeyStore(),
+        deletingSince start: Date
+    ) throws -> RecallDatabase? {
+        do {
+            return try open(in: directory, keyStore: keyStore)
+        } catch StorageError.historyMissing(let path) {
+            throw StorageError.historyMissing(path: path)
+        } catch {
+            _ = try? BufferDiscardRequest(dataDirectory: directory).send()
+            PendingMediaRows.discardEach(
+                in: MediaFolder(dataDirectory: directory),
+                from: start,
+                to: .distantFuture,
+                readingWith: nil
+            )
+            FileHandle.standardError.write(Data("\(failureNote)\n".utf8))
+            throw error
+        }
+    }
+
     static let failureNote =
         "The delete failed, so recordings may remain. Running it again counts back from that new "
         + "moment. To reach just as far back, use a longer --last. That also deletes what was "
         + "recorded since."
 
-    static func preview(span: String) -> String {
-        """
-        This deletes everything Recall saved in the last \(span), including pins.
-        A page already open when that time began is kept, unless it changed since then.
-        If it changed, its older pins and very similar copies go too.
-        While Recall is running, Delete Recent in its menu can remove that page too.
-        \(RecentDeleter.olderCopiesNote)
-        It cannot be undone. Run again with --yes to delete.
-        """
+    static func preview(minutes: Int) -> String {
+        let longer =
+            minutes < RecentDuration.maximumMinutes
+            ? " To delete those too, use a longer --last. It also deletes everything newer." : ""
+        let menu =
+            minutes <= RecentDuration.minutesPerDay
+            ? "While Recall is running, Delete Recent in its menu can remove that page too.\n" : ""
+        return """
+            This deletes everything Recall saved in the last \(RecentDuration.phrase(minutes: minutes)), \
+            including pins.
+            A page already open when that time began is kept, unless it changed since then.
+            If it changed, its older pins and very similar pages from just before go too.
+            \(menu)Older pages can still show some of the same text.\(longer)
+            \(RecentDeleter.olderCopiesNote)
+            It cannot be undone. Run again with --yes to delete.
+            """
     }
 
     private func minutes() throws -> Int {
