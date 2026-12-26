@@ -82,6 +82,29 @@ private func panelItem(_ name: String) -> SearchItem {
     #expect(request.until == nil)
 }
 
+@MainActor @Test(arguments: [SearchPeriod.today, .yesterday])
+func panelSearchAfterMidnightUsesTheNewDay(period: SearchPeriod) throws {
+    let calendar = Calendar.current
+    let evening = try #require(
+        calendar.date(from: DateComponents(year: 2026, month: 12, day: 9, hour: 23, minute: 50))
+    )
+    let night = evening.addingTimeInterval(20 * 60)
+    let model = SearchPanelModel()
+    model.now = { evening }
+    model.period = period
+    model.request.query = "invoice"
+    var expected = SearchRequest(query: "invoice", limit: 40)
+    period.apply(to: &expected, now: evening)
+    #expect(model.request == expected)
+
+    model.now = { night }
+    model.request.query = "invoice march"
+    expected.query = "invoice march"
+    #expect(model.request != expected)
+    period.apply(to: &expected, now: night)
+    #expect(model.request == expected)
+}
+
 @MainActor @Test func panelReturnWithNothingShownOpensOnlyThePendingQuery() {
     let model = SearchPanelModel()
     model.request.query = "spr"

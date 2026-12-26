@@ -707,3 +707,26 @@ func settingsSuspendReplayUntilTheSameSessionReturns(coverBeforeLoad: Bool) asyn
     await player.refreshRecent()
     #expect(panel.visibleTimeline == nil && probe.asked.count == initial.count + 1)
 }
+
+@MainActor @Test(.timeLimit(.minutes(1)))
+func recentReplayExpectsSpeechOnlyWhileSoundMayBeRecorded() async throws {
+    let fixture = try TimelineFixture()
+    defer { fixture.clean() }
+    _ = try fixture.moment(20, updated: 28, app: "Notes")
+    let clock = WallClock(fixture.start.addingTimeInterval(30))
+    let model = recentPlayer(SilentSounds(), TickScript(), clock)
+    defer { model.stop() }
+    await model.load(items: [], context: fixture.context)
+    try #require(model.isLive && model.hasRecentContent)
+
+    model.capture = { .recording }
+    #expect(model.awaitingSpeech(at: clock.date))
+    model.audio = { AudioCapture(recording: [.mic], unknown: []) }
+    #expect(model.awaitingSpeech(at: clock.date))
+    model.capture = { .paused }
+    #expect(!model.awaitingSpeech(at: clock.date))
+    model.capture = { .screenOff }
+    #expect(model.awaitingSpeech(at: clock.date))
+    model.audio = { AudioCapture(recording: [], unknown: []) }
+    #expect(!model.awaitingSpeech(at: clock.date))
+}

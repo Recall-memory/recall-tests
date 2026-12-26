@@ -55,6 +55,51 @@ private func stopped(_ part: QuietStop.Part) -> MenuState {
     advises(toWait: true)
 }
 
+@Test func whileTheSettingsFileIsMissingTheAdviceIsToPutItBackFirst() {
+    var state = stopped(.looking)
+    state.control.visualRecordEnabled = true
+    state.sourceLines.append("Visual record: not answering after 10 s")
+    func lines() -> [String] {
+        SettingsSection.diagnostics.entries(for: state).compactMap {
+            if case .info(let text) = $0 { text } else { nil }
+        }
+    }
+    func onlyReopens(_ line: String) -> Bool {
+        line.contains("If this stays")
+            || line.lowercased().contains("reopen recall")
+                && !line.contains("Settings File Missing…")
+    }
+    #expect(lines().contains(where: onlyReopens))
+    state.settingsWentMissing = true
+    #expect(!lines().contains(where: onlyReopens))
+    #expect(lines().contains(LostSettings.reopening))
+    #expect(lines().count { $0.contains(LostSettings.reopening) } == 1)
+    #expect(state.videoNote.contains(LostSettings.reopening))
+    state.sourceLines[2] =
+        "Visual record: stopped (the video encoder stopped answering too often, reopen Recall)"
+    #expect(state.videoNote.contains(LostSettings.reopening))
+    #expect(!state.videoNote.contains(where: onlyReopens))
+    #expect(!lines().contains(where: onlyReopens))
+    state.quietStop = nil
+    #expect(lines().count { $0.contains(LostSettings.reopening) } == 1)
+    state.control.callMode = true
+    state.sourceLines[1] = "Audio: not answering after 10 s"
+    #expect(state.soundRecorderIsStuck && !state.videoNote.isEmpty)
+    #expect(lines().count { $0.contains(LostSettings.reopening) } == 1)
+    state.sourceLines.removeLast()
+    #expect(state.soundRecorderIsStuck && state.videoNote.isEmpty)
+    #expect(lines().count { $0.contains(LostSettings.reopening) } == 1)
+    state.isCleaningUp = true
+    #expect(!lines().contains { $0.contains(LostSettings.reopening) })
+    #expect(lines().contains(LostSettings.reopeningLater))
+    #expect(!lines().contains(where: onlyReopens))
+    state.quietStop = stopped(.looking).quietStop
+    #expect(lines().contains { $0.hasSuffix("also choose “Settings File Missing…” in its menu.") })
+    state.quietStop = nil
+    state.sourceLines.append("Visual record: not answering after 10 s")
+    #expect(state.videoNote.contains(LostSettings.reopeningLater))
+}
+
 @Test(arguments: [QuietStop.Part.looking, .answering, .pictures])
 func theIconSaysTheQuietStopBeforeAnythingElseAboutRecording(part: QuietStop.Part) throws {
     var state = stopped(part)

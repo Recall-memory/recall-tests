@@ -22,12 +22,12 @@ quit_app() {
             \$.NSRunningApplication.runningApplicationWithProcessIdentifier($pid).terminate" \
             >/dev/null 2>&1 || true
         waited=0
-        while kill -0 "$pid" 2>/dev/null && [[ $waited -lt 15 ]]; do
+        while kill -0 "$pid" 2>/dev/null && [[ $waited -lt 35 ]]; do
             sleep 1
             waited=$((waited + 1))
         done
         if kill -0 "$pid" 2>/dev/null; then
-            echo "    Recall did not quit in 15 seconds; sending SIGTERM."
+            echo "    Recall did not quit in 35 seconds; sending SIGTERM."
             kill -TERM "$pid" 2>/dev/null || true
         fi
     done

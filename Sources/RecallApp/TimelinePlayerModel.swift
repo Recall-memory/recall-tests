@@ -1253,7 +1253,9 @@ extension TimelinePlayerModel {
     }
 
     func awaitingSpeech(at now: Date) -> Bool {
-        guard let evidence, let clock, now.timeIntervalSince(clock) < RecentReplay.speechLag
+        let sound = audio()
+        guard let evidence, let clock, now.timeIntervalSince(clock) < RecentReplay.speechLag,
+            captureState != .paused, !(sound.recording.isEmpty && sound.unknown.isEmpty)
         else { return false }
         let since = now.addingTimeInterval(-RecentReplay.speechLag)
         return !evidence.selection.periods.contains {
