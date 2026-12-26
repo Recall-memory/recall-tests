@@ -1192,10 +1192,18 @@ private final class Counter: @unchecked Sendable {
     }
 
     private func delete(on mac: Mac) throws -> DeletionReport {
-        try RecentDeleter(
+        var beforeScrub: DeletionReport?
+        let report = try RecentDeleter(
             database: mac.database,
             mediaFolder: MediaFolder(dataDirectory: mac.folder)
-        ).delete(from: .distantPast, to: day.addingTimeInterval(90))
+        ).delete(
+            from: .distantPast,
+            to: day.addingTimeInterval(90),
+            onlyScrubLeft: { beforeScrub = $0 }
+        )
+        #expect(beforeScrub?.backupStays == report.backupStays)
+        #expect(beforeScrub?.isComplete == report.isComplete)
+        return report
     }
 
     private func lines(for state: FullBackupState) -> [String] {

@@ -110,6 +110,29 @@ private struct SweepFixture {
     #expect(report.removed == 0)
 }
 
+@Test func filesThatADeleteLeftWithoutRowsGoAtALaterCleanup() throws {
+    let fixture = try SweepFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let paths = [try fixture.mediaFile(withRow: true), try fixture.mediaFile(withRow: true)]
+    paths.forEach { UnsavedMedia.settle($0) }
+    let old = fixture.folder.appendingPathComponent(paths[0])
+    let recent = fixture.folder.appendingPathComponent(paths[1])
+    try fixture.age(old, by: MediaSweep.minimumAge + 60)
+    try fixture.age(recent, by: 0)
+    let deleted = try fixture.database.deleteRecords(
+        from: fixture.now - 3_600,
+        to: .distantFuture
+    )
+    #expect(deleted.audioSegments.count == 2)
+    #expect(fixture.exists(old) && fixture.exists(recent))
+
+    #expect(try fixture.sweep.run(now: fixture.now).removed == 1)
+    #expect(!fixture.exists(old) && fixture.exists(recent))
+    let later = fixture.now + MediaSweep.minimumAge + 60
+    #expect(try fixture.sweep.run(now: later).removed == 1)
+    #expect(!fixture.exists(recent))
+}
+
 @Test func sweepRemovesPlaybackCopiesOfEndedProcessesAndKeepsRunningOnes() throws {
     let fixture = try SweepFixture()
     defer { try? FileManager.default.removeItem(at: fixture.folder) }
