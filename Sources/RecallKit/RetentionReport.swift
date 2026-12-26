@@ -40,10 +40,16 @@ public struct RetentionReport: Equatable, Sendable {
         budget?.deletionNote(calendar: calendar, locale: locale).flatMap(withAdvice)
     }
 
+    private static let adviceStart = " To keep more, "
+
+    public static func withoutAdvice(_ note: String) -> String {
+        note.components(separatedBy: adviceStart)[0]
+    }
+
     func withAdvice(_ deletion: String) -> String? {
         guard let budget else { return nil }
         let gigabytes = (max(budget.after, budget.budget) + 999_999_999) / 1_000_000_000
-        return deletion + " To keep more, \(budget.keepsHistory ? "free up space, or " : "")"
+        return deletion + Self.adviceStart + "\(budget.keepsHistory ? "free up space, or " : "")"
             + "set storage.budgetGB above \(gigabytes) in config.json and reopen Recall."
     }
 

@@ -51,7 +51,11 @@ func aSwitchChangeThatWasNotSavedGetsNoRepairSteps(reason: String) throws {
     let advice = ProblemAlert.advice(for: error)
     #expect(advice.contains("couldn’t save that change"))
     #expect(advice.contains("Try again"))
-    #expect(advice.contains("Unless it says “Pause Not Saved”, quit Recall"))
+    #expect(
+        advice.contains(
+            "Unless it says “Pause Not Saved”, “Settings Missing…” or “Settings File Missing…”, quit Recall"
+        )
+    )
     #expect(UnsavedPause.notice.hasPrefix("Pause Not Saved"))
     #expect(!advice.contains("process"))
     #expect(!advice.contains("/made/up"))

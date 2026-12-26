@@ -127,20 +127,23 @@ extension AppDelegate {
             || controller.state.isAsleep || !lifecycleCoordinator.confirmedSession
     }
 
-    private func meetingAccess(to context: CaptureContext) -> (@MainActor () -> Bool)? {
+    private func meetingAccess(
+        to context: CaptureContext,
+        reopening: Bool = false
+    ) -> (@MainActor () -> Bool)? {
         guard meetingSessionOpen, canAccess(context),
-            let original = try? TimelineLocalScreen.hidden(in: context)
+            let allows = TimelineLocalScreen.notesAccess(to: context, reopening: reopening)
         else { return nil }
         return { [weak self] in
             guard let self, meetingSessionOpen, canAccess(context) else { return false }
-            return (try? TimelineLocalScreen.hidden(in: context)) == original
+            return allows()
         }
     }
 
     func reopenMeetingNotes(atOnce: Bool = false) {
-        guard meetingNotes.holdsNotes, let context, let access = meetingAccess(to: context) else {
-            return
-        }
+        guard meetingNotes.holdsNotes, let context,
+            let access = meetingAccess(to: context, reopening: true)
+        else { return }
         meetingNotes.reopen(
             context: context,
             atOnce: atOnce,

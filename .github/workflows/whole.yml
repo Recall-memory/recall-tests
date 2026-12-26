@@ -1,0 +1,33 @@
+name: Settings file messages in dark mode
+
+on:
+  push:
+    branches: ['test/whole-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dark:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Photograph both messages
+        run: bash scripts/try-settings-front.sh "$RUNNER_TEMP/dark" dark
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dark
+          path: ${{ runner.temp }}/dark
+          if-no-files-found: warn
+          retention-days: 7
