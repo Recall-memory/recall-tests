@@ -91,6 +91,7 @@ extension AppDelegate {
             && googleSignIn == nil && !isFreePageScrubDue && NSApp.modalWindow == nil
             && !isFullBackupRunning
             && !isCopyingRecordings && !isScrubbingFreePages && unfinishedDeletes == 0
+            && !runningDeletions.isRunning
     }
 
     func followUpdateStop(_ state: RecordingState) {
