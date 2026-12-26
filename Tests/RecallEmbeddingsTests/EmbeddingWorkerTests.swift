@@ -14,35 +14,7 @@ private func reply(to request: EmbeddingWorkerRequest) async throws -> Embedding
 }
 
 @Test func theWorkerSaysReadyOnceTheModelIsLoaded() async throws {
-    let model = HashingEmbeddingEngine(dimensions: 8).modelID
-
-    #expect(try await reply(to: .prepare(model: model)) == .ready(model: model))
-}
-
-private actor LoadCountingEngine: EmbeddingEngine {
-    nonisolated let modelID = "newer-model"
-    nonisolated let dimensions = 8
-    nonisolated let maxCharacters = 200
-    private(set) var loads = 0
-
-    func prepare() async throws { loads += 1 }
-
-    func embed(_ texts: [String], as purpose: EmbeddingPurpose) async throws -> [[Float]] { [] }
-}
-
-@Test(arguments: [("older-model", 0), ("newer-model", 1), (nil, 1)])
-func theWorkerLoadsNothingForAnotherModel(asked: String?, loads: Int) async throws {
-    let engine = LoadCountingEngine()
-    let line = try EmbeddingWorkerLine.encode(EmbeddingWorkerRequest(model: asked))
-
-    let reply = try EmbeddingWorkerLine.decode(
-        EmbeddingWorkerReply.self,
-        from: await EmbeddingWorker(engine: engine).reply(to: line)
-    )
-
-    #expect(await engine.loads == loads)
-    #expect((reply.ready == true) == (loads == 1))
-    #expect((reply.error != nil) == (loads == 0))
+    #expect(try await reply(to: .prepare) == .isReady)
 }
 
 @Test func theWorkerAnswersATextWithItsVector() async throws {
