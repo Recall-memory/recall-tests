@@ -109,6 +109,9 @@ extension AppDelegate {
 
     func updateRelaunchWait() -> UpdateWait? {
         let state = controller.state
+        if context != nil, SettingsFileMark.settingsAreLost(in: dataDirectory) {
+            return .settingsMissing
+        }
         if let wait = UpdateWait.keepingPause(controller.control) { return wait }
         if awayGate.isAway || state.isAway || state.isAsleep || meetingNotes.holdsNotes {
             return .locked

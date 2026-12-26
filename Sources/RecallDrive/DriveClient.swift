@@ -25,10 +25,15 @@ public struct DriveClient: Sendable {
         self.refused = refused
     }
 
-    public func upload(_ file: URL, name: String) async throws -> DriveFile {
+    public func upload(
+        _ file: URL,
+        name: String,
+        holding bytes: Int64 = 0
+    ) async throws -> DriveFile {
         var file = file
         file.removeAllCachedResourceValues()
         let size = Int64(try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+        guard size >= bytes else { throw CocoaError(.fileReadCorruptFile) }
         let md5 = try Self.md5(of: file)
         var start = try await request(
             "POST",
@@ -75,6 +80,7 @@ public struct DriveClient: Sendable {
 
     private func list(matching filter: String?) async throws -> [DriveFile] {
         var files: [DriveFile] = []
+        var seen: Set<String> = []
         var pageToken: String?
         repeat {
             var query = [
@@ -87,7 +93,7 @@ public struct DriveClient: Sendable {
             let (body, _) = try await send(try await request("GET", Self.filesPath, query))
             let page = try JSONDecoder().decode(Page.self, from: body)
             guard page.incompleteSearch != true else { throw DriveError.incompleteListing }
-            files += page.files
+            files += page.files.filter { $0.id.isEmpty || seen.insert($0.id).inserted }
             pageToken = page.nextPageToken
         } while pageToken != nil
         return files
