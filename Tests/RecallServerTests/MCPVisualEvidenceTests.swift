@@ -137,6 +137,15 @@ struct MCPVisualEvidenceTests {
                     )
                 ]
             },
+            SourceCase(name: "password helper", expected: .protected) { start in
+                [
+                    VisualFixture.moment(
+                        at: start.addingTimeInterval(-1),
+                        until: start.addingTimeInterval(9),
+                        bundleID: "com.apple.Passwords.MenuBarExtra"
+                    )
+                ]
+            },
         ]
 
         for test in cases {
