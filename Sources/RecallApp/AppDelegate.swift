@@ -67,10 +67,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var retention = CleanupTimer()
     lazy var cleanupDates = CleanupDates(dataDirectory: dataDirectory)
     var databaseWatch: DatabaseFileWatch?
+    let brokenHistory = BrokenHistory()
     var startupRecovery: StartupRecovery?
     private(set) var isStarting = false
     private var startsAgain = false
-    private var isQuitting = false
+    private(set) var isQuitting = false
     var isRetentionRunning = false {
         didSet {
             backupRemovalCheck.historyChanged()

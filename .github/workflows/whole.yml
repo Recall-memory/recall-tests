@@ -1,0 +1,45 @@
+name: Long recording trial
+
+on:
+  push:
+    branches: ['test/whole-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  trial:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 180
+    env:
+      SOAK_JOBS: "3"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Record, quit and check
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/keep"
+          bash Tests/SoakRun/trial.sh 60 2.5 7 "$RUNNER_TEMP/recall-hunt-data/one" 2>&1 | tee "$RUNNER_TEMP/keep/output.txt"
+          exit "${PIPESTATUS[0]}"
+      - name: Gather the files
+        if: always()
+        run: |
+          for file in "$RUNNER_TEMP"/recall-hunt-data/one/run.log "$RUNNER_TEMP"/recall-hunt-data/one/list.txt "$RUNNER_TEMP"/recall-hunt-data/one/stuck-*.txt; do
+            [ ! -f "$file" ] || cp "$file" "$RUNNER_TEMP/keep/"
+          done
+          ls -la "$RUNNER_TEMP/keep"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: trial
+          path: ${{ runner.temp }}/keep
+          if-no-files-found: warn
+          retention-days: 7
