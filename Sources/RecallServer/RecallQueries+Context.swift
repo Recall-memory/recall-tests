@@ -7,6 +7,10 @@ extension RecallQueries {
     static let maxContextSegments = 200
 
     public func context(_ parameters: QueryParameters) throws -> ContextResponse {
+        try underCurrentRules { try $0.builtContext(parameters) }
+    }
+
+    private func builtContext(_ parameters: QueryParameters) throws -> ContextResponse {
         try parameters.requireOnly(["at", "span"])
         guard let at = try parameters.time("at") else {
             throw APIError.badRequest("at is required: a time like 2026-11-28T14:30:00Z.")

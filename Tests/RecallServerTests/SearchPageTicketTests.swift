@@ -307,6 +307,7 @@ func aBadTicketGetsNoToken(body: String) async throws {
 
     #expect(response.hasPrefix("HTTP/1.1 403"))
     #expect(response.contains("origin_not_allowed"))
+    #expect(response.contains("unless that command says it is missing"))
     #expect(!response.contains(test.token))
 }
 
