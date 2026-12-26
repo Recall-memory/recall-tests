@@ -43,6 +43,7 @@ public actor ScreenTextSource: CaptureSource {
         let discards = OSAllocatedUnfairLock(initialState: 0)
         self.discards = discards
         pipeline.maySave = { !isPaused() }
+        pipeline.isAway = isAway
         pipeline.changes = changes
         pipeline.discards = { discards.withLock { $0 } }
         self.pipeline = pipeline
@@ -55,9 +56,11 @@ public actor ScreenTextSource: CaptureSource {
     }
 
     public func start() async throws {
+        pipeline.startLooking()
         do {
             momentCount = try pipeline.momentCount()
         } catch {
+            pipeline.couldNotLook()
             onReport(.failed("\(error)"))
             throw error
         }
@@ -77,13 +80,14 @@ public actor ScreenTextSource: CaptureSource {
 
     public func apply(_ state: RecordingState) async {
         paused = !state.recordsScreen
-        if paused { pipeline.stopLooking() }
+        if paused { pipeline.leaveFrontPage() }
         if let request = state.discardBuffersRequestedAt, request != lastDiscard {
             lastDiscard = request
             pipeline.forgetLastSaved()
         } else if paused || (pipeline.readsPixels && !state.recordsScreenPixels) {
             finishHeld()
         }
+        if paused { pipeline.stopLooking() } else { pipeline.startLooking() }
         pipeline.readsPixels = state.recordsScreenPixels
         if !state.recordsScreenPixels {
             pipeline.ocr?.reset()

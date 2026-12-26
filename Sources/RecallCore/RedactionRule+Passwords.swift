@@ -110,6 +110,12 @@ extension RedactionRule {
         caseInsensitive: true,
         secretGroup: 1,
         isSecret: { SecretChecks.digitCount($0) >= 3 }
+    ).requiringLabel(
+        LabelCue("pin"),
+        LabelCue("security", "code"),
+        LabelCue("cvv"),
+        LabelCue("cvc"),
+        LabelCue("csc")
     )
 
     public static let cardNumberSentence = RedactionRule(
@@ -119,7 +125,7 @@ extension RedactionRule {
         caseInsensitive: true,
         secretGroup: 1,
         isSecret: { SecretChecks.digitCount($0) >= 3 }
-    )
+    ).requiringLabel(LabelCue("card", "number"))
 
     public static let passwordFlag = RedactionRule(
         name: "Password command-line flag",

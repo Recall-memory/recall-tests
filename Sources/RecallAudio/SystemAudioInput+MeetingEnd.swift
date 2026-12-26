@@ -56,7 +56,7 @@ extension SystemAudioInput {
         }
         guard case .success((.only, let note)) = checked, allowsEnding(generation: generation)
         else { return .unsafe }
-        if unclearAtEnd { ledger.dropped(.surveyFailed, tail.dropAll()) }
+        if unclearAtEnd { ledger.dropped(.surveyFailed, tail.dropUncleared()) }
         if let unclear = note.unclearUntil {
             ledger.dropped(.surveyFailed, tail.drop(heardBefore: unclear))
         }

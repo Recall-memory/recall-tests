@@ -3,6 +3,17 @@ import Testing
 @testable import RecallCore
 
 struct ExclusionEntryTests {
+    @Test func aHelperOfAListedAppCanStillBeAnEntryOfItsOwn() {
+        let helper = ExclusionEntry.app("com.apple.Passwords.MenuBarExtra")
+        var list = ExclusionList.defaults
+        #expect(list.excludesApp(bundleID: "com.apple.Passwords.MenuBarExtra"))
+        #expect(!helper.isCovered(by: list))
+        list.bundleIDs.insert("com.apple.passwords.menubarextra")
+        #expect(helper.isCovered(by: list))
+        #expect(ExclusionEntry.app("com.apple.Passwords").isCovered(by: .defaults))
+        #expect(ExclusionEntry.app("com.apple.Passwords.app.demo").isCovered(by: .defaults))
+    }
+
     @Test func generatedASCIIHostsAgreeWithDecoratedEntries() {
         for character in "abcdefghijklmnopqrstuvwxyz0123456789-" {
             for host in ["\(character)", "\(character)0.a-\(character)", "a..\(character).test"] {

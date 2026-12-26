@@ -67,6 +67,8 @@ extension AppDelegate {
         do {
             try ConfigFile.setServerEnabled(false, dataDirectory: directory)
             return message
+        } catch let error as ConfigFileError where error.isLost {
+            return "\(message)\n\n\(LostSettings.advice)"
         } catch {
             return message + "\n\nRecall could not save the server switch as off. "
                 + "It may start on Retry or next launch. Check server.enabled in config.json."
