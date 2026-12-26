@@ -392,7 +392,7 @@ ask_to_quit() {
             return 1
         fi
     done
-    while [[ -n "$(own_app_pids)" && $waited -lt 60 ]]; do
+    while [[ -n "$(own_app_pids)" && $waited -lt 80 ]]; do
         sleep 1
         waited=$((waited + 1))
     done
@@ -400,6 +400,7 @@ ask_to_quit() {
         cat >&2 <<STILL
 error: Recall is still running from $dest, so nothing was changed.
 If it is asking about your meeting notes, copy or discard them first.
+If it shows a message about a delete, answer that first.
 It may still be saving, and it may quit by itself once it finishes. If it does, open it again.
 Wait for saving to finish, or quit Recall from its menu bar icon, then run the same command again.
 STILL

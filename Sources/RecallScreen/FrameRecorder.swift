@@ -48,6 +48,7 @@ public actor FrameRecorder: CaptureSource {
     var bufferDiscards = 0
     var closingDiscards = 0
     var deletes = 0
+    var answeredDelete: Date?
     var privacySkip = PrivacySkip()
     var session: CaptureSessionID?
     var localOnlyDisplays: Set<UInt32> = []
@@ -151,6 +152,9 @@ public actor FrameRecorder: CaptureSource {
         self.videoSpace = videoSpace
         self.removalInterval = removalInterval
         self.savedControl = savedControl
+        answeredDelete = (savedControl?().discardBuffersRequestedAt).flatMap { request in
+            abs(now().timeIntervalSince(request)) < FrameRecorder.deleteReach ? nil : request
+        }
         self.recentFrames = recentFrames
         self.liveCoverage = liveCoverage
         self.earlySaveTiming = earlySaveTiming
@@ -283,6 +287,7 @@ public actor FrameRecorder: CaptureSource {
 
     public func discardBuffered() async {
         liveCoverage?.forgetStops()
+        if let request = savedControl?().discardBuffersRequestedAt { answeredDelete = request }
         bufferDiscards += 1
         deletes += 1
         discardedUntil = .now

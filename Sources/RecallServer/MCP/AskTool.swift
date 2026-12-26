@@ -211,8 +211,9 @@ enum AskTool {
         var answer = try await find(text, question, scope: scope, limit: limit, queries: queries)
         try await beforeCheck?()
         try Task.checkCancellation()
-        let current = try queries.refreshingClaudeFilter()
-        answer = try recheck(answer, limit: limit, scope: scope, in: current.database)
+        answer = try queries.refreshingClaudeFilter().underCurrentRules {
+            try recheck(answer, limit: limit, scope: scope, in: $0.database)
+        }
         try Task.checkCancellation()
         return try encode(answer, scope: scope, evidence: evidence, now: parameters.now, zone: zone)
     }
