@@ -17,13 +17,17 @@ import Testing
     private actor Reader {
         private(set) var given: [[Float]] = []
         private let answer: [TimedWord]?
+        private let length: TimeInterval
 
-        init(_ answer: [TimedWord]?) { self.answer = answer }
+        init(_ answer: [TimedWord]?, length: TimeInterval = 30) {
+            self.answer = answer
+            self.length = length
+        }
 
         func read(_ samples: [Float]) throws -> [TimedWord] {
             given.append(samples)
             guard let answer else { throw CocoaError(.fileReadUnknown) }
-            let offset = 30 - Double(samples.count) / TestAudio.rate
+            let offset = length - Double(samples.count) / TestAudio.rate
             return answer.map {
                 TimedWord(text: $0.text, start: $0.start - offset, end: $0.end - offset)
             }
@@ -81,6 +85,31 @@ import Testing
 
         #expect(await result(words, samples, reader) == words)
         #expect(await reader.given.isEmpty)
+    }
+
+    @Test func aClipOfJustOverOneWindowKeepsEachKnownWordOnce() async {
+        let words = (0..<12).map {
+            TimedWord(
+                text: $0.isMultiple(of: 2) ? "yes" : "no",
+                start: Double($0) + 0.1,
+                end: Double($0) + 0.5
+            )
+        }
+        let end = [
+            TimedWord(text: "yes", start: 13.4, end: 13.8),
+            TimedWord(text: "please", start: 14, end: 14.6),
+        ]
+        let samples =
+            TestAudio.silence(seconds: 0.1) + TestAudio.tone(seconds: 11.4)
+            + TestAudio.silence(seconds: 1.8) + TestAudio.tone(seconds: 1.5)
+            + TestAudio.silence(seconds: 0.4)
+        let reader = Reader(Array(words.dropFirst()) + end, length: 15.2)
+
+        let whole = await result(words, samples, reader)
+
+        #expect(isSame(whole, words + end))
+        let given = await reader.given
+        #expect(given == [Array(samples.suffix(Int(14.8 * TestAudio.rate)))])
     }
 
     @Test func aClipWithoutAnyWordsIsLeftAlone() async {
