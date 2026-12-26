@@ -1,10 +1,10 @@
 import Foundation
 import RecallCore
-import RecallStorage
 import Testing
 
 @testable import RecallDrive
 @testable import RecallKit
+@testable import RecallStorage
 
 final class ScriptedDrive: DriveTransport, @unchecked Sendable {
     private let lock = NSLock()
@@ -184,6 +184,7 @@ private struct ArchivingRetentionFixture {
 
     init() throws {
         database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
+        try HistoryStart.mark(database.fileURL, at: Date(timeIntervalSince1970: 1_600_000_000))
         let files = try EncryptedFileStore(
             dataDirectory: folder,
             key: DatabaseKey.random(),
@@ -1015,4 +1016,335 @@ func forgettingABlankDriveIDWaitsForAValidCopy(id: String) async throws {
     #expect(second.calls == ["GET", "DELETE"])
     #expect(retry.errors.isEmpty)
     #expect(DriveForgetList.pending(in: fixture.folder).isEmpty)
+}
+
+private func drivePage(_ files: String...) -> (Int, String?, String) {
+    (200, nil, listing(files.enumerated().map { row("id\($0)", $1) }.joined(separator: ",")))
+}
+
+@Test(arguments: [Data(), Data("truncated".utf8), Data([0xff])])
+func aDeleteOutlivesADamagedDriveList(_ damaged: Data) async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try GoogleDriveSwitch.set(true, in: folder)
+    let list = folder.appendingPathComponent(DriveForgetList.fileName)
+    try damaged.write(to: list)
+    let deleter = RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
+
+    let report = try deleter.delete(from: .distantPast, to: .distantFuture)
+
+    #expect(!fixture.fileExists)
+    #expect(try fixture.database.mediaFilePaths().isEmpty)
+    #expect(report.fileErrors.contains { $0.contains("until it can read its list") })
+    #expect(!report.summary.contains("is pending"))
+    #expect(try Data(contentsOf: list) == damaged)
+    let refused = ScriptedDrive([])
+    await #expect(throws: CocoaError.self) {
+        try await fixture.archiver(refused).backUp(fixture.database, finishedBefore: fixture.now)
+    }
+    #expect(refused.calls.isEmpty)
+    #expect(throws: CocoaError.self) { try DriveForgetList.turnOffIfEmpty(in: folder) }
+
+    try Data("older.enc\n".utf8).write(to: list, options: .atomic)
+    #expect(try DriveForgetList.loadPending(in: folder) == ["older.enc", fixture.file])
+    let drive = ScriptedDrive([
+        drivePage("older.enc", fixture.file), (204, nil, ""), (500, nil, ""),
+    ])
+    let first = try await fixture.archiver(drive)
+        .backUp(fixture.database, finishedBefore: fixture.now)
+    #expect(first.forgotten == ["older.enc"])
+    #expect(try DriveForgetList.loadPending(in: folder) == [fixture.file])
+    let retry = ScriptedDrive([drivePage(fixture.file), (204, nil, "")])
+    let second = try await fixture.archiver(retry)
+        .backUp(fixture.database, finishedBefore: fixture.now)
+    #expect(second.forgotten == [fixture.file])
+    let isOff = try DriveForgetList.turnOffIfEmpty(in: folder)
+    #expect(isOff)
+}
+
+@Test func aCrashRightAfterADeleteDoesNotForgetTheDriveCopy() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try GoogleDriveSwitch.set(true, in: folder)
+    _ = try fixture.database.deleteRecordsNotingMedia(
+        from: .distantPast,
+        to: .distantFuture,
+        discardPendingIn: fixture.media,
+        beforeCommit: { _ = try? DriveForgetList.prepare($0.mediaFiles, in: folder) }
+    )
+    #expect(try DriveForgetList.loadPending(in: folder).isEmpty)
+    let isOff = try DriveForgetList.turnOffIfEmpty(in: folder)
+    #expect(!isOff)
+
+    let drive = ScriptedDrive([drivePage(fixture.file), (204, nil, "")])
+    let report = try await fixture.archiver(drive)
+        .backUp(fixture.database, finishedBefore: fixture.now)
+    #expect(report.forgotten == [fixture.file])
+    #expect(try !DriveForgetList.hasUnsureNotes(in: folder))
+    #expect(try DriveForgetList.loadPending(in: folder).isEmpty)
+}
+
+@Test func aDeleteThatNeverHappenedLeavesTheDriveCopy() throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try GoogleDriveSwitch.set(true, in: folder)
+    let undone = try #require(try DriveForgetList.prepare([fixture.file], in: folder))
+    try DriveForgetList.settle(in: folder, with: fixture.database)
+    #expect(try DriveForgetList.hasUnsureNotes(in: folder))
+    #expect(try DriveForgetList.loadPending(in: folder).isEmpty)
+    DriveForgetList.discard(undone, unlessGoneFrom: fixture.database)
+    #expect(try !DriveForgetList.hasUnsureNotes(in: folder))
+
+    _ = try DriveForgetList.prepare([fixture.file], in: folder)
+    try DriveForgetList.settle(
+        in: folder,
+        with: fixture.database,
+        now: Date().addingTimeInterval(DriveForgetList.staleAfter + 60)
+    )
+    #expect(try !DriveForgetList.hasUnsureNotes(in: folder))
+    #expect(try DriveForgetList.loadPending(in: folder).isEmpty)
+    #expect(fixture.fileExists)
+}
+
+@Test func aDeleteIsNotedWhenTheDriveLockCannotBeTaken() throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try GoogleDriveSwitch.set(true, in: folder)
+    let lock = folder.appendingPathComponent(ProcessLock.driveForget.fileName)
+    try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
+    let deleter = RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
+    let report = try deleter.delete(from: .distantPast, to: .distantFuture)
+    #expect(report.fileErrors.contains { $0.contains("tries again later") })
+    #expect(!fixture.fileExists)
+    #expect(try DriveForgetList.loadPending(in: folder) == [fixture.file])
+}
+
+@Test(.enabled(if: geteuid() != 0))
+func aDeleteGoesAheadWhenItsDriveNoteCannotBeWritten() throws {
+    let fixture = try ArchivingRetentionFixture()
+    let apart = fixture.folder.appendingPathComponent("apart", isDirectory: true)
+    let manager = FileManager.default
+    defer {
+        try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: apart.path)
+        try? manager.removeItem(at: fixture.folder)
+    }
+    let copy = apart.appendingPathComponent(fixture.file)
+    try manager.createDirectory(
+        at: copy.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try manager.copyItem(at: fixture.media.url(for: fixture.file), to: copy)
+    try GoogleDriveSwitch.set(true, in: apart)
+    let deleter = RecentDeleter(
+        database: fixture.database,
+        mediaFolder: MediaFolder(dataDirectory: apart)
+    )
+    try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: apart.path)
+    let report = try deleter.delete(from: .distantPast, to: .distantFuture)
+    #expect(!manager.fileExists(atPath: copy.path))
+    #expect(try fixture.database.mediaFilePaths().isEmpty)
+    #expect(report.fileErrors.contains { $0.contains("they stay there") })
+}
+
+@Test(.enabled(if: geteuid() != 0))
+func aDeleteThatIsRefusedLeavesTheRecordingAndItsDriveCopy() throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    let manager = FileManager.default
+    defer {
+        try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        try? manager.removeItem(at: folder)
+    }
+    try GoogleDriveSwitch.set(true, in: folder)
+    let deleter = RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
+    try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+    #expect(throws: (any Error).self) {
+        try deleter.delete(from: .distantPast, to: .distantFuture)
+    }
+    try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+    #expect(fixture.fileExists)
+    #expect(try fixture.database.mediaFilePaths() == [fixture.file])
+    #expect(try !DriveForgetList.hasUnsureNotes(in: folder))
+    #expect(try DriveForgetList.loadPending(in: folder).isEmpty)
+}
+
+@Test func anUnreadableNoteStopsDriveBackups() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    for (suffix, damaged) in [("", "truncated"), (".new", "truncated"), ("", ""), (".new", "")] {
+        let name = "google-drive-forget-\(UUID().uuidString)\(suffix)"
+        let note = folder.appendingPathComponent(name)
+        try Data(damaged.utf8).write(to: note)
+        let drive = ScriptedDrive([])
+        await #expect(throws: CocoaError.self) {
+            try await fixture.archiver(drive).backUp(fixture.database, finishedBefore: fixture.now)
+        }
+        await #expect(throws: CocoaError.self) {
+            try await fixture.archiver(drive).forgetPending(knownTo: fixture.database)
+        }
+        #expect(drive.calls.isEmpty)
+        try FileManager.default.removeItem(at: note)
+    }
+}
+
+@Test(arguments: ["", ".new"], ["truncated", ""])
+func aDeleteSaysThatADamagedNoteHoldsUpEveryRemoval(suffix: String, damaged: String) throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try GoogleDriveSwitch.set(true, in: folder)
+    let note = folder.appendingPathComponent("google-drive-forget-\(UUID().uuidString)\(suffix)")
+    try Data(damaged.utf8).write(to: note)
+    let report = try RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
+        .delete(from: .distantPast, to: .distantFuture)
+
+    #expect(!fixture.fileExists)
+    #expect(report.fileErrors.contains { $0.contains("until it can read its list") })
+    #expect(!report.isComplete && report.driveCopiesMayRemain)
+    #expect(!report.summary.contains("is pending"))
+    try FileManager.default.removeItem(at: note)
+    #expect(try DriveForgetList.loadPending(in: folder) == [fixture.file])
+}
+
+@Test func aNoteThatWentMissingIsWrittenAgainWhenTheListIsDamaged() throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try GoogleDriveSwitch.set(true, in: folder)
+    let list = folder.appendingPathComponent(DriveForgetList.fileName)
+    try Data("truncated".utf8).write(to: list)
+    let note = try #require(try DriveForgetList.prepare([fixture.file], in: folder))
+    DriveForgetList.discard(note, unlessGoneFrom: fixture.database)
+    #expect(try !DriveForgetList.hasUnsureNotes(in: folder))
+
+    let drive = DriveForgetList.queue([fixture.file], noted: note, in: folder)
+
+    #expect(!drive.isQueued && drive.errors.count == 1)
+    #expect(try DriveForgetList.loadNotes(in: folder) == [fixture.file])
+}
+
+@Test func deletingEveryCopyKnowsTheNamesOfACutOffDelete() async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try GoogleDriveSwitch.set(true, in: folder)
+    _ = try fixture.database.deleteRecordsNotingMedia(
+        from: .distantPast,
+        to: .distantFuture,
+        discardPendingIn: fixture.media,
+        beforeCommit: { _ = try? DriveForgetList.prepare($0.mediaFiles, in: folder) }
+    )
+    let drive = ScriptedDrive([drivePage(fixture.file), (204, nil, "")])
+    let deleted = try await fixture.archiver(drive).deleteEveryCopy(
+        ifAnyBelongsTo: fixture.database
+    )
+    #expect(deleted == 1)
+}
+
+@Test func deletingEveryCopyAlsoEndsTheNotesOfDeletes() throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try GoogleDriveSwitch.set(true, in: folder)
+    try DriveForgetList.save(["saved.enc"], in: folder)
+    _ = try #require(try DriveForgetList.prepare(["unsure.enc"], in: folder))
+    try DriveForgetList.turnOffAfterDeletingCopies(in: folder)
+    #expect(try !DriveForgetList.hasUnsureNotes(in: folder))
+    #expect(try DriveForgetList.loadPending(in: folder).isEmpty)
+
+    try GoogleDriveSwitch.set(true, in: folder)
+    try DriveForgetList.save(["saved.enc"], in: folder)
+    try DriveForgetList.turnOffLeavingCopies(in: folder)
+    #expect(try DriveForgetList.loadPending(in: folder) == ["saved.enc"])
+}
+
+@Test func aDeleteWithDriveOffLeavesNoNote() throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let deleter = RecentDeleter(database: fixture.database, mediaFolder: fixture.media)
+    #expect(try !deleter.delete(from: .distantPast, to: .distantFuture).hasFailures)
+    let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+    #expect(!left.contains { $0.hasPrefix(DriveForgetList.fileName) })
+}
+
+@Test(arguments: [true, false])
+func cleanupOfARecallWindowOutlivesADamagedDriveList(keepsMedia: Bool) async throws {
+    let fixture = try ArchivingRetentionFixture()
+    let folder = fixture.folder
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let day: TimeInterval = 86_400
+    let start = fixture.now.addingTimeInterval(-10 * day)
+    let shown = Moment(
+        timestamp: start,
+        appName: "Recall",
+        bundleID: OwnApp.bundleID,
+        windowTitle: "copy",
+        text: "copy",
+        source: .accessibility
+    )
+    try fixture.database.moments.insert(shown)
+    try fixture.database.moments.insert(
+        Moment(
+            timestamp: fixture.now.addingTimeInterval(-40 * day),
+            appName: "Notes",
+            bundleID: "com.apple.Notes",
+            windowTitle: "original",
+            text: "original",
+            source: .accessibility
+        )
+    )
+    let copy = fixture.media.newRelativePath(kind: .video, date: start, fileExtension: "mp4")
+    let url = try fixture.media.url(for: copy)
+    try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+    )
+    try Data("copy".utf8).write(to: url)
+    _ = try fixture.database.insertVideo(
+        VideoSegment(
+            displayID: 1,
+            file: copy,
+            startedAt: start,
+            endedAt: start.addingTimeInterval(60),
+            bytes: 4,
+            width: 2,
+            height: 2
+        ),
+        frames: [PendingFrame(capturedAt: start, offsetMilliseconds: 0)],
+        showing: [shown.id]
+    )
+    try GoogleDriveSwitch.set(true, in: folder)
+    let list = folder.appendingPathComponent(DriveForgetList.fileName)
+    let damaged = Data("truncated".utf8)
+    try damaged.write(to: list)
+    let job = RetentionJob(
+        database: fixture.database,
+        mediaFolder: fixture.media,
+        policy: RetentionPolicy(
+            videoDays: 14,
+            audioDays: 30,
+            textDays: keepsMedia ? 30 : nil
+        )
+    )
+
+    _ = try job.run(now: fixture.now, dryRun: true, keepsMedia: keepsMedia)
+    #expect(try !DriveForgetList.hasUnsureNotes(in: folder))
+    #expect(try DriveForgetList.loadNotes(in: folder).isEmpty)
+
+    let report = try job.run(now: fixture.now, keepsMedia: keepsMedia)
+
+    #expect(try !fixture.database.mediaFilePaths().contains(copy))
+    #expect(!FileManager.default.fileExists(atPath: url.path))
+    #expect(fixture.fileExists == keepsMedia)
+    #expect(report.fileErrors.contains { $0.contains("until it can read its list") })
+    #expect(try Data(contentsOf: list) == damaged)
+    #expect(try !DriveForgetList.hasUnsureNotes(in: folder))
+    try FileManager.default.removeItem(at: list)
+    #expect(try DriveForgetList.loadPending(in: folder) == [copy])
 }
