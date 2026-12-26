@@ -61,46 +61,56 @@ struct AudioRecordCommand: ParsableCommand {
         try checkRecording(environment: ProcessInfo.processInfo.environment)
         let directory = data.directory
         let keyStore = KeychainKeyStore()
-        let context = CaptureContext(
-            config: try ConfigFile.load(dataDirectory: directory),
-            hardware: HardwareTier.current(),
-            database: try RecallDatabase.open(in: directory, keyStore: keyStore),
+        let context = try CaptureContext.forCommand(
+            in: directory,
             mediaFiles: LazyMediaFiles(dataDirectory: directory, keyStore: keyStore)
-        )
+        ) {
+            try RecallDatabase.open(in: directory, keyStore: keyStore)
+        }
         let detection = BrowserDetection(config: context.config)
+        let switches = CommandSwitches(control: RecordingControl(dataDirectory: directory))
+        let streams = stream.streams
+        let settings = CommandSettings(directory: directory, list: context.exclusions)
+        let sound = LiveSources.soundRules(
+            context.exclusions,
+            windows: BrowserWindowEvents(
+                host: LiveBrowserWatchHost(detection: detection, live: context.exclusions)
+            )
+        ) { [memory = WindowRecords()] list, _ in
+            await SystemAudioPrivacy.silence(
+                exclusions: list,
+                memory: memory,
+                detection: detection
+            )
+        }
         let recorder = AudioRecorder(
             context: context,
             chunkHandler: ChunkPrinter(),
-            options: AudioRecorderOptions(streams: stream.streams, keepsSilence: keepSilence),
-            silencedApps: {
-                [exclusions = context.config.exclusions, memory = WindowRecords()] in
-                await SystemAudioPrivacy.silence(
-                    exclusions: exclusions,
-                    memory: memory,
-                    detection: detection
-                )
-            },
-            windowEvents: BrowserWindowEvents(
-                host: LiveBrowserWatchHost(
-                    detection: detection,
-                    exclusions: context.config.exclusions
-                )
-            ),
-            speechCheck: SileroSpeechCheck()
+            options: AudioRecorderOptions(streams: streams, keepsSilence: keepSilence),
+            silencedApps: settings.checking(sound.silencedApps),
+            windowEvents: sound.events,
+            speechCheck: SileroSpeechCheck(),
+            isAway: { switches.soundAway || switches.soundPaused },
+            audioEpoch: { switches.audioEpoch },
+            savedControl: { switches.soundState(callMode: streams.contains(.system)) },
+            isPaused: { switches.soundPaused },
+            isMicrophoneOff: { switches.microphoneOff }
         )
-        let state = RecordingState(callMode: stream.streams.contains(.system))
         let startedAt = Date()
         print("Recording \(stream.rawValue) for \(seconds) seconds…")
-        let status = try Blocking.run { [seconds] in
-            try await recorder.start()
-            await recorder.apply(state)
-            try await Task.sleep(for: .seconds(seconds))
-            let status = await recorder.statusLine()
-            await recorder.stop()
-            await recorder.waitForChunkHandler()
-            return status
+        let (stop, status) = try Blocking.run { [seconds] in
+            try await switches.record(
+                with: recorder,
+                streams: streams,
+                settings: streams.contains(.system) ? settings : nil,
+                for: .seconds(seconds)
+            )
         }
-        print("Status before stopping: \(status)")
+        if let stop {
+            guard status != nil else { throw NothingRecorded(stop: stop) }
+            print(StopWords.early(stop))
+        }
+        if let status { print("Status before stopping: \(status)") }
         let rows = try context.database.audioSegments.segments(
             from: startedAt.addingTimeInterval(-1),
             to: .distantFuture

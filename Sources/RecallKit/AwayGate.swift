@@ -18,10 +18,13 @@ public final class AwayGate: @unchecked Sendable {
     private var sleeping = false
     private var reasons: Set<AwayReason> = []
 
-    public init() {}
+    public let early: EarlyStop?
+
+    public init(early: EarlyStop? = nil) { self.early = early }
 
     @discardableResult
     public func set(_ reason: AwayReason, active: Bool) -> Bool {
+        if reason == .screenLocked, !active { early?.unlocked() }
         lock.lock()
         defer { lock.unlock() }
         let before = (Self.screenStops(reasons), Self.audioStops(reasons))
@@ -53,7 +56,10 @@ public final class AwayGate: @unchecked Sendable {
     }
 
     public var audioCheck: @Sendable () -> Bool {
-        { [self] in stopsAudio }
+        { [self] in
+            early?.askSoon()
+            return stopsAudio
+        }
     }
 
     public var isAway: Bool {

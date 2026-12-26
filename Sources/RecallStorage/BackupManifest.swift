@@ -86,6 +86,7 @@ public enum HistoryBackupError: Error, Equatable, Sendable, CustomStringConverti
     case backupReplaced
     case keysDoNotMatch
     case settingsUnreadable
+    case settingsMissing
     case diskCannotClone
     case noBackup
     case noOwnBackup
@@ -126,6 +127,9 @@ public enum HistoryBackupError: Error, Equatable, Sendable, CustomStringConverti
         case .keysDoNotMatch: "The recovery key file does not match this history."
         case .settingsUnreadable:
             "config.json has a mistake, so a backup could not be restored. Fix it first."
+        case .settingsMissing:
+            "Recall's settings file, config.json, is missing, so Recall makes no new backup. "
+                + "Put the file back."
         case .diskCannotClone: "Backup needs Recall's data folder to be on an APFS disk."
         case .severalHistories(_, 0): "There is more than one Recall history here. Choose one."
         case .severalHistories:

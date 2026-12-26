@@ -5,25 +5,29 @@ import RecallScreen
 public enum SystemAudioPrivacy {
     public static func silence(
         exclusions: ExclusionList,
+        browser: CallBrowser? = nil,
         memory: WindowRecords? = nil,
         detection: BrowserDetection = .shared
     ) async -> AudioSilence {
         silence(
             from: await AudioPrivacySurvey.current(
                 exclusions: exclusions,
+                browser: browser,
                 memory: memory,
                 detection: detection
-            )
+            ),
+            endsCall: browser != nil
         )
     }
 
-    static func silence(from privacy: AudioPrivacy) -> AudioSilence {
+    static func silence(from privacy: AudioPrivacy, endsCall: Bool = false) -> AudioSilence {
         var whilePlaying: [PlaybackSilence] = []
         var covered = Set<AudioDoubt>()
         var unhandled = Set<AudioDoubt>()
         for browser in privacy.browsers {
             let mappable =
-                PlaybackMapping.isMappable(browserBundleID: browser.bundleID)
+                !endsCall
+                && PlaybackMapping.isMappable(browserBundleID: browser.bundleID)
                 && browser.doubts.allSatisfy { $0.situation != nil }
             guard mappable else {
                 unhandled.formUnion(browser.doubts)
@@ -60,7 +64,12 @@ public enum SystemAudioPrivacy {
             whilePlaying: whilePlaying,
             findings: privacy.findings,
             unreadOnly: Set(privacy.browsers.map(\.bundleID)).subtracting(seen),
-            everySoundUnreadOnly: isUnreadOnly(kept)
+            everySoundUnreadOnly: isUnreadOnly(kept),
+            wasNotChecked: endsCall && privacy.doubts.contains(.noWindowList),
+            isBlockedSite: endsCall
+                && kept.contains {
+                    if case .blockedSite = $0 { true } else { false }
+                }
         )
     }
 
