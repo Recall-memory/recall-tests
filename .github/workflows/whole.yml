@@ -1,0 +1,42 @@
+name: Four tests again
+
+on:
+  push:
+    branches: ['test/whole-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  four:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: xcode-27
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        turn: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version && sysctl -n hw.model hw.memsize machdep.cpu.brand_string
+      - name: Build
+        timeout-minutes: 45
+        run: scripts/ci.sh build
+      - name: Four tests, again and again
+        run: |
+          red=0
+          once() {
+            swift test --skip-build --no-parallel --filter "$2" > "$RUNNER_TEMP/one.txt" 2>&1 || red=1
+            grep -Eq 'Test run with [1-9][0-9]* tests?' "$RUNNER_TEMP/one.txt" || { echo "::error::no test ran"; tail -20 "$RUNNER_TEMP/one.txt"; red=1; }
+            grep -E '(✔|✘) Test (readsLinesTopToBottom|blankImageGivesEmptyText|readsARowLeftToRight|welcomeReplacesADifferentEntryOnlyAfterAsking)|✘ Test ' "$RUNNER_TEMP/one.txt" | sort -u | sed "s/^/ROUND $1 | /"
+          }
+          for n in 1 2 3 4 5 6; do once "text $n" '[./]OCRTextReaderTests[(/]'; done
+          for n in 1 2 3 4 5 6 7 8 9 10; do once "welcome alone $n" '[./]welcomeReplacesADifferentEntryOnlyAfterAsking[(/]'; done
+          for n in 1 2 3 4; do once "welcome with its suite $n" '[./]OnboardingGuidanceTests[(/]'; done
+          exit "$red"

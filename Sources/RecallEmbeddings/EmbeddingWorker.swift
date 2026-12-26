@@ -31,11 +31,8 @@ public struct EmbeddingWorker: Sendable {
 
     private func answer(_ request: EmbeddingWorkerRequest) async throws -> EmbeddingWorkerReply {
         guard let text = request.text else {
-            guard request.model == nil || request.model == engine.modelID else {
-                return .failed("This Recall uses another search model.")
-            }
             try await engine.prepare()
-            return .ready(model: engine.modelID)
+            return .isReady
         }
         let vectors = try await engine.embed([text], as: request.purpose ?? .document)
         return .vector(vectors.first ?? [])
