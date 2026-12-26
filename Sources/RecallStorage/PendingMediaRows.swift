@@ -56,6 +56,45 @@ public enum PendingMediaRows {
     public static let momentLinkAllowance: TimeInterval = 2
     static let suffix = ".row"
 
+    static let longestDoubt: TimeInterval = 10 * 60
+
+    @discardableResult
+    package static func discardEach(
+        in folder: MediaFolder,
+        from start: Date,
+        to end: Date,
+        readingWith store: (() throws -> EncryptedFileStore)?
+    ) -> Int {
+        let root = folder.dataDirectory.appendingPathComponent(
+            MediaFolder.folderName,
+            isDirectory: false
+        )
+        let listed = try? deletionFiles(under: root, writtenSince: start, before: end) {
+            (try? FileManager.default.contentsOfDirectory(atPath: $0.path)) ?? []
+        }
+        guard let files = listed else { return 0 }
+        let encrypted = try? store?()
+        var recent = files.recent
+        for (path, sidecar) in waiting(files.later, among: files.paths) {
+            let covers =
+                encrypted.flatMap { try? note(at: sidecar, in: $0) }?
+                .overlaps(from: start, to: end)
+                ?? (modified(root.appendingPathComponent(path)).map {
+                    $0 < end.addingTimeInterval(longestDoubt)
+                } ?? true)
+            if covers { recent.insert(path) }
+        }
+        let targets = discardTargets(
+            paths: files.paths,
+            isRecent: recent.contains,
+            deleting: [],
+            validate: { _ in }
+        ) { [] }
+        return targets.filter { path in
+            (try? unlinkPending(root.appendingPathComponent(path))) == true
+        }.count
+    }
+
     public static func keep(_ row: MediaRow, in files: EncryptedFileStore) throws {
         let data = try JSONEncoder().encode(row)
         try files.write(data, at: sidecarPath(for: row.file))
@@ -87,8 +126,16 @@ public enum PendingMediaRows {
         now: Date = Date()
     ) -> MediaRecoveryReport {
         var report = MediaRecoveryReport()
+        let trial = RecoveryTrial(of: database)
         for sidecar in sidecars(in: files.folder) {
-            recover(sidecar, into: database, files: files, busyRetry: busyRetry, &report)
+            recover(
+                sidecar,
+                into: database,
+                files: files,
+                busyRetry: busyRetry,
+                trial: trial,
+                &report
+            )
         }
         if report.lost > 0 {
             MediaLossLog(dataDirectory: files.folder.dataDirectory).record(report.lost, at: now)
@@ -222,10 +269,44 @@ public enum PendingMediaRows {
         }
     }
 
-    private static func deletionFiles(under root: URL, writtenSince start: Date, before end: Date)
-        throws
-        -> (paths: [String], recent: Set<String>, later: Set<String>, locked: Set<String>)
-    {
+    typealias DeletionFiles = (
+        paths: [String], recent: Set<String>, later: Set<String>, locked: Set<String>
+    )
+
+    static func deletionFiles(
+        under root: URL,
+        writtenSince start: Date,
+        before end: Date,
+        relistings: Int = 5,
+        names: (URL) throws -> [String] = {
+            try FileManager.default.contentsOfDirectory(atPath: $0.path)
+        }
+    ) throws -> DeletionFiles {
+        var entry = stat()
+        if lstat(root.path, &entry) != 0 && errno == ENOENT { return ([], [], [], []) }
+        var left = relistings
+        while true {
+            do {
+                return try listing(under: root, writtenSince: start, before: end, names)
+            } catch let error where left > 0 && isMissing(error) {
+                left -= 1
+            }
+        }
+    }
+
+    private static func isMissing(_ error: any Error) -> Bool {
+        switch error {
+        case CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile, POSIXError.ENOENT: true
+        default: false
+        }
+    }
+
+    private static func listing(
+        under root: URL,
+        writtenSince start: Date,
+        before end: Date,
+        _ names: (URL) throws -> [String]
+    ) throws -> DeletionFiles {
         var paths: [String] = []
         var recent: Set<String> = []
         var later: Set<String> = []
@@ -236,14 +317,11 @@ public enum PendingMediaRows {
             let url = path.isEmpty ? root : root.appendingPathComponent(path, isDirectory: false)
             var entry = stat()
             guard lstat(url.path, &entry) == 0 else {
-                let code = errno
-                if path.isEmpty && code == ENOENT { return ([], [], [], []) }
-                throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
             let kind = entry.st_mode & S_IFMT
             if kind == S_IFDIR {
-                let names = try FileManager.default.contentsOfDirectory(atPath: url.path)
-                for name in names {
+                for name in try names(url) {
                     remaining.append(path.isEmpty ? name : "\(path)/\(name)")
                 }
             } else if path.isEmpty {
@@ -336,6 +414,7 @@ public enum PendingMediaRows {
         into database: RecallDatabase,
         files: EncryptedFileStore,
         busyRetry: BusyRetry,
+        trial: RecoveryTrial,
         _ report: inout MediaRecoveryReport
     ) {
         let row: MediaRow
@@ -363,7 +442,8 @@ public enum PendingMediaRows {
         }
         do {
             let saved = try busyRetry.run {
-                try database.inTransaction {
+                try trial.run(row)
+                return try database.inTransaction {
                     guard try !database.mediaFilePaths().contains(row.file) else { return true }
                     guard isUnchanged(sidecar, row, identity, in: files) else { return false }
                     try database.insert(row)
@@ -457,6 +537,33 @@ public enum PendingMediaRows {
         guard let kept = try? JSONDecoder().decode(MediaRow.self, from: files.read(sidecar))
         else { return false }
         return kept == row && (try? FileIdentity(of: row.file, in: files.folder)) == identity
+    }
+}
+
+private final class RecoveryTrial {
+    private struct Undone: Error {}
+
+    private let database: RecallDatabase
+    private var other: RecallDatabase?
+
+    init(of database: RecallDatabase) { self.database = database }
+
+    func run(_ row: MediaRow) throws {
+        do {
+            let other = try other ?? RecallDatabase(again: database)
+            other.database.setBusyTimeout(milliseconds: 1_000)
+            self.other = other
+            try other.inTransaction {
+                guard try !other.mediaFilePaths().contains(row.file) else { throw Undone() }
+                try other.insert(row)
+                throw Undone()
+            }
+        } catch is Undone {
+            return
+        } catch {
+            if !BusyRetry.isBusy(error) { other = nil }
+            throw error
+        }
     }
 }
 
