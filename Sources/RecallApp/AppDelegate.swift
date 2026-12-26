@@ -67,10 +67,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var retention = CleanupTimer()
     lazy var cleanupDates = CleanupDates(dataDirectory: dataDirectory)
     var databaseWatch: DatabaseFileWatch?
+    let brokenHistory = BrokenHistory()
     var startupRecovery: StartupRecovery?
+    var settingsMarkFailed = false
     private(set) var isStarting = false
     private var startsAgain = false
-    private var isQuitting = false
+    private(set) var isQuitting = false
+    private(set) var isShuttingDown = false
+    private var shutdown: Task<Void, Never>?
+    let runningDeletions = RunningDeletions()
+    private(set) lazy var waitingQuit = WaitingQuit(for: runningDeletions)
     var isRetentionRunning = false {
         didSet {
             backupRemovalCheck.historyChanged()
@@ -197,9 +203,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        waitingQuit.heard()
         reopenMeetingNotes(atOnce: true)
-        if meetingNotes.refusesToQuit() { return .terminateCancel }
+        if meetingNotes.refusesToQuit() {
+            closesConnectionsOnQuit = false
+            return .terminateCancel
+        }
+        let quit = QuitDuringDeletion(
+            isDeleting: runningDeletions.isRunning,
+            onlyScrubs: waitingQuit.onlyScrubs,
+            isWaiting: waitingQuit.isWaiting,
+            hasQuestionOpen: OpenProblems.inApp.count > 0,
+            asksToQuitAnyway: DeleteDialogs.asksToQuitAnyway,
+            wasToldToQuitAnyway: waitingQuit.isTold,
+            isLogoutOrShutdown: DeleteDialogs.isLogoutOrShutdown(
+                NSAppleEventManager.shared().currentAppleEvent
+            )
+        )
+        switch quit.answer {
+        case .quit:
+            shutDown()
+            return .terminateLater
+        case .showQuestion:
+            closesConnectionsOnQuit = false
+            NSApp.modalWindow?.orderFrontRegardless()
+        case .goOnDeleting:
+            logger.log("quit: a delete goes on during a logout or shutdown")
+        case .keepWaiting:
+            NSApp.modalWindow?.orderFrontRegardless()
+        case .waitForDeletion:
+            quitAfterDeletion()
+        }
+        return .terminateCancel
+    }
+
+    private func quitAfterDeletion() {
+        logger.log("quit: waiting for a delete to finish")
+        waitingQuit.start(
+            WaitingQuit.Steps(
+                quitsAnyway: { [logger] problem, stays in
+                    logger.log("quit: stayed open, a delete did not finish")
+                    return await DeleteDialogs.quitsAnyway(after: problem, stays: stays)
+                },
+                soon: { work in RunLoopCall.soon { MainActor.assumeIsolated(work) } },
+                afterMessage: { [logger] work in
+                    let isMessage = RunLoopCall.afterMessage(work)
+                    logger.log("quit: blocked, waits for a message: \(isMessage, privacy: .public)")
+                    return isMessage
+                },
+                terminate: { NSApp.terminate(nil) },
+                stayedOpen: { [weak self] in self?.closesConnectionsOnQuit = false }
+            )
+        )
+    }
+
+    private func shutDown() {
         isQuitting = true
+        isShuttingDown = true
+        waitingQuit.shutdownStarted()
+        DeleteDialogs.question?.orderOut(nil)
         PermissionGuide.shared.close()
         appUpdater.isQuitting = true
         let closing = remoteAccess.shutdown()
@@ -216,11 +278,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controlObservation?.cancel()
         if sources != nil { lifecycleCoordinator.stopSources() }
         let coordinator = lifecycleCoordinator
-        Task {
+        shutdown = Task {
             await coordinator.idle()
             let stopped = await closing.value
             NSApp.reply(toApplicationShouldTerminate: stopped)
             if !stopped {
+                isShuttingDown = false
+                waitingQuit.shutdownFailed()
+                DeleteDialogs.question?.orderFrontRegardless()
                 appUpdater.isQuitting = false
                 controller.update {
                     $0.quitCleanupPending = true
@@ -230,7 +295,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 remoteAccess.quitFailed()
             }
         }
-        return .terminateLater
+    }
+
+    func staysOpen() async -> Bool {
+        if isShuttingDown { await shutdown?.value }
+        return !isShuttingDown
     }
 
     func start(automatic: Bool = false) {
@@ -244,6 +313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var recovery =
             (automatic ? startupRecovery : nil) ?? StartupRecovery(dataDirectory: directory)
         recovery.willTry()
+        keepSettingsMark()
         cleanupDates.launched()
         Task {
             defer { finishStart() }
@@ -253,21 +323,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let config = try ConfigFile.load(dataDirectory: directory)
                 if !automatic { registerHotKeys(config.hotKeys) }
-                controller.update {
-                    $0.isServerEnabled = config.server.isEnabled
-                    $0.recordsPrivateWindows = config.exclusions.recordsPrivateWindows
-                }
+                show(config)
                 var context = try await openContext(
                     config: config,
                     reopening: automatic ? recovery : nil
                 )
                 guard !isQuitting else { return }
-                context.config.server.enabled = controller.state.isServerEnabled
                 try OnboardingRecord.checkCaptureStart(in: directory)
-                try ConfigFile.useSavedExclusions(in: &context)
-                if ConfigFile.exists(in: directory) {
-                    try ConfigFile.useSavedLimits(in: &context)
-                }
+                try ConfigFile.useSaved(in: &context)
+                show(context.config)
                 let live = try makeSources(context: context)
                 databaseSchema = try? context.database.schemaVersion()
                 self.context = context
@@ -322,8 +386,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     $0.initialPauseUnconfirmed = error is InitialCaptureError
                 }
                 logger.error("open failed: \(String(describing: error), privacy: .public)")
+                if !automatic { askAboutLostSettings() }
             }
             Task { await refreshFullBackup() }
+        }
+    }
+
+    private func show(_ config: RecallConfig) {
+        controller.update {
+            $0.isServerEnabled = config.server.isEnabled
+            $0.recordsPrivateWindows = config.exclusions.recordsPrivateWindows
         }
     }
 

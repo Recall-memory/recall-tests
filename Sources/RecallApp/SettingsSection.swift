@@ -261,7 +261,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             }
             if let earlier = state.earlierRecordings {
                 entries.append(.info(earlier.text))
-                entries.append(.info(earlier.advice))
+                let advice = earlier.advice(settingsAreMissing: state.leavesOutLimitAdvice)
+                entries.append(.info(advice))
             }
             if !state.videoNote.isEmpty {
                 entries.append(.info(state.videoNote.joined(separator: " ")))
