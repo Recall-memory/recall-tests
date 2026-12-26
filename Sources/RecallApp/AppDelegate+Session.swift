@@ -68,6 +68,7 @@ extension AppDelegate {
         noteMenuBarItem()
         updateAppHides()
         stopIfDatabaseIsGone()
+        stopIfNothingCanBeSaved()
         if controller.state.hasEverSaved == false, let database = context?.database {
             Task { await controller.noticeFirstSave(in: database) }
         }
