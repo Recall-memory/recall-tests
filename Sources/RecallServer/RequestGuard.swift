@@ -23,7 +23,8 @@ struct RequestGuard: Sendable {
                 status: 403,
                 code: "origin_not_allowed",
                 message: "Requests from web pages are refused. To allow \(origin), add it to "
-                    + "\"server\": {\"allowedOrigins\": [...]} in config.json."
+                    + "\"server\": {\"allowedOrigins\": [...]} in the file that "
+                    + "`recall config path` prints, unless that command says it is missing."
             )
         }
         guard needsToken else { return nil }
