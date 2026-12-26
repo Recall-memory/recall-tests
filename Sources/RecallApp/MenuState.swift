@@ -31,7 +31,16 @@ struct MenuState: Equatable {
     var isAsleep = false
     var lastTick: TickResult?
     var openFailure: String?
+    var settingsWentMissing = false {
+        didSet {
+            let areMissing = settingsWentMissing
+            savingStopped?.settingsAreMissing = areMissing
+        }
+    }
     private(set) var databaseLost = false
+    var savingStopped: SavingStop? {
+        didSet { savingStopped?.settingsAreMissing = settingsWentMissing }
+    }
     var initialPauseUnconfirmed = false
     var isDatabaseOpen = false
     var backupRemovalPending = false
@@ -39,6 +48,11 @@ struct MenuState: Equatable {
     var isCleaningUp = false
     var earlierRecordings: EarlierRecordingsNote?
     var storageLimitNote: String?
+    var leavesOutLimitAdvice: Bool { settingsWentMissing || databaseLost }
+    var shownStorageLimitNote: String? {
+        leavesOutLimitAdvice
+            ? storageLimitNote.map(RetentionReport.withoutAdvice) : storageLimitNote
+    }
     var dateJump: DateJump?
     var keptAfterJump: Date?
     var asksAboutDate: Bool { dateJump?.asks == true && dateJump?.since != keptAfterJump }
@@ -99,19 +113,19 @@ struct MenuState: Equatable {
     }
 
     var meetingCaption: String? {
-        if let app = meeting.active?.app, !meeting.microphoneOnly,
+        if let call = meeting.active, !meeting.microphoneOnly,
             wholeRecorderIsDown
                 || ["waiting to retry", "off", "stopping", "still closing", "not answering"]
                     .contains(where: systemStatus.hasPrefix)
         {
-            return app.displayName + " · Waiting to record its sound"
+            return call.displayName + " · Waiting to record its sound"
         }
-        if let app = meeting.active?.app, !meeting.microphoneOnly,
+        if let call = meeting.active, !meeting.microphoneOnly,
             ["saving nothing", "recording (silenced:", "needs "].contains(
                 where: systemStatus.hasPrefix
             )
         {
-            return app.displayName + " · Its sound isn’t being saved"
+            return call.displayName + " · Its sound isn’t being saved"
         }
         return meeting.caption
     }
@@ -222,6 +236,10 @@ struct MenuState: Equatable {
         if let openFailure {
             return .error(openFailure)
         }
+        if let savingStopped {
+            let lines = [savingStopped.message, closingLine].compactMap { $0 }
+            return .error(lines.joined(separator: " "))
+        }
         if let upgrade, !isDatabaseOpen {
             return .upgrading(upgrade)
         }
@@ -255,12 +273,17 @@ struct MenuState: Equatable {
         case .away: "Paused while the screen is locked"
         case .needsPermission: "Needs Accessibility permission"
         case .upgrading(let progress): progress.line
+        case .error(let message) where isSavingStopped: message
         case .error(let message): "Error: \(detailedError(message))"
         }
     }
 
     var closingNote: String? {
-        guard control.paused, !stillClosing.isEmpty else { return nil }
+        control.paused ? closingLine : nil
+    }
+
+    var closingLine: String? {
+        guard !stillClosing.isEmpty else { return nil }
         let names = stillClosing.map { $0 == "Audio" ? "Sound recording" : $0 }
         return "Still closing: \(names.joined(separator: ", ")). Nothing new is saved."
     }
@@ -287,13 +310,17 @@ struct MenuState: Equatable {
     mutating func historyRestored() {
         databaseLost = false
         openFailure = nil
+        savingStopped = nil
         initialPauseUnconfirmed = false
     }
 
     var canRetryStartup: Bool { openFailure != nil && !databaseLost }
 
+    var settingsAreLost: Bool { openFailure?.hasPrefix(ConfigFileError.lost) == true }
+
     var historyUnavailable: String? {
         if databaseLost { return Self.databaseChanged }
+        if settingsAreLost { return LostSettings.message }
         guard openFailure != nil else { return nil }
         if initialPauseUnconfirmed {
             return

@@ -15,6 +15,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
     var heldAtEnd: TimeInterval?
     let source: any SystemAudioSource
     let silencedApps: SilencedApps
+    let silencedAppsInBrowserCall: SilencedInBrowserCall?
     let runningApps: @Sendable () -> [ListedApp]
     let now: @Sendable () -> ContinuousClock.Instant
     let refreshInterval: Duration?
@@ -81,6 +82,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
 
     init(
         silencedApps: @escaping SilencedApps,
+        silencedAppsInBrowserCall: SilencedInBrowserCall? = nil,
         source: any SystemAudioSource = ScreenCaptureAudioSource(),
         audioEpoch: @escaping @Sendable () -> Int? = { 0 },
         savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
@@ -120,6 +122,7 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         self.ownApp = ownApp
         self.previews = previews
         self.silencedApps = silencedApps
+        self.silencedAppsInBrowserCall = silencedAppsInBrowserCall
         self.audioEpoch = audioEpoch
         self.savedControl = savedControl
         manualEpoch = audioEpoch()
@@ -244,9 +247,14 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
         return meeting.allows(generation, ending: ending)
     }
 
-    func endCall(_ generation: Int, because reason: CallStop, found: [String] = []) {
+    func endCall(
+        _ generation: Int,
+        because reason: CallStop,
+        found: [String] = [],
+        isBlockedSite: Bool = false
+    ) {
         let reason = meeting.app(for: generation) == nil ? .notConfirmed : reason
-        guard meeting.end(generation: generation) else { return }
+        guard meeting.end(generation: generation, isBlockedSite: isBlockedSite) else { return }
         let more = found.count > 8 ? ["\(found.count - 8) more"] : []
         logSurvey(
             (["call sound stopped: \(reason.rawValue)"] + found.prefix(8) + more)
@@ -343,7 +351,9 @@ final class SystemAudioInput: AudioInput, @unchecked Sendable {
             if lock.withLock({ session == current }) {
                 if error is CancellationError, meeting.isEnding {
                     meeting.end(generation: generation)
-                } else if !(error is SurveyStillRunning) {
+                } else if !(error is SurveyStillRunning),
+                    error is CancellationError || !meeting.includesPrivateWindows(generation)
+                {
                     endCall(
                         generation,
                         because: error is CancellationError ? .paused : .checkFailed

@@ -21,6 +21,36 @@ struct MeetingAudioPermissionTests {
         #expect(permission.allows(permission.generation))
     }
 
+    @Test func aBlockedSiteIsRememberedUntilTheNextStart() {
+        let permission = MeetingAudioPermission()
+        permission.useManual(false)
+        permission.renew(app)
+        permission.end(generation: permission.generation + 1, isBlockedSite: true)
+        #expect(!permission.isBlocked(10))
+        permission.end(generation: permission.generation)
+        #expect(!permission.isBlocked(10))
+        permission.renew(app)
+        permission.end(generation: permission.generation, isBlockedSite: true)
+        #expect(permission.isBlocked(10) && !permission.isBlocked(11))
+        #expect(!permission.renew(app, continuing: true))
+        permission.setSuspended(true, discarding: true)
+        permission.setSuspended(false, discarding: true)
+        #expect(permission.isBlocked(10))
+        permission.renew(app)
+        #expect(!permission.isBlocked(10))
+    }
+
+    @Test func aBlockedSiteInTheLastLookIsRemembered() throws {
+        let permission = MeetingAudioPermission()
+        permission.useManual(false)
+        permission.renew(app)
+        let generation = try #require(permission.finish())
+        #expect(!permission.isBlocked(10))
+        permission.end(generation: generation, isBlockedSite: true)
+        #expect(permission.isBlocked(10))
+        #expect(!permission.isEnding)
+    }
+
     @Test func replacementAndRevocationInvalidateHeldWork() {
         let permission = MeetingAudioPermission()
         permission.useManual(false)

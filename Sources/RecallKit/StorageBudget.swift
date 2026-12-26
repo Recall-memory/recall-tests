@@ -542,14 +542,26 @@ public struct StorageBudget: Sendable {
         let wanted = Int((excess + perRecord - 1) / perRecord)
         let end = min(cutoff, try database.textRecordTime(oldestPlus: wanted) ?? cutoff)
         let witnesses = Set(try coverage.localOnly(endedBefore: .distantFuture).flatMap(\.files))
-        _ = try database.deleteRecords(from: .distantPast, to: end, automatic: true) { deleted in
-            removeText(deleted, witnesses: witnesses, into: &report)
-            if report.textRecords > 0 { report.noteDeleted(end, bytes: excess) }
-        }
+        let directory = mediaFolder.dataDirectory
+        var note: DriveForgetList.Note?
+        defer { note.map { DriveForgetList.discard($0, unlessGoneFrom: database) } }
+        _ = try database.deleteRecordsNotingMedia(
+            from: .distantPast,
+            to: end,
+            discardPendingIn: nil,
+            automatic: true,
+            beforeCommit: { note = try? DriveForgetList.prepare($0.copyFiles, in: directory) },
+            beforeScrub: {
+                removeText($0, noted: note, witnesses: witnesses, into: &report)
+                note = nil
+                if report.textRecords > 0 { report.noteDeleted(end, bytes: excess) }
+            }
+        )
     }
 
     private func removeText(
         _ deleted: DeletedRecords,
+        noted note: DriveForgetList.Note?,
         witnesses: Set<String>,
         into report: inout BudgetReport
     ) {
@@ -559,11 +571,9 @@ public struct StorageBudget: Sendable {
         report.videoSegments += video
         report.localOnly += deleted.videoSegments.count - video.count
         report.audioSegments += deleted.audioSegments
-        do {
-            try DriveForgetList.addIfEnabled(deleted.copyFiles, in: mediaFolder.dataDirectory)
-        } catch {
-            report.errors.append("copies on Google Drive: \(error)")
-        }
+        let directory = mediaFolder.dataDirectory
+        report.errors +=
+            DriveForgetList.queue(deleted.copyFiles, noted: note, in: directory).errors
         for file in video.map(\.file) + deleted.audioSegments.map(\.file) {
             deleteFile(file, into: &report)
         }

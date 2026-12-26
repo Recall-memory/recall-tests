@@ -99,6 +99,175 @@ struct MeetingAudioInputTests {
 }
 
 extension MeetingAudioInputTests {
+    @Test(arguments: [true, false])
+    func onlyACoveredBrowserCallUsesTheCallsOwnPrivacyCheck(covered: Bool) async throws {
+        let clock = TestClock(Date())
+        let source = FakeSystemAudioSource(apps: [app, other])
+        let input = SystemAudioInput(
+            silencedApps: { AudioSilence(bundleIDs: [], everything: true, reason: "ordinary") },
+            silencedAppsInBrowserCall: {
+                AudioSilence(bundleIDs: [], everything: $0 != app.bundleID || $1 != app.processID)
+            },
+            source: source,
+            runningApps: { source.listed },
+            now: { clock.instant },
+            refreshInterval: nil,
+            deadline: patient,
+            sourceDeadline: patient
+        )
+        input.meeting.useManual(false)
+        input.meeting.renew(app, includingPrivateWindows: covered)
+        #expect(input.meeting.includesPrivateWindows(input.meeting.generation) == covered)
+        do {
+            try await input.start(onSamples: { _ in }, onStop: { _ in })
+        } catch is CancellationError {}
+        #expect(source.filters.contains(.only(app)) == covered)
+        #expect((input.meeting.approvedApp == app) == covered)
+        await input.stop()
+    }
+
+    @Test func aBlockedSiteThrowsAwayWhatWaitedAndEndsTheCallForGood() async throws {
+        let clock = TestClock(Date())
+        let source = FakeSystemAudioSource(apps: [app], heard: { clock.heard(at: $0) })
+        let survey = FakeSurvey(AudioSilence(bundleIDs: []))
+        let saved = OSAllocatedUnfairLock<[ContinuousClock.Instant]>(initialState: [])
+        let input = SystemAudioInput(
+            silencedApps: { AudioSilence(bundleIDs: [], everything: true) },
+            silencedAppsInBrowserCall: { _, _ in await survey.answer() },
+            source: source,
+            runningApps: { source.listed },
+            now: { clock.instant },
+            refreshInterval: nil,
+            deadline: patient,
+            sourceDeadline: patient
+        )
+        func go(to second: Double, approved: Bool = true) {
+            clock.set(clock.wall(at: second))
+            if approved { input.meeting.renew(app, includingPrivateWindows: true) }
+        }
+        input.meeting.useManual(false)
+        input.meeting.renew(app, includingPrivateWindows: true)
+        try await input.start(
+            onSamples: { piece in
+                saved.withLock { $0.append(piece.heardAt) }
+            },
+            onStop: { _ in }
+        )
+        for second in 1...4 {
+            go(to: Double(second))
+            await input.refreshFilter()
+        }
+        source.play([app.processID: 0.2], seconds: 1, from: clock.wall(at: 4))
+        go(to: 5.5)
+        await input.refreshFilter()
+        let clean = saved.withLock { $0 }
+        #expect(!clean.isEmpty)
+        source.play([app.processID: 0.2], seconds: 1, from: clock.wall(at: 5.5))
+        go(to: 7)
+        #expect(input.heldSeconds > 0)
+        survey.set(AudioSilence(bundleIDs: [], everything: true, reason: "a blocked site"))
+        await input.refreshFilter()
+        #expect(input.heldSeconds == 0)
+        #expect(input.meeting.approvedApp == nil)
+        survey.set(AudioSilence(bundleIDs: []))
+        go(to: 8, approved: false)
+        source.play([app.processID: 0.2], seconds: 1, from: clock.wall(at: 8))
+        go(to: 10, approved: false)
+        await input.refreshFilter()
+        #expect(saved.withLock { $0 } == clean)
+        #expect(!input.meeting.renew(app, continuing: true, includingPrivateWindows: true))
+        await input.stop()
+    }
+
+    @Test(arguments: [true, false], [true, false])
+    func aCheckWithoutAnAnswerEndsOnlyACallWithoutCover(covered: Bool, timesOut: Bool)
+        async throws
+    {
+        let clock = TestClock(Date())
+        let source = FakeSystemAudioSource(apps: [app], heard: { clock.heard(at: $0) })
+        let survey = FakeSurvey(AudioSilence(bundleIDs: []))
+        let timer = TestTimer()
+        let saved = OSAllocatedUnfairLock<[ContinuousClock.Instant]>(initialState: [])
+        let input = SystemAudioInput(
+            silencedApps: { await survey.answer() },
+            silencedAppsInBrowserCall: { _, _ in await survey.answer() },
+            source: source,
+            runningApps: { source.listed },
+            now: { clock.instant },
+            refreshInterval: nil,
+            deadline: SurveyDeadline(sleep: { _ in await timer.wait() }),
+            sourceDeadline: patient
+        )
+        func go(to second: Double) {
+            clock.set(clock.wall(at: second))
+            input.meeting.renew(app, continuing: second > 0, includingPrivateWindows: covered)
+        }
+        input.meeting.useManual(false)
+        go(to: 0)
+        try await input.start(
+            onSamples: { piece in
+                saved.withLock { $0.append(piece.heardAt) }
+            },
+            onStop: { _ in }
+        )
+        for second in 1...4 {
+            go(to: Double(second))
+            await input.refreshFilter()
+        }
+        source.play([app.processID: 0.2], seconds: 1, from: clock.wall(at: 4))
+        go(to: 5.5)
+        if timesOut {
+            survey.hang()
+            let look = Task { await input.refreshFilter() }
+            #expect(await eventually { survey.isWaiting })
+            timer.releaseAll()
+            await look.value
+            survey.stopHanging()
+            #expect(
+                await eventually { input.lock.withLock { !input.surveyCalls.anyOverdue } }
+            )
+        } else {
+            survey.set(AudioSilence(bundleIDs: [], everything: true, wasNotChecked: true))
+            await input.refreshFilter()
+            survey.set(AudioSilence(bundleIDs: []))
+        }
+        #expect(input.heldSeconds == 0)
+        #expect(saved.withLock { $0.isEmpty })
+        #expect((input.meeting.approvedApp == app) == covered)
+        source.play([app.processID: 0.2], seconds: 1, from: clock.wall(at: 5.5))
+        go(to: 7)
+        await input.refreshFilter()
+        #expect(saved.withLock { !$0.isEmpty } == covered)
+        #expect((input.meeting.approvedApp == app) == covered)
+        timer.setFiresAtOnce(true)
+        timer.releaseAll()
+        await input.stop()
+    }
+
+    @Test func aCoverNeverOutlivesItsOwnApproval() {
+        let clock = TestClock(Date())
+        let meeting = MeetingAudioPermission(now: { clock.instant })
+        #expect(!meeting.includesPrivateWindows(meeting.generation))
+        meeting.useManual(false)
+        meeting.renew(app, includingPrivateWindows: true)
+        let covered = meeting.generation
+        #expect(meeting.includesPrivateWindows(covered))
+        #expect(!meeting.renew(app, continuing: true))
+        meeting.renew(app)
+        #expect(meeting.generation != covered)
+        #expect(!meeting.includesPrivateWindows(covered))
+        #expect(!meeting.includesPrivateWindows(meeting.generation))
+        meeting.renew(app, includingPrivateWindows: true)
+        let ending = meeting.finish()
+        #expect(ending.map(meeting.includesPrivateWindows) == true)
+        meeting.setSuspended(true, discarding: true)
+        #expect(ending.map(meeting.includesPrivateWindows) == false)
+        meeting.setSuspended(false, discarding: false)
+        meeting.renew(other, includingPrivateWindows: true)
+        meeting.useManual(true)
+        #expect(!meeting.includesPrivateWindows(meeting.generation))
+    }
+
     @Test func automaticAndManualModesShareOneSource() async throws {
         let rig = try SystemAudioRig(withMic: true, silence: AudioSilence(bundleIDs: []))
         rig.source.setApps([app, other])
