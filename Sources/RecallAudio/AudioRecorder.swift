@@ -25,6 +25,7 @@ public actor AudioRecorder: CaptureSource {
     private var lostClips: Set<AudioSegment.Identity> = []
     private var olderParts: [AudioSegment.Identity: AudioChunk] = [:]
     private var started = false
+    private var hasStarted = false
     private var asleep = false
     private var queue: ChunkQueue?
     private var sleepObserver: SleepWakeObserver?
@@ -177,6 +178,16 @@ public actor AudioRecorder: CaptureSource {
         return true
     }
 
+    package static let longestUnclearCall: Duration = .seconds(5)
+
+    package nonisolated func waitUnclearMeeting(bundleID: String, pid: Int32) -> Bool {
+        guard let input = systemInput,
+            input.meeting.waitUnclear(ListedApp(processID: pid, bundleID: bundleID))
+        else { return false }
+        Task { await self.reconcileMeetingAudio() }
+        return true
+    }
+
     package nonisolated func endMeetingAudio() {
         systemInput?.meeting.end()
         if systemInput?.meeting.isManual == false { systemInput?.discardHeld() }
@@ -238,6 +249,7 @@ public actor AudioRecorder: CaptureSource {
         saver.rememberClipsFromBefore()
         queue = ChunkQueue(handler: chunkHandler)
         started = true
+        hasStarted = true
         asleep = false
         startCount += 1
         if watchesSleep {
@@ -317,7 +329,7 @@ public actor AudioRecorder: CaptureSource {
     public func apply(_ state: RecordingState) async {
         self.state = state
         if state.paused { saveGate.discardSaves() }
-        looksForUnknownFiles = state.paused && pausedSpeech == nil && started
+        looksForUnknownFiles = state.paused && pausedSpeech == nil && hasStarted
         pausedSpeech = state.paused ? pausedSpeech ?? saver.recentClips.pausedSpeech() : nil
         systemInput?.applyManualMode(state.recordsSystemAudio)
         if state.paused, manualDrain != nil { systemInput?.meeting.useManual(false) }
