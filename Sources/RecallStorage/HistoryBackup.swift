@@ -481,11 +481,16 @@ public struct HistoryBackup: Sendable {
     }
 
     private func readSettings() throws -> Data? {
-        let data: Data
+        let file = directory.appendingPathComponent(UserSettings.fileName)
+        var data: Data
         do {
-            data = try Data(contentsOf: directory.appendingPathComponent(UserSettings.fileName))
+            data = try Data(contentsOf: file)
         } catch CocoaError.fileReadNoSuchFile {
-            return nil
+            guard !SettingsFileMark.settingsAreLost(in: directory) else {
+                throw HistoryBackupError.settingsMissing
+            }
+            guard SettingsFileMark.hasSettings(in: directory) else { return nil }
+            data = try Data(contentsOf: file)
         }
         do {
             _ = try UserSettings.decode(from: data)

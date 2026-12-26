@@ -344,7 +344,7 @@ final class MeetingNotesWindow: NSObject, NSWindowDelegate {
         guard let model, model.checkAccess() else { return }
         switch response {
         case .alertFirstButtonReturn:
-            guard model.copy(notes: true) else { return }
+            guard model.copy(notes: true), !model.waitsForQuotes else { return }
         case .alertThirdButtonReturn: break
         default: return
         }
@@ -431,9 +431,18 @@ final class MeetingNotesModel: ObservableObject {
     let soundLost: Bool
     let soundCameLate: Bool
     @Published var draft = MeetingNotesDraft() {
-        didSet { if feedback == Self.copiedNote, draft != oldValue { feedback = "" } }
+        didSet {
+            let copied = [Self.copiedNote, Self.copiedWithoutQuotesNote]
+            if copied.contains(feedback), draft != oldValue { feedback = "" }
+        }
     }
     private static let copiedNote = "Copied notes and edited fields."
+    static let copiedWithoutQuotesNote =
+        "Copied without the quotes and any lines you changed in them. Keep this page open. "
+        + "Once Recall’s settings file is back, choose Refresh Transcript and copy again."
+    static let onlyQuotesNote =
+        "Nothing was copied. Your changes are in quotes, and those can’t load while Recall’s "
+        + "settings file is missing. Keep this page open. Once the file is back, choose Refresh Transcript."
     private static let inviteNote =
         "Calendar suggestions were left out. Choose Fill From Calendar to add them again."
     private static let quotesNote =
@@ -452,6 +461,8 @@ final class MeetingNotesModel: ObservableObject {
     private var hasEdits: Bool {
         edited || !draft.title.isEmpty || !draft.participants.isEmpty
     }
+
+    var waitsForQuotes: Bool { awaited != nil }
 
     var hasUncopiedEdits: Bool {
         if awaited != nil { return true }
@@ -771,13 +782,16 @@ final class MeetingNotesModel: ObservableObject {
     @discardableResult
     func copy(notes: Bool) -> Bool {
         guard checkAccess() else { return false }
-        if notes, awaited != nil || (loading && filled && !edited) {
+        let lacksQuotes = notes && awaited != nil && !loading && settingsAreLost
+        if notes, !lacksQuotes, awaited != nil || (loading && filled && !edited) {
             feedback = loading ? Self.waitNote : Self.reloadNote
             return false
         }
         let text = notes ? draft.export : contextText
         guard !text.isEmpty else {
-            feedback = "Enter a title, labels or notes before copying."
+            feedback =
+                lacksQuotes
+                ? Self.onlyQuotesNote : "Enter a title, labels or notes before copying."
             return false
         }
         let change = board.clearContents()
@@ -787,8 +801,14 @@ final class MeetingNotesModel: ObservableObject {
         }
         if notes { copied = (text, change) }
         feedback =
-            notes ? Self.copiedNote : "Copied interval, request and any labels."
+            lacksQuotes
+            ? Self.copiedWithoutQuotesNote
+            : notes ? Self.copiedNote : "Copied interval, request and any labels."
         return true
+    }
+
+    private var settingsAreLost: Bool {
+        context.map { SettingsFileMark.settingsAreLost(in: $0.dataDirectory) } ?? false
     }
 
     func keepOpenForEdits() -> Bool {

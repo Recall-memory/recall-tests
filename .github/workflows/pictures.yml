@@ -1,0 +1,69 @@
+name: Message pictures
+
+on:
+  push:
+    branches: [test/whole-pictures]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: message-pictures
+  cancel-in-progress: false
+
+jobs:
+  pictures:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        timeout-minutes: 40
+        run: scripts/ci.sh build
+      - name: Draw the messages
+        run: |
+          mkdir "$RUNNER_TEMP/pictures"
+          RECALL_LOST_SETTINGS_PICTURE="$RUNNER_TEMP/pictures" swift test --skip-build --no-parallel --filter '[./]theLostSettingsTextsDrawInMemory[(/]' 2>&1 | tee "$RUNNER_TEMP/one.txt"
+          code=${PIPESTATUS[0]}
+          ls -la "$RUNNER_TEMP/pictures"
+          grep -Eq 'Test run with [1-9][0-9]* tests?' "$RUNNER_TEMP/one.txt" || { echo "::error::no test ran"; exit 1; }
+          exit "$code"
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: message-pictures-${{ matrix.mac }}
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: warn
+          retention-days: 7
+  front:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Try which window is in front
+        run: bash scripts/try-settings-front.sh "$RUNNER_TEMP/front"
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: window-order-${{ matrix.mac }}
+          path: ${{ runner.temp }}/front
+          if-no-files-found: warn
+          retention-days: 7

@@ -173,6 +173,7 @@ public struct FullBackup: Sendable {
                 state.problem = Self.plainText(error)
                 state.problemIsRetried = Self.isRetried(error)
                 state.stop = BackupStop(error)
+                if error as? HistoryBackupError == .settingsMissing { state.settingsHash = nil }
                 if Self.isFull(error) { state.driveIsNearlyFull = true }
             }
             throw error
@@ -211,6 +212,7 @@ public struct FullBackup: Sendable {
         switch error {
         case is CancellationError, HistoryBackupError.deletedMeanwhile,
             HistoryBackupError.deletionUnfinished, HistoryBackupError.anotherIsRunning,
+            HistoryBackupError.settingsMissing,
             FullBackupError.off, FullBackupError.turningOff:
             true
         default: false

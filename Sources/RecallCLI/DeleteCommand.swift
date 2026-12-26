@@ -33,7 +33,10 @@ struct DeleteCommand: ParsableCommand {
         }
         let found: RecallDatabase?
         do {
-            found = try Self.open(in: data.directory)
+            found = try Self.open(
+                in: data.directory,
+                deletingSince: Date() - Double(minutes) * 60
+            )
         } catch StorageError.historyMissing {
             let message =
                 "The main database is empty, so its history is missing. Nothing was deleted.\n"
@@ -101,6 +104,28 @@ struct DeleteCommand: ParsableCommand {
             needsHistory: true,
             upgrade: upgrade
         )
+    }
+
+    static func open(
+        in directory: URL,
+        keyStore: KeyStore = KeychainKeyStore(),
+        deletingSince start: Date
+    ) throws -> RecallDatabase? {
+        do {
+            return try open(in: directory, keyStore: keyStore)
+        } catch StorageError.historyMissing(let path) {
+            throw StorageError.historyMissing(path: path)
+        } catch {
+            _ = try? BufferDiscardRequest(dataDirectory: directory).send()
+            PendingMediaRows.discardEach(
+                in: MediaFolder(dataDirectory: directory),
+                from: start,
+                to: .distantFuture,
+                readingWith: nil
+            )
+            FileHandle.standardError.write(Data("\(failureNote)\n".utf8))
+            throw error
+        }
     }
 
     static let failureNote =
