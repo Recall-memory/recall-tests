@@ -592,7 +592,12 @@ public struct FullRestore: Sendable {
     public func run(code: RecoveryCode, choosing choice: UUID? = nil) async throws
         -> RestoredHistory
     {
-        try await restore().run(code: code, choosing: choice)
+        let restored = try await restore().run(code: code, choosing: choice)
+        if restored.madeAt != nil, var source = RestoredBackup.load(in: dataDirectory) {
+            source.restoredAt = Date()
+            try? source.save(in: dataDirectory)
+        }
+        return restored
     }
 
     public func countNotPlaying() async -> Int? {

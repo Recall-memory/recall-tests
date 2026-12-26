@@ -81,6 +81,10 @@ struct TranscriptSearchCommand: ParsableCommand {
     @Option(help: "Show at most this many results.")
     var limit = 20
 
+    func validate() throws {
+        guard limit > 0 else { throw ValidationError("--limit must be at least 1.") }
+    }
+
     func run() throws {
         let since = try filters.sinceDate(default: nil)
         guard let database = try RecallDatabase.openExisting(in: data.directory) else {

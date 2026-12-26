@@ -403,12 +403,13 @@ struct ContextRangeSettings: View {
                 Text("Single Tap").tag(ContextRangeGesture.Mode.singleTap)
                 Text("Double Tap").tag(ContextRangeGesture.Mode.doubleTap)
             }
+            .modifier(ThemeControl())
             .pickerStyle(.segmented)
             .disabled(controller.active)
             Text(
                 "Mark part of a recording. Stopping copies only a $recall-context command with both times. Nothing is sent. Recall remembers your gesture choice, and when an unfinished mark began, so it can go on after Recall restarts."
             )
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.quiet)
             .fixedSize(horizontal: false, vertical: true)
             if let notice = controller.notice {
                 Text(notice)
@@ -438,12 +439,12 @@ struct ContextRangeSettings: View {
                     "If Fn/Globe triggers a macOS shortcut, use the buttons above. Recall leaves system shortcuts unchanged."
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.quiet)
                 .fixedSize(horizontal: false, vertical: true)
                 Text(
                     "With screen image sharing and a video trial on, copying may save overlapping video segments early, including frames outside the marked time. Pausing later keeps saved video."
                 )
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.quiet)
                 .fixedSize(horizontal: false, vertical: true)
             }
         }

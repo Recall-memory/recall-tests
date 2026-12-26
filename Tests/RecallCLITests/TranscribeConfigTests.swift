@@ -36,6 +36,29 @@ private let multilingualConfig = RecallConfig(
     #expect(!speech.multilingual)
 }
 
+@Test(arguments: [true, false])
+func theSavedLineStaysOutOfTheJSON(json: Bool) throws {
+    let flags = ["meeting.m4a", "--save"] + (json ? ["--json"] : [])
+    let command = try TranscribeCommand.parse(flags)
+    var output: [String] = []
+    var notes: [String] = []
+
+    try command.show(
+        [],
+        fileStart: Date(timeIntervalSince1970: 1_800_000_000),
+        output: { output.append($0) },
+        note: { notes.append($0) }
+    )
+
+    let saved = "Saved 0 segments."
+    #expect(notes == (json ? [saved] : []))
+    #expect(output.count == (json ? 1 : 2))
+    #expect(output.contains(saved) == !json)
+    if json {
+        _ = try JSONSerialization.jsonObject(with: Data(output.joined(separator: "\n").utf8))
+    }
+}
+
 private func preparationLog(interactive: Bool) throws -> String {
     let pipe = Pipe()
     let printer = DownloadProgressPrinter(

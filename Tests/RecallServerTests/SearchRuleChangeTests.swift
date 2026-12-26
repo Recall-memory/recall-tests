@@ -134,18 +134,18 @@ func aHideRuleAddedDuringTheModelWaitAppliesToTheNewestMatches(shared: Bool) asy
     #expect(answer.items.first?.snippet.contains("Garden") == true)
 }
 
-@Test func recallSearchKeepsItsHideRulesWhenItsFolderIsReplaced() async throws {
+@Test func recallSearchGivesNoAnswerWhenItsFolderIsReplaced() async throws {
     let folder = temporaryFolder()
     let database = try history(in: folder).hiding(ShareFilter(bundleIDs: ["com.example.Vault"]))
 
-    let answer = try await database.searchForClaude(
-        SearchRequest(query: "ledger"),
-        in: folder,
-        engine: ReplacingEngine(folder: folder),
-        unavailableReason: "Off."
-    )
+    await #expect(throws: HistoryMoved.self) {
+        try await database.searchForClaude(
+            SearchRequest(query: "ledger"),
+            in: folder,
+            engine: ReplacingEngine(folder: folder),
+            unavailableReason: "Off."
+        )
+    }
 
     #expect(!database.isInPlace)
-    #expect(answer.items.count == 1)
-    #expect(answer.items.first?.snippet.contains("Garden") == true)
 }

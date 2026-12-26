@@ -117,6 +117,7 @@ extension SystemAudioInput {
             }
             forcedMute = note.forcedMute
             unclearSession = nil
+            refusedSession = nil
             if note.unclearUntil != nil {
                 ledger.dropped(.surveyFailed, held.drop(heardBefore: time))
                 edge.away()
@@ -149,6 +150,7 @@ extension SystemAudioInput {
         let (released, deliver) = lock.withLock {
             () -> ([AudioSamples], (@Sendable (AudioSamples) -> Void)?) in
             guard session == current, filter != nil else { return ([], nil) }
+            let unclearSince = meeting.unclearSince
             guard allowsMeetingAudio(generation: captureGeneration) else {
                 ledger.dropped(.silenced, held.dropAll())
                 return ([], nil)
@@ -162,7 +164,8 @@ extension SystemAudioInput {
             let (released, dropped) = held.release(
                 surveyedAt: surveyedAt,
                 suspectFrom: suspectFrom,
-                dropping: playbackRanges()
+                dropping: playbackRanges(),
+                unclearSince: unclearSince
             )
             ledger.dropped(dropped)
             ledger.released(released.reduce(0) { $0 + $1.seconds })
@@ -388,7 +391,9 @@ extension SystemAudioInput {
             self?.ledger.surveys.phase("privacy check")
             self?.countSurvey(session: current) { $0.privacy.attempts += 1 }
             let start = self?.reportsSurveyCounts == true ? self?.now() : nil
+            let approved = self?.meeting.app(for: generation)
             var silence = await silencedApps()
+            self?.noteRefusal(of: approved, among: apps, silence: silence, session: current)
             var unclearUntil: ContinuousClock.Instant?
             if self?.needsAnotherLook(
                 at: silence,
@@ -494,7 +499,8 @@ extension SystemAudioInput {
             spare?.end()
             note = "silenced: the privacy check \(reason)"
             noteDetails = []
-            ledger.dropped(.surveyFailed, held.dropAll())
+            let hasEnded = error is CancellationError && meeting.isEnding
+            ledger.dropped(.surveyFailed, hasEnded ? held.dropUncleared() : held.dropAll())
         }
         guard !refused else { return }
         AudioLog.logger.error("system audio survey \(reason, privacy: .public)")
@@ -521,6 +527,18 @@ extension SystemAudioInput {
         lock.withLock { if session == current { unclearSession = current } }
         logSurvey("unreadable window looked up again")
         return true
+    }
+
+    func noteRefusal(
+        of app: ListedApp?,
+        among apps: [ListedApp],
+        silence: AudioSilence,
+        session current: Int
+    ) {
+        guard !meeting.isManual, let app,
+            silence.everything || refusal(of: app, among: apps, silence: silence) != nil
+        else { return }
+        lock.withLock { refusedSession = max(refusedSession ?? current, current) }
     }
 
     private func refusal(

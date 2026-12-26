@@ -1,0 +1,74 @@
+name: Long made-up histories
+
+on:
+  push:
+    branches: ['test/whole-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  long:
+    if: github.repository == 'Recall-memory/recall-tests'
+    name: long (${{ matrix.part }})
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [back]
+    timeout-minutes: 345
+    env:
+      PART: ${{ matrix.part }}
+      OLD: 22b1115e9d7e96085e778933cefbd94868fa2231
+      WHOLE_FOLDER: ${{ github.workspace }}/../whole
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version && sysctl -n hw.ncpu
+      - name: Build
+        if: matrix.part != 'images'
+        timeout-minutes: 45
+        run: bash Tests/WholeTest/part.sh build . new
+      - name: Build the older version
+        if: matrix.part == 'back'
+        timeout-minutes: 45
+        run: |
+          git init -q "$RUNNER_TEMP/old" && cd "$RUNNER_TEMP/old"
+          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$OLD"
+          git checkout -q --detach FETCH_HEAD
+          [ "$(git rev-parse HEAD)" = "$OLD" ]
+          cd "$GITHUB_WORKSPACE" && bash Tests/WholeTest/part.sh build "$RUNNER_TEMP/old" old
+      - name: Run the part
+        if: matrix.part != 'images'
+        run: |
+          set +e
+          red=0
+          part() {
+            echo "PART $* since $(date +%T)"
+            bash Tests/WholeTest/part.sh "$@"
+            code=$?
+            echo "PART $* ended with $code at $(date +%T)"
+            [ "$code" = 0 ] || red=1
+          }
+          case $PART in
+            worlds-1) part worlds 1-10;;
+            worlds-2) part worlds 11-20;;
+            worlds-3) part worlds 21-30;;
+            worlds-4) part worlds 31-40;;
+            every-6) part every 6 20;;
+            every-4) part every 4 33;;
+            back) part back app 1-12; part back into 1-6; part back replace 1-6; part back today 1-6; part back copy 1-6; part back early; part back delete;;
+            disks) part disks 1 4;;
+            *) echo "NO PART"; red=1;;
+          esac
+          exit $red
+      - name: Full disk images
+        if: ${{ !cancelled() && matrix.part == 'images' }}
+        run: |
+          swift build --build-tests
+          bash Tests/WholeTest/full-disk-images.sh
