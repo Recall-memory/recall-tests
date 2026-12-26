@@ -194,9 +194,13 @@ extension ExclusionEntry {
             case .site(let host): rest.hosts.append(host)
             }
         }
-        return isCovered(by: rest)
-            ? "Another entry in your list still leaves it out."
-            : "From now on, Recall records it like anything else."
+        if isCovered(by: rest) { return "Another entry in your list still leaves it out." }
+        if case .app(let id) = self,
+            ExclusionList.defaults.exclusionReason(bundleID: id, windowTitle: "", url: nil) != nil
+        {
+            return "Recall’s own list still leaves out its text and video."
+        }
+        return "From now on, Recall records it like anything else."
     }
 
     func note(inUse list: ExclusionList?) -> String? {
