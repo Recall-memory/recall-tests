@@ -62,6 +62,7 @@ serial_cases=(
 for test_name in "${serial_cases[@]}"; do
   probes="$probes|$test_name"
 done
+probes="$probes|^RecallKitTests\.LateLockTests/"
 legacy='LegacyFrameTests|exactFrameRejectsInconsistentClocks|exactFrameMarkersSurviveFractionalMillisecondOffsets'
 app='^RecallAppTests\.'
 
@@ -149,6 +150,7 @@ serial_group() {
   grep -F 'Test updateProcessHealthRejectsCallBeforeStop() passed' "$log"
   grep -F 'Test audioHeardWhileLockedDuringAStartIsNotKeptAfterTheUnlock(pausedDuringTheStart:) with 2 test cases passed' "$log"
   grep -F 'Test turningOffWaitsForADeletionThatIsStillRunning(undone:) with 2 test cases passed' "$log"
+  grep -F 'Suite LateLockTests passed' "$log"
   for test_name in "${serial_cases[@]}"; do
     grep -F "Test $test_name() passed" "$log"
   done

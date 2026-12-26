@@ -523,7 +523,7 @@ public struct TextWalker {
         }
 
         let room = limits.maxCharacters - state.characterCount
-        guard text.count > room else {
+        guard Self.isLonger(text, than: room) else {
             state.seen.insert(text)
             state.lines.append(text)
             state.characterCount += text.count
@@ -535,6 +535,12 @@ public struct TextWalker {
         state.isFull = true
         state.stoppedEarly = true
         state.isTooLong = true
+    }
+
+    static func isLonger(_ text: String, than count: Int) -> Bool {
+        guard count >= 0 else { return true }
+        let end = text.index(text.startIndex, offsetBy: count, limitedBy: text.endIndex)
+        return end.map { $0 < text.endIndex } ?? false
     }
 
     static func dropUnfinishedKeyTail(from lines: inout [String]) {

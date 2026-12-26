@@ -1,8 +1,10 @@
 import ArgumentParser
 import Foundation
 import RecallCore
+import RecallKeychain
 import RecallKit
 import RecallScreen
+import RecallStorage
 
 struct CaptureCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
@@ -33,20 +35,40 @@ struct CaptureCommand: ParsableCommand {
             print(PermissionSteps.text)
             throw ExitCode.failure
         }
-        let config = try ConfigFile.load(dataDirectory: data.directory)
+        let directory = data.directory
+        let keyStore = KeychainKeyStore()
+        let context = try CaptureContext.forCommand(
+            in: directory,
+            mediaFiles: LazyMediaFiles(dataDirectory: directory, keyStore: keyStore)
+        ) {
+            try RecallDatabase.open(in: directory, keyStore: keyStore)
+        }
         let pipeline = try CapturePipeline.live(
-            config: config,
-            exclusions: LiveExclusions(config.exclusions)
+            config: context.config,
+            exclusions: context.exclusions,
+            store: context.database.moments
         )
+        let settings = CommandSettings(directory: directory, list: context.exclusions)
+        let switches = CommandSwitches(control: RecordingControl(dataDirectory: directory))
+        pipeline.follow(switches, settings: settings)
 
         guard let interval else {
-            print(try pipeline.captureOnce().logLine)
+            if let stop = switches.screenStop { throw NothingRecorded(stop: stop) }
+            print(try pipeline.captureOnce(with: settings).logLine)
             return
         }
-        print("Capturing every \(interval) s into \(config.dataDirectory.path). Control-C stops.")
+        print("Capturing every \(interval) s into \(directory.path). Control-C stops.")
+        var said: CommandSwitches.Stop?
         while true {
             do {
-                print(try pipeline.captureOnce().logLine)
+                let stop = switches.screenStop
+                let outcome = try pipeline.captureOnce(with: settings)
+                if let stop {
+                    if stop != said { print(StopWords.waiting(stop)) }
+                } else {
+                    print(outcome.logLine)
+                }
+                said = stop
             } catch {
                 FileHandle.standardError.write(Data("capture failed: \(error)\n".utf8))
             }

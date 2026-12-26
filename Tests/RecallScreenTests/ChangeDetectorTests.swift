@@ -98,3 +98,17 @@ private func snapshot(
     detector.markSaved(snapshot(title: "Party", text: "milk"))
     #expect(detector.hasChanged(snapshot(title: "Groceries", text: "milk")))
 }
+
+@Test func onlyByteForByteCopiesAreIdentical() {
+    let first = snapshot(title: "Caf\u{E9}", url: nil, text: "milk\neggs")
+    #expect(ChangeDetector.isIdentical(first, snapshot(title: "Caf\u{E9}", at: 40)))
+    #expect(!ChangeDetector.isIdentical(first, snapshot(title: "Cafe\u{301}")))
+    #expect(!ChangeDetector.isIdentical(first, snapshot(title: "Caf\u{E9}", text: "milk eggs")))
+    #expect(!ChangeDetector.isIdentical(first, snapshot(title: "Caf\u{E9}", url: "https://a.test")))
+    #expect(
+        !ChangeDetector.isIdentical(
+            first,
+            snapshot(bundleID: "com.apple.TextEdit", title: "Caf\u{E9}")
+        )
+    )
+}
