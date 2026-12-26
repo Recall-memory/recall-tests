@@ -227,4 +227,21 @@ struct CapturedTextTests {
         #expect(row.hasPrefix("…") && row.contains("**lantern**"))
         #expect(row.distance(from: row.startIndex, to: row.range(of: "lantern")!.lowerBound) < 40)
     }
+
+    @Test func aRowFoundByMeaningStartsAtThePassageThatMatched() {
+        let filler = (1...20).map { "Message \($0) is about the garden and the long summer days." }
+        let match = "Ask Bob when the plumber comes to fix the kitchen sink."
+        let chat = (["Bob"] + filler + [match, "He said that Tuesday would work best for him."])
+            .joined(separator: "\n")
+        #expect(
+            CapturedText.snippet(match, in: chat)
+                == match + " He said that Tuesday would work best for him."
+        )
+        let long = String(repeating: "word ", count: 60) + "then the lantern floated away."
+        #expect(
+            CapturedText.snippet("then the lantern floated…", in: "Menu\nFile\nEdit\nView\n" + long)
+                == "…then the lantern floated away."
+        )
+        #expect(CapturedText.snippet("Forward More", in: page) == "Forward More")
+    }
 }
