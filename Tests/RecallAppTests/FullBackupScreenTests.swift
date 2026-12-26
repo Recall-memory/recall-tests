@@ -339,6 +339,30 @@ private func status(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Fu
         #expect(board.string(forType: .string) == nil)
     }
 
+    @Test func theCodePageStopsSayingCopiedOnceTheClipboardIsCleared() {
+        let board = NSPasteboard(name: .init("recall-test-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let clipboard = SecretClipboard(board: board)
+        let model = FullBackupSetup(
+            signIn: {},
+            turnOn: { _ in },
+            copyCode: { clipboard.copy($0, lifetime: .seconds(600)) }
+        )
+        clipboard.onClear = { [weak model] in model?.clipboardCleared() }
+
+        model.copy()
+        #expect(model.isCopied)
+        clipboard.clear()
+        #expect(!model.isCopied && board.string(forType: .string) == nil)
+
+        model.copy()
+        #expect(model.isCopied)
+        board.clearContents()
+        board.setString("mine", forType: .string)
+        clipboard.clear()
+        #expect(!model.isCopied && board.string(forType: .string) == "mine")
+    }
+
     @Test func theCodeWindowAsksToStayOutOfScreenSharing() {
         let window = FullBackupWindow.makeWindow(
             title: "Back Up Everything",
@@ -346,6 +370,75 @@ private func status(_ change: (inout FullBackupStatus) -> Void = { _ in }) -> Fu
         )
         #expect(window.sharingType == .none)
         #expect(!window.isRestorable)
+    }
+
+    @Test(arguments: [485.0, 549, 677, 1000])
+    func theCodePageFitsOnALowScreen(screenHeight: Double) async throws {
+        _ = NSApplication.shared
+        func window(_ model: FullBackupSetup, on screen: Double) -> NSWindow {
+            FullBackupWindow.makeWindow(
+                title: "Back Up Everything",
+                view: FullBackupSetupView(model: model, screenHeight: screen, onClose: {})
+            )
+        }
+        func height(
+            of window: NSWindow,
+            until isRight: (Double) -> Bool = { $0 > 400 }
+        ) async throws -> Double {
+            let view = try #require(window.contentView)
+            func total() -> Double {
+                view.layoutSubtreeIfNeeded()
+                let size = NSRect(origin: .zero, size: view.fittingSize)
+                return window.frameRect(forContentRect: size).height
+            }
+            for _ in 0..<1_000 where !isRight(total()) {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return total()
+        }
+        let calls = Calls()
+        let model = FullBackupSetup(
+            hasOlderBackup: true,
+            isRestored: true,
+            signIn: {},
+            turnOn: { try calls.use($0) },
+            copyCode: { _ in true },
+            accountName: { "sample@example.com" }
+        )
+        await model.connect()
+        let whole = try await height(of: window(model, on: 5_000))
+        #expect(whole > 485 && whole < 677)
+        let page = window(model, on: screenHeight)
+        let shown = try await height(of: page) { $0 > 400 && $0 <= screenHeight }
+        #expect(shown <= screenHeight && shown > 400)
+        #expect(screenHeight < 677 || shown == whole)
+
+        calls.failure = URLError(.timedOut)
+        model.typed = model.code.text
+        await model.check()
+        #expect(model.problem?.hasPrefix("The backup is still off") == true)
+        if screenHeight >= 677 {
+            #expect(try await height(of: page) { $0 > shown } > shown)
+        }
+        #expect(try await height(of: page) { $0 <= screenHeight } <= screenHeight)
+
+        model.typed = model.code.text.hasSuffix("2222") ? "3333" : "2222"
+        await model.check()
+        #expect(model.problem == "That doesn’t match. Check your saved copy.")
+        #expect(try await height(of: page) { $0 <= screenHeight } <= screenHeight)
+
+        model.showCode()
+        #expect(model.problem == nil)
+        #expect(try await height(of: page) { $0 == shown } == shown)
+    }
+
+    @Test func aMessageTakesItsRoomFromTheTextAboveTheCode() {
+        func room(_ screen: CGFloat, _ message: CGFloat) -> CGFloat {
+            FullBackupSetupView.roomForText(onScreen: screen, problemHeight: message)
+        }
+        #expect(room(549, 0) - room(549, 16) == 32)
+        #expect(room(549, 0) - room(549, 48) == 64)
+        #expect(room(485, 0) >= 128 && room(300, 0) == 60)
     }
 
     @Test func aCodeCanBePastedWithTheKeyboard() throws {

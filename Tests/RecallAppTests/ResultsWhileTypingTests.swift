@@ -593,7 +593,7 @@ func aSecondTimelineAlsoHoldsTheList() async throws {
 }
 
 @MainActor
-private final class ListView {
+final class ListView {
     let model: SearchPanelModel
     let scroll: SearchResultsScrollView
     private let window: NSWindow

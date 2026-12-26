@@ -54,14 +54,33 @@ public struct SegmentSaver: Sendable {
                 try database.insertVideo(row, frames: frames, showing: segment.copies)
             }
         } catch {
-            if !BusyRetry.isBusy(error) || !segment.copies.isEmpty {
+            database.noteFailedSave(error)
+            let isKept = database.keepsFile(after: error) && segment.copies.isEmpty
+            let known =
+                BusyRetry.isBusy(error)
+                ? frames : framesOfSavedPages(frames, from: segment.startedAt)
+            if !isKept || known.isEmpty && !frames.isEmpty {
                 try? files.delete(path)
+                if isKept {
+                    MediaLossLog(dataDirectory: files.folder.dataDirectory).record(1, at: Date())
+                }
             } else if let pending {
-                PendingMediaRows.keepOrRecordLoss(.video(pending, frames: frames), in: files)
+                PendingMediaRows.keepOrRecordLoss(.video(pending, frames: known), in: files)
                 onDeferred(pending)
             }
             throw error
         }
+    }
+}
+
+extension SegmentSaver {
+    private func framesOfSavedPages(_ frames: [PendingFrame], from start: Date)
+        -> [PendingFrame]
+    {
+        guard let end = database.moments.savedPages.end(for: start) else {
+            return frames
+        }
+        return frames.filter { $0.capturedAt <= end }
     }
 }
 

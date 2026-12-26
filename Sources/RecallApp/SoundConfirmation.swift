@@ -167,7 +167,7 @@ struct SoundConfirmation: View {
     private var warning: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+                .foregroundStyle(ThemeInk(role: .warning))
                 .accessibilityHidden(true)
             Text(request.plan.warning.joined(separator: "\n"))
                 .font(.callout)
@@ -185,7 +185,7 @@ struct SoundConfirmation: View {
                 .accessibilitySortPriority(1)
                 .accessibilityIdentifier(identifier + ".cancel")
             Button("Play Sound") { _ = activate(.play) }
-                .buttonStyle(.borderedProminent)
+                .modifier(ThemeProminent())
                 .focused($focused, equals: .play)
                 .accessibilityIdentifier(identifier + ".allow")
         }

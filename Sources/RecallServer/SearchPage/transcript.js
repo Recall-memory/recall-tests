@@ -1,6 +1,8 @@
 import { el, formatTime, message } from "./dom.js";
 import { getJSON } from "./api.js";
 
+const SPAN_SECONDS = 60;
+
 const ambiguousResults = new WeakSet();
 const speakersByResult = new WeakMap();
 const firstTextByResult = new WeakMap();
@@ -28,18 +30,32 @@ export function rememberAmbiguousResults(results) {
 
 export async function showTranscript(area, result, isCurrent) {
   area.replaceChildren(message("Loading what was said…"));
-  const context = await getJSON("/v1/context", { at: result.startedAt, span: 60 });
+  const context = await getJSON("/v1/context", { at: result.startedAt, span: SPAN_SECONDS });
   if (!isCurrent()) return;
-  const entries = context.transcript.entries;
+  const until = new Date(new Date(result.startedAt).getTime() + SPAN_SECONDS * 1_000).toISOString();
+  let page = context.transcript;
+  while (page.hasMore && page.nextSince) {
+    drawTranscript(area, page, result, message("Loading what was said…"));
+    const next = await getJSON("/v1/transcript", { since: page.nextSince, until }).catch(() => null);
+    if (!isCurrent()) return;
+    if (!next) break;
+    page = { ...next, entries: [...page.entries, ...next.entries] };
+  }
+  drawTranscript(area, page, result,
+    page.hasMore ? message("The lines after these could not be loaded.", "error") : null);
+}
+
+function drawTranscript(area, page, result, note) {
+  const entries = page.entries;
   if (entries.length === 0) {
-    area.replaceChildren(message("Nothing was transcribed within a minute of this time."));
+    area.replaceChildren(note ?? message("Nothing was transcribed within a minute of this time."));
     return;
   }
-  const hit = confirmedHit(context.transcript, result);
+  const hit = confirmedHit(page, result);
   for (const [speaker, group] of speakersByResult.get(result) ?? []) {
     if (speaker === result.speaker) continue;
     for (const peer of group.values()) {
-      if (!firstTextByResult.has(peer)) confirmedHit(context.transcript, peer);
+      if (!firstTextByResult.has(peer)) confirmedHit(page, peer);
     }
   }
   area.replaceChildren(el("ol", { class: "transcript" }, entries.map((entry) =>
@@ -48,6 +64,7 @@ export async function showTranscript(area, result, isCurrent) {
       el("span", { class: "speaker", text: entry.speaker ?? "Unknown speaker" }),
       el("span", { class: "said", text: entry.text }),
     ]))));
+  if (note) area.append(note);
 }
 
 function confirmedHit(page, result) {

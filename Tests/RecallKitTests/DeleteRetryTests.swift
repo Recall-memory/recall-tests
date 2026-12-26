@@ -404,11 +404,84 @@ private func aFileWrittenAfterThePeriodGoesByWhenItWasRecorded(_ waiting: Waitin
 
 @Test func theRetryNotesNameThePeriodAndWhatElseGoes() {
     let period = period()
-    let notes = [period.retryNote, period.clockNote, period.missedNote, period.unfinishedNote]
+    let notes = [
+        period.retryNote, period.clockNote, period.missedNote, period.unfinishedNote,
+        period.nothingDeletedNote,
+    ]
     for note in notes {
         #expect(note.contains(DeletionPeriod.text(now - 900)))
         #expect(note.contains(DeletionPeriod.text(now)))
     }
     #expect(period.retryNote.contains("recordings of Recall’s own windows go up to now"))
-    #expect(period.retryNote.contains("close this or quit Recall, it forgets that time"))
+    #expect(period.retryNote.contains("If you close it, Recall forgets that time"))
+}
+
+@Test(
+    arguments: [
+        (5, 0, nil), (5, 22, nil), (5, 23, 25), (5, 48, 50), (60, 2, nil), (60, 23, 25),
+        (1_440, 0, 25), (1_440, 8, 33), (1_440, 48, 73), (1_440, 143, 168),
+        (1_440, 143.5, 168),
+    ] as [(Int, Double, Int?)]
+)
+func theWayBackIsTheMenuOrACommandThatStillReaches(
+    minutes: Int,
+    hoursLater: Double,
+    hours: Int?
+) throws {
+    let period = period(minutes: minutes)
+    let later = now + hoursLater * 3_600
+    for note in [
+        period.retryNote(now: later, instant: clicked),
+        period.laterNote(now: later, instant: clicked),
+    ] {
+        #expect(note.contains("choose a period in Delete Recent") == (hours == nil))
+        #expect(note.contains("--last") == (hours != nil))
+        guard let hours else { continue }
+        #expect(note.contains("delete --last \(hours)h --yes"))
+        let reached = try #require(RecentDuration.minutes(from: "\(hours)h"))
+        let until = period.start + Double(reached) * 60
+        #expect(until > later)
+        #expect(note.contains("until \(DeletionPeriod.text(until))."))
+    }
+}
+
+@Test func nothingIsPromisedForATimeThatCannotBeReached() {
+    let note = period(minutes: 1_440).laterNote(now: now + 7 * 86_400, instant: clicked)
+    #expect(note.contains("can’t delete that far back any more"))
+    #expect(!note.contains("--last"))
+    #expect(!note.contains("Delete Recent"))
+}
+
+@Test func aClockThatIsWrongGetsNoCommand() {
+    for minutes in RecentDuration.menuChoices {
+        let period = period(minutes: minutes)
+        let setBack = period.laterNote(now: now - 3 * 86_400, instant: clicked)
+        for note in [period.clockNote, setBack] {
+            #expect(note.contains("Set this Mac’s clock right first."))
+            #expect(!note.contains("--last"))
+        }
+    }
+}
+
+@Test func theCommandNamesItsAppAndItsHistory() {
+    func command(_ app: String, _ folder: String) -> String {
+        DeletionPeriod.command(
+            hours: 25,
+            app: URL(fileURLWithPath: app),
+            folder: URL(fileURLWithPath: folder),
+            home: URL(fileURLWithPath: "/Users/some one")
+        )
+    }
+    let standard = "/Users/some one/Library/Application Support/Recall"
+    #expect(
+        command("/Applications/Recall.app", standard)
+            == "/Applications/Recall.app/Contents/MacOS/recall delete --last 25h --yes "
+            + "--data-dir ~/'Library/Application Support/Recall'"
+    )
+    #expect(
+        command("/Users/some one/Applications/Recall.app", "/tmp/it's here")
+            == "~/Applications/Recall.app/Contents/MacOS/recall delete --last 25h --yes "
+            + #"--data-dir '/tmp/it'\''s here'"#
+    )
+    #expect(command("/tmp/tests", "/tmp/a").hasPrefix("recall delete "))
 }
