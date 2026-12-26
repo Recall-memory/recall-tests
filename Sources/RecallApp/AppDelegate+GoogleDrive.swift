@@ -148,7 +148,11 @@ extension AppDelegate {
         }
     }
 
-    static func turnOffText(canReachDrive: Bool) -> String {
+    static func turnOffText(canReachDrive: Bool, settingsAreMissing: Bool = false) -> String {
+        let raising =
+            settingsAreMissing
+            ? "put the old config.json back in Recall’s data folder and raise the limits there first."
+            : "raise the limits in config.json first."
         let deleting: String =
             canReachDrive
             ? "\(whatDeletingCopiesReaches) That can’t be undone. Recall signs out of Google "
@@ -158,7 +162,7 @@ extension AppDelegate {
             + "apply. At the next cleanup, Recall deletes recordings, text and old database copies past "
             + "them from this Mac, also recordings that never reached Google Drive. If Back Up "
             + "Everything is on, they go from that backup too. To keep them longer, choose Cancel "
-            + "and raise the limits in config.json first.\n\n"
+            + "and \(raising)\n\n"
             + "Recall can’t play recordings that are only on Google Drive any more. Google Drive may "
             + "also have copies of recordings that are still on this Mac.\n\n"
             + "If you keep the copies, Recall can’t delete them later, even when you delete a "
@@ -191,7 +195,10 @@ extension AppDelegate {
         isTurningOffGoogleDrive = true
         let alert = NSAlert()
         alert.messageText = "Stop keeping old video and audio on Google Drive?"
-        alert.informativeText = Self.turnOffText(canReachDrive: session != nil)
+        alert.informativeText = Self.turnOffText(
+            canReachDrive: session != nil,
+            settingsAreMissing: SettingsFileMark.settingsAreLost(in: dataDirectory)
+        )
         alert.addButton(withTitle: "Cancel")
         alert.addButton(withTitle: "Turn Off, Keep Copies")
         if session != nil {
