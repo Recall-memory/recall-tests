@@ -9,6 +9,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     case aiApps = "AI Apps on This Mac"
     case cloudApps = "Cloud AI Apps"
     case hiddenApps = "Hidden from AI"
+    case theme = "Theme"
     case shortcuts = "Shortcuts"
     case storage = "Storage"
     case general = "Startup & Updates"
@@ -21,7 +22,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     static let sidebar: [[SettingsSection]] = [
         [.recording, .sound, .neverRecorded],
         [.aiApps, .cloudApps, .hiddenApps],
-        [.shortcuts, .storage, .general, .permissions, .diagnostics, .developer],
+        [.theme, .shortcuts, .storage, .general, .permissions, .diagnostics, .developer],
     ]
 
     static let screenImagesSetup =
@@ -58,6 +59,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .hiddenApps: "eye.slash"
         case .storage: "externaldrive"
         case .permissions: "hand.raised"
+        case .theme: "paintpalette"
         case .shortcuts: "keyboard"
         case .diagnostics: "waveform.path.ecg"
         case .developer: "terminal"
@@ -73,6 +75,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .cloudApps:
             "For AI apps that run online instead of on this Mac. Also called Remote MCP."
         case .hiddenApps: "Keep an app’s screens away from AI apps. Recall still records them."
+        case .theme: "The color of Recall’s window."
         case .shortcuts: "Keys that work from any app."
         case .storage: "How much space your history takes, where it is and how to remove it."
         case .general: "Open Recall when you log in, and choose how it updates."
@@ -179,7 +182,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                 }
                 entries.append(.info(Self.screenImagesSetup))
             }
-        case .cloudApps, .neverRecorded: break
+        case .cloudApps, .neverRecorded, .theme: break
         case .hiddenApps:
             entries.append(.info(FrontApp.hiddenAppsNote))
         case .storage:
@@ -225,7 +228,12 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     .info(
                         state.isHistoryBusy
                             ? "Recall is deleting or cleaning up, which can cause this. Wait until it’s done before you quit Recall."
-                            : "If this stays, quit Recall and open it again."
+                                + (state.settingsWentMissing
+                                    ? " Before you quit, also choose “Settings File Missing…” in its menu."
+                                    : "")
+                            : state.settingsWentMissing
+                                ? LostSettings.reopening
+                                : "If this stays, quit Recall and open it again."
                     )
                 )
             }
@@ -261,12 +269,20 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             }
             if let earlier = state.earlierRecordings {
                 entries.append(.info(earlier.text))
-                entries.append(.info(earlier.advice))
+                let advice = earlier.advice(settingsAreMissing: state.leavesOutLimitAdvice)
+                entries.append(.info(advice))
             }
-            if !state.videoNote.isEmpty {
-                entries.append(.info(state.videoNote.joined(separator: " ")))
+            let videoNote = state.videoNote.filter {
+                state.shownQuietStop == nil
+                    || ![LostSettings.reopening, LostSettings.reopeningLater].contains($0)
             }
-            entries += state.sourceLines.map(MenuEntry.info)
+            if !videoNote.isEmpty { entries.append(.info(videoNote.joined(separator: " "))) }
+            entries += state.sourceLines.map { line in
+                .info(
+                    state.settingsWentMissing
+                        ? line.replacingOccurrences(of: ", reopen Recall", with: "") : line
+                )
+            }
         }
         return entries
     }

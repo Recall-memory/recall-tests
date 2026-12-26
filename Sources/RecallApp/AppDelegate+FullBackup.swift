@@ -391,6 +391,7 @@ extension AppDelegate {
             copyCode: { [secretClipboard] in secretClipboard.copy($0) },
             accountName: { [weak self] in self?.googleAccount?.name }
         )
+        secretClipboard.onClear = { [weak model] in model?.clipboardCleared() }
         fullBackupWindow.show(
             title: "Back Up Everything",
             mayClose: { model.step != .starting },

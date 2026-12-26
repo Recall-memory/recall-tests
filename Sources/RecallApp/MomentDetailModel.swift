@@ -530,7 +530,7 @@ final class MomentDetailModel {
 
     nonisolated private static func hidden(in context: CaptureContext) throws -> ShareFilter {
         let folder = context.dataDirectory
-        return try ConfigFile.claudeFilter(in: folder)
+        return try ConfigFile.savedFilter(in: folder)
             ?? RecallConfig(dataDirectory: folder).claudeHidden
     }
 

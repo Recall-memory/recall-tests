@@ -14,6 +14,7 @@ struct OwnWindowSettings: View {
             ) {
                 ForEach(OwnWindowRecording.allCases, id: \.self) { Text($0.title).tag($0) }
             }
+            .modifier(ThemeControl())
             .accessibilityIdentifier("recall.settings.ownWindows")
             .marked(.ownWindows, mark)
         } footer: {

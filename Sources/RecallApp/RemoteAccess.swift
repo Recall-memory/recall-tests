@@ -448,8 +448,10 @@ final class RemoteAccess: RemoteSetupModel {
             removalPending
             ? "Recording and access stopped. Recall couldn’t delete the saved pairing. Restore write access to the library and retry quitting."
             : "Recording and access stopped. Reconnect Tailscale so Recall can confirm route removal, then retry quitting."
-        openPage(false)
+        showQuitCleanup()
     }
+
+    func showQuitCleanup() { openPage(false) }
 
     private func disconnect() -> Task<Bool, Never> {
         resetProposal()

@@ -12,7 +12,11 @@ nonisolated enum CallApp {
         _ pid: Int32,
         ask: (Int32) -> NSRunningApplication? = CallApp.ask
     ) -> NSRunningApplication? {
-        find(pid, ask: ask) { logger.log("call app: \($0, privacy: .public)") }
+        find(pid, ask: ask, log: note)
+    }
+
+    static func note(_ line: String) {
+        logger.log("call app: \(line, privacy: .public)")
     }
 
     static func find<App>(
@@ -23,6 +27,16 @@ nonisolated enum CallApp {
         log: (String) -> Void
     ) -> App? {
         if let app = ask(pid) { return app }
+        return findAgain(pid, ask: ask, process: process, wait: wait, log: log)
+    }
+
+    static func findAgain<App>(
+        _ pid: Int32,
+        ask: (Int32) -> App?,
+        process: (Int32) -> ZoomCall.Program?,
+        wait: () -> Void,
+        log: (String) -> Void
+    ) -> App? {
         let program = process(pid)
         for _ in 1...5 where program != nil {
             wait()

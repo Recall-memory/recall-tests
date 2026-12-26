@@ -1,0 +1,83 @@
+#include <errno.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+static _Atomic long seen, grown, kill_at, full_at, full_for, torn;
+static char root[1024];
+#define OUT __attribute__((visibility("default")))
+OUT void whole_root(const char *r) { strlcpy(root, r, sizeof root); }
+OUT void whole_arm(long k, long f, long n, long t) { kill_at = k; full_at = f; full_for = n; torn = t; seen = 0; grown = 0; }
+OUT long whole_seen(void) { return seen; }
+OUT long whole_grown(void) { return grown; }
+static int ours(const char *p) { return root[0] && p && strstr(p, root); }
+static int fdours(int fd, struct stat *s) {
+  char p[1024]; int e = errno;
+  int ok = fcntl(fd, F_GETPATH, p) == 0 && ours(p) && fstat(fd, s) == 0 && S_ISREG(s->st_mode);
+  errno = e; return ok;
+}
+static int step(void) { long n = atomic_fetch_add(&seen, 1) + 1; return kill_at == n; }
+static int full(void) { long n = atomic_fetch_add(&grown, 1) + 1, at = full_at; return at && n >= at && n < at + full_for; }
+static void die(void) { kill(getpid(), SIGKILL); for (;;) pause(); }
+ssize_t w_pwrite(int fd, const void *b, size_t n, off_t o) {
+  struct stat s;
+  if (fdours(fd, &s)) {
+    if (step()) { if (torn) pwrite(fd, b, n / 2, o); die(); }
+    if (o + (off_t)n > s.st_size && full()) { errno = ENOSPC; return -1; }
+  }
+  return pwrite(fd, b, n, o);
+}
+ssize_t w_write(int fd, const void *b, size_t n) {
+  struct stat s;
+  if (fdours(fd, &s)) {
+    if (step()) { if (torn) write(fd, b, n / 2); die(); }
+    if (lseek(fd, 0, SEEK_CUR) + (off_t)n > s.st_size && full()) { errno = ENOSPC; return -1; }
+  }
+  return write(fd, b, n);
+}
+int w_ftruncate(int fd, off_t n) {
+  struct stat s;
+  if (fdours(fd, &s)) {
+    if (step()) die();
+    if (n > s.st_size && full()) { errno = ENOSPC; return -1; }
+  }
+  return ftruncate(fd, n);
+}
+int w_unlink(const char *p) { if (ours(p) && step()) die(); return unlink(p); }
+int w_rename(const char *a, const char *b) { if (ours(a) && step()) die(); return rename(a, b); }
+int w_renamex(const char *a, const char *b, unsigned f) { if (ours(a) && step()) die(); return renamex_np(a, b, f); }
+extern ssize_t write_nc(int, const void *, size_t) __asm("_write$NOCANCEL");
+extern ssize_t pwrite_nc(int, const void *, size_t, off_t) __asm("_pwrite$NOCANCEL");
+#define J(r, o) __attribute__((used, section("__DATA,__interpose"))) static struct { const void *a, *b; } i_##r##_##o = { (void *)r, (void *)o }
+J(w_pwrite, pwrite); J(w_write, write); J(w_ftruncate, ftruncate); J(w_write, write_nc); J(w_pwrite, pwrite_nc);
+J(w_unlink, unlink); J(w_rename, rename); J(w_renamex, renamex_np);
+
+#include <sys/time.h>
+#include <time.h>
+#include <stdatomic.h>
+#include <stdint.h>
+static _Atomic int64_t shift, steady;
+static __thread int inside;
+__attribute__((visibility("default"))) void whole_shift(double s, double m) { atomic_store(&shift, (int64_t)(s * 1e9)); atomic_store(&steady, (int64_t)(m * 1e9)); }
+static void add(struct timespec *t, int64_t by) {
+  int64_t n = t->tv_sec * 1000000000LL + t->tv_nsec + by;
+  t->tv_sec = n / 1000000000LL; t->tv_nsec = n % 1000000000LL;
+}
+int w_clock_gettime(clockid_t c, struct timespec *t) {
+  int o = inside; inside = 1; int r = clock_gettime(c, t); inside = o;
+  if (!r && !o && c == CLOCK_REALTIME) add(t, atomic_load(&shift));
+  if (!r && !o && (c == CLOCK_MONOTONIC_RAW || c == CLOCK_MONOTONIC)) add(t, atomic_load(&steady));
+  return r;
+}
+int w_gettimeofday(struct timeval *t, void *z) {
+  int o = inside; inside = 1; int r = gettimeofday(t, z); inside = o;
+  if (!r && !o && t) { int64_t n = t->tv_sec * 1000000LL + t->tv_usec + atomic_load(&shift) / 1000; t->tv_sec = n / 1000000; t->tv_usec = (int)(n % 1000000); }
+  return r;
+}
+time_t w_time(time_t *p) { struct timeval t; w_gettimeofday(&t, 0); if (p) *p = t.tv_sec; return t.tv_sec; }
+#define K(r, o) __attribute__((used, section("__DATA,__interpose"))) static struct { const void *a, *b; } i_##r = { (void *)r, (void *)o }
+K(w_clock_gettime, clock_gettime); K(w_gettimeofday, gettimeofday); K(w_time, time);
