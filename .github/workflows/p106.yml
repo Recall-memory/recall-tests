@@ -1,0 +1,33 @@
+name: Recording commands
+
+on:
+  push:
+    branches: ['test/whole-48']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  commands:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        script: [recording_commands_stop, audio_command_changes]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        timeout-minutes: 40
+        run: scripts/ci.sh build
+      - name: Run the script
+        timeout-minutes: 20
+        run: /usr/bin/python3 calls/${{ matrix.script }}.py

@@ -195,8 +195,13 @@ package struct UpdateWayBack: Sendable {
         }
     }
 
+    var settingsAreLost: Bool {
+        SettingsFileMark.settingsAreLost(in: folder.deletingLastPathComponent())
+    }
+
     package func settingsAreReadable(_ record: Record) throws {
         let directory = folder.deletingLastPathComponent()
+        guard !settingsAreLost else { throw Failure.inUse }
         let config = Self.contents(of: UserSettings.fileName, in: directory)
         let control = Self.contents(of: RecordingControl.fileName, in: directory)
         do {

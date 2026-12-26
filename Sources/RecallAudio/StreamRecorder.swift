@@ -649,7 +649,9 @@ actor StreamRecorder {
 
     private func remember(_ piece: AudioSamples.Part) {
         guard stream == .system else { return }
-        let oldest = piece.heardUntil - MeetingAudioPermission.lifetime * 2
+        let oldest =
+            piece.heardUntil - MeetingAudioPermission.lifetime * 2
+            - AudioRecorder.longestUnclearCall
         recentlyHeard.removeAll { $0.until < oldest }
         recentlyHeard.append(HeardPiece(from: piece.heardAt, until: piece.heardUntil))
     }
