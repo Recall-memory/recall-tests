@@ -67,10 +67,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var retention = CleanupTimer()
     lazy var cleanupDates = CleanupDates(dataDirectory: dataDirectory)
     var databaseWatch: DatabaseFileWatch?
+    let brokenHistory = BrokenHistory()
     var startupRecovery: StartupRecovery?
+    var settingsMarkFailed = false
     private(set) var isStarting = false
     private var startsAgain = false
-    private var isQuitting = false
+    private(set) var isQuitting = false
     var isRetentionRunning = false {
         didSet {
             backupRemovalCheck.historyChanged()
@@ -244,6 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var recovery =
             (automatic ? startupRecovery : nil) ?? StartupRecovery(dataDirectory: directory)
         recovery.willTry()
+        keepSettingsMark()
         cleanupDates.launched()
         Task {
             defer { finishStart() }
@@ -253,21 +256,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do {
                 let config = try ConfigFile.load(dataDirectory: directory)
                 if !automatic { registerHotKeys(config.hotKeys) }
-                controller.update {
-                    $0.isServerEnabled = config.server.isEnabled
-                    $0.recordsPrivateWindows = config.exclusions.recordsPrivateWindows
-                }
+                show(config)
                 var context = try await openContext(
                     config: config,
                     reopening: automatic ? recovery : nil
                 )
                 guard !isQuitting else { return }
-                context.config.server.enabled = controller.state.isServerEnabled
                 try OnboardingRecord.checkCaptureStart(in: directory)
-                try ConfigFile.useSavedExclusions(in: &context)
-                if ConfigFile.exists(in: directory) {
-                    try ConfigFile.useSavedLimits(in: &context)
-                }
+                try ConfigFile.useSaved(in: &context)
+                show(context.config)
                 let live = try makeSources(context: context)
                 databaseSchema = try? context.database.schemaVersion()
                 self.context = context
@@ -322,8 +319,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     $0.initialPauseUnconfirmed = error is InitialCaptureError
                 }
                 logger.error("open failed: \(String(describing: error), privacy: .public)")
+                if !automatic { askAboutLostSettings() }
             }
             Task { await refreshFullBackup() }
+        }
+    }
+
+    private func show(_ config: RecallConfig) {
+        controller.update {
+            $0.isServerEnabled = config.server.isEnabled
+            $0.recordsPrivateWindows = config.exclusions.recordsPrivateWindows
         }
     }
 

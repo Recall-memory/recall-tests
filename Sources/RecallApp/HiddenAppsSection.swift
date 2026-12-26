@@ -18,7 +18,7 @@ struct HiddenAppsSection: View {
                     Button("Try Again") { model.refresh() }
                 } label: {
                     Text("Couldn’t read the hidden apps")
-                    Text("Check config.json in the data folder.")
+                    Text(NeverRecordedSection.unreadable(model))
                 }
             } else {
                 if model.hiddenApps.isEmpty {

@@ -1082,6 +1082,22 @@ private let day = backupDay
         _ = try await old.newMac().restore(from: old.store).run(code: old.code)
     }
 
+    @Test func missingSettingsKeepTheLastBackupThatHasThem() async throws {
+        let old = try OldMac()
+        _ = try await old.backup().run(now: day)
+        let before = try await old.files()
+        try SettingsFileMark.keep(in: old.folder)
+        try FileManager.default.removeItem(at: old.folder.appendingPathComponent("config.json"))
+        await #expect(throws: HistoryBackupError.settingsMissing) {
+            _ = try await old.backup().run(now: day)
+        }
+        #expect(try await old.files() == before)
+        let new = old.newMac()
+        _ = try await new.restore(from: old.store).run(code: old.code)
+        let kept = try Data(contentsOf: new.folder.appendingPathComponent("config.json"))
+        #expect(kept == backupSettings)
+    }
+
     @Test func aDamagedKeyFileIsRepairedByTheNextBackup() async throws {
         let old = try OldMac()
         _ = try await old.backup().run(now: day)

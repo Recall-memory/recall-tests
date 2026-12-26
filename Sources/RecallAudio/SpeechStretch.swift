@@ -53,13 +53,7 @@ struct StretchRelabeler: Sendable {
     let stream: AudioStream
     let database: RecallDatabase
 
-    func turns(for stretch: SpeechStretch, naming records: [TranscriptRecord]) async throws
-        -> [SpeakerTurn]
-    {
-        guard SpeakerRelabel.canChange(records.filter(stretch.transcripts.contains)) else {
-            try await diarizer.downloadIfMissing()
-            return []
-        }
+    func turns(for stretch: SpeechStretch) async throws -> [SpeakerTurn] {
         try await diarizer.prepare()
         return try await diarizer.speakerTurns(samples: stretch.samples)
     }

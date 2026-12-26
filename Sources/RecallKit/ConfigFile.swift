@@ -12,18 +12,25 @@ public enum ConfigFile {
         (try? FileManager.default.attributesOfItem(atPath: url(in: dataDirectory).path)) != nil
     }
 
+    package static func isGone(in dataDirectory: URL) -> Bool {
+        !SettingsFileMark.hasSettings(in: dataDirectory)
+    }
+
     public static func load(dataDirectory: URL) throws -> RecallConfig {
         let defaults = RecallConfig(dataDirectory: dataDirectory)
         let fileURL = url(in: dataDirectory)
         do {
             var config =
-                try read(fileURL).map { try UserSettings.decode(from: $0).applied(to: defaults) }
+                try saved(in: dataDirectory)
+                .map { try UserSettings.decode(from: $0).applied(to: defaults) }
                 ?? defaults
             config.claudeHidden.windowCopies = WindowCopyRules.shown(
                 config,
                 in: dataDirectory
             )
             return config
+        } catch let error as ConfigFileError {
+            throw error
         } catch let error as UserSettingsError {
             throw ConfigFileError(
                 path: fileURL.path,
@@ -43,6 +50,15 @@ public enum ConfigFile {
 
     package static func claudeFilter(in directory: URL) throws -> ShareFilter? {
         guard let data = try read(url(in: directory)) else { return nil }
+        try? SettingsFileMark.keep(in: directory, wasRead: true)
+        return try filter(from: data, in: directory)
+    }
+
+    package static func savedFilter(in directory: URL) throws -> ShareFilter? {
+        try saved(in: directory).map { try filter(from: $0, in: directory) }
+    }
+
+    private static func filter(from data: Data, in directory: URL) throws -> ShareFilter {
         let defaults = RecallConfig(dataDirectory: directory)
         var config = try UserSettings.decode(from: data).applied(to: defaults)
         config.claudeHidden.windowCopies = WindowCopyRules.shown(
@@ -56,15 +72,16 @@ public enum ConfigFile {
         try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
             _ = try load(dataDirectory: dataDirectory)
             let fileURL = url(in: dataDirectory)
-            var fields: [String: Any] = [:]
-            if exists(in: dataDirectory) {
-                let object = try JSONSerialization.jsonObject(with: Data(contentsOf: fileURL))
-                fields = object as? [String: Any] ?? [:]
-            }
+            let original = try saved(in: dataDirectory)
+            let object = try original.map { try JSONSerialization.jsonObject(with: $0) }
+            var fields = object as? [String: Any] ?? [:]
             var server = fields["server"] as? [String: Any] ?? [:]
             server["enabled"] = enabled
             fields["server"] = server
-            try encode(fields).write(to: fileURL, options: .atomic)
+            let updated = try encode(fields)
+            guard try read(fileURL) == original else { throw BrowserAudio.Failure.changed }
+            try updated.write(to: fileURL, options: .atomic)
+            try? SettingsFileMark.keep(in: dataDirectory)
         }
     }
 
@@ -96,7 +113,7 @@ public enum ConfigFile {
         return try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
             _ = try load(dataDirectory: dataDirectory)
             let file = url(in: dataDirectory)
-            let original = try read(file)
+            let original = try saved(in: dataDirectory)
             let data = original ?? Data("{}".utf8)
             let settings = try UserSettings.decode(from: data)
             let config = try settings.applied(to: RecallConfig(dataDirectory: dataDirectory))
@@ -143,22 +160,38 @@ public enum ConfigFile {
         inUse list: ExclusionList? = nil
     ) throws -> [ExclusionEntry] {
         let file = url(in: dataDirectory)
-        let data = try read(file)
+        let data = try saved(in: dataDirectory)
         if data == nil { try requireNothingLost(from: file, inUse: list) }
         let settings = try data.map { try UserSettings.decode(from: $0) } ?? UserSettings()
         return settings.excludedBundleIDs.map(ExclusionEntry.app)
             + settings.excludedHosts.map(ExclusionEntry.site)
     }
 
-    package static func useSavedExclusions(in context: inout CaptureContext) throws {
-        let saved = try load(dataDirectory: context.dataDirectory).exclusions
-        context.config.exclusions.bundleIDs = saved.bundleIDs
-        context.config.exclusions.hosts = saved.hosts
-        context.exclusions.replace(bundleIDs: saved.bundleIDs, hosts: saved.hosts)
+    package static func useSaved(in context: inout CaptureContext) throws {
+        let saved = try load(dataDirectory: context.dataDirectory)
+        try requireLimitsKept(in: saved, from: context)
+        context = CaptureContext(
+            config: saved,
+            hardware: context.hardware,
+            database: context.database,
+            mediaFiles: context.mediaFiles
+        )
     }
 
     package static func useSavedLimits(in context: inout CaptureContext) throws {
         let saved = try load(dataDirectory: context.dataDirectory)
+        try requireLimitsKept(in: saved, from: context)
+        context.config.visualRecord.retentionDays = saved.visualRecord.retentionDays
+        context.config.audio.retentionDays = saved.audio.retentionDays
+        context.config.storage.textRetentionDays = saved.storage.textRetentionDays
+        context.config.storage.budgetGB = saved.storage.budgetGB
+        context.config.storage.deleteOldTextWhenFull = saved.storage.deleteOldTextWhenFull
+    }
+
+    private static func requireLimitsKept(
+        in saved: RecallConfig,
+        from context: CaptureContext
+    ) throws {
         let limits = RetentionPolicy.resolve(config: saved, hardware: context.hardware)
         guard limits == context.retention || exists(in: context.dataDirectory) else {
             throw ConfigFileError(
@@ -167,11 +200,6 @@ public enum ConfigFile {
                 isMissing: true
             )
         }
-        context.config.visualRecord.retentionDays = saved.visualRecord.retentionDays
-        context.config.audio.retentionDays = saved.audio.retentionDays
-        context.config.storage.textRetentionDays = saved.storage.textRetentionDays
-        context.config.storage.budgetGB = saved.storage.budgetGB
-        context.config.storage.deleteOldTextWhenFull = saved.storage.deleteOldTextWhenFull
     }
 
     package static func setExclusion(
@@ -182,7 +210,7 @@ public enum ConfigFile {
     ) throws -> ExclusionList {
         try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
             let file = url(in: dataDirectory)
-            let original = try read(file)
+            let original = try saved(in: dataDirectory)
             if original == nil { try requireNothingLost(from: file, inUse: list) }
             let data = original ?? Data("{}".utf8)
             let settings = try UserSettings.decode(from: data)
@@ -211,6 +239,7 @@ public enum ConfigFile {
             }
             guard try read(file) == original else { throw BrowserAudio.Failure.changed }
             try updated.write(to: file, options: .atomic)
+            try? SettingsFileMark.keep(in: dataDirectory)
             return applied
         }
     }
@@ -249,7 +278,7 @@ public enum ConfigFile {
     ) throws {
         try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 0.25) {
             let file = url(in: dataDirectory)
-            guard let original = try read(file) else { return }
+            guard let original = try saved(in: dataDirectory) else { return }
             let settings = try UserSettings.decode(from: original)
             let config = try settings.applied(to: RecallConfig(dataDirectory: dataDirectory))
             var filter = config.claudeHidden
@@ -285,6 +314,48 @@ public enum ConfigFile {
         }
         guard try read(file) == original else { throw BrowserAudio.Failure.changed }
         try updated.write(to: file, options: .atomic)
+        try? SettingsFileMark.keep(in: file.deletingLastPathComponent())
+    }
+
+    package static func startWithoutLostSettings(in dataDirectory: URL) throws {
+        try ProcessLock.withConfigurationLock(in: dataDirectory, timeout: 5) {
+            guard SettingsFileMark.settingsAreLost(in: dataDirectory) else { return }
+            try SettingsFileMark.startEmpty(in: dataDirectory)
+        }
+    }
+
+    package static func requireSettings(in dataDirectory: URL) throws {
+        guard SettingsFileMark.settingsAreLost(in: dataDirectory) else { return }
+        throw lost(in: dataDirectory)
+    }
+
+    private static func lost(in dataDirectory: URL) -> ConfigFileError {
+        ConfigFileError(
+            path: url(in: dataDirectory).path,
+            reason: "It is missing.",
+            isMissing: true,
+            isLost: true
+        )
+    }
+
+    static func saved(
+        in dataDirectory: URL,
+        beforeLookingForTheMark: () throws -> Void = {}
+    ) throws -> Data? {
+        let file = url(in: dataDirectory)
+        var data = try read(file)
+        if data == nil {
+            try requireSettings(in: dataDirectory)
+            data = try read(file)
+        }
+        if data == nil {
+            try beforeLookingForTheMark()
+            guard SettingsFileMark.isMarked(in: dataDirectory) else { return nil }
+            data = try read(file)
+        }
+        guard data != nil else { throw lost(in: dataDirectory) }
+        try? SettingsFileMark.keep(in: dataDirectory, wasRead: true)
+        return data
     }
 
     private static func encode(_ fields: [String: Any]) throws -> Data {
@@ -303,7 +374,7 @@ public enum ConfigFile {
 
         package init(dataDirectory: URL) throws {
             directory = dataDirectory
-            let data = try ConfigFile.read(ConfigFile.url(in: dataDirectory))
+            let data = try ConfigFile.saved(in: dataDirectory)
             original = data
             let settings = try data.map { try UserSettings.decode(from: $0) } ?? UserSettings()
             let config = try settings.applied(to: RecallConfig(dataDirectory: dataDirectory))
@@ -352,9 +423,19 @@ public struct ConfigFileError: Error, Equatable, CustomStringConvertible {
     public var reason: String
     package var isSettingsProblem = false
     package var isMissing = false
+    package var isLost = false
+
+    package static let lost = "Recall's settings file is missing: "
 
     public var description: String {
-        "Cannot use \(path): \(reason) Fix the file, then run recall config show to check it. "
+        guard !isLost else {
+            return Self.lost + path + " It held your excluded and hidden apps. Until it's back, "
+                + "AI apps get no answers, and Recall won't record the next time it starts. "
+                + "Only the person who uses this Mac can fix this. Don't create or change the "
+                + "file. Look in the Recall menu, or open Recall if it's closed."
+        }
+        return
+            "Cannot use \(path): \(reason) Fix the file, then run recall config show to check it. "
             + "Do not delete it, because it holds your hidden apps and other privacy settings."
     }
 }

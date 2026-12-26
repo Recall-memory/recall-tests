@@ -106,9 +106,11 @@ public final class CapturePipeline {
             return .nothingOnScreen
         } catch {
             couldNotSee()
+            couldNotLook()
             throw error
         }
         let time = lastReadAt ?? clock()
+        noteSavedPages(outcome, at: time)
         switch outcome {
         case .saved, .updated, .held, .unchanged:
             if let last = lastSaved { store.frontPages.saw(last.moment.id, at: time) }
@@ -122,12 +124,41 @@ public final class CapturePipeline {
         return outcome
     }
 
+    private func noteSavedPages(_ outcome: CaptureOutcome, at time: Date) {
+        switch outcome {
+        case .held: store.savedPages.held(since: savedPageEnd)
+        case .nothingOnScreen where !maySave() || !isRecallInFront: break
+        case .unchanged where lastSaved == nil: break
+        case .saved, .updated, .unchanged:
+            store.savedPages.looked(at: time, onSavedPage: true)
+        case .excluded, .nothingOnScreen:
+            store.savedPages.looked(at: time, onSavedPage: false)
+        }
+    }
+
+    private var savedPageEnd: Date? {
+        (heldBase ?? lastSaved?.moment).map { $0.updatedAt ?? $0.timestamp }
+    }
+
     private func save(_ moment: Moment) throws {
         try store.saving(if: { mayKeepRead && !isDiscarded }) { try store.insert(moment) }
     }
 
-    func stopLooking() {
+    func startLooking() {
+        store.savedPages.startedLooking(at: clock())
+    }
+
+    func couldNotLook() {
+        store.savedPages.lost()
+    }
+
+    func leaveFrontPage() {
         store.frontPages.stoppedLooking(at: clock())
+    }
+
+    func stopLooking() {
+        leaveFrontPage()
+        store.savedPages.stoppedLooking(at: clock())
     }
 
     func couldNotSee() {
@@ -330,18 +361,26 @@ public final class CapturePipeline {
         _ moment: Moment,
         if isAllowed: () -> Bool = { true }
     ) throws -> Bool {
+        let end = savedPageEnd
         do {
             let saved = try store.saving(if: { isAllowed() && !isDiscarded }) {
                 try store.update(moment, replacing: heldBase ?? lastSaved?.moment)
             }
             heldBase = nil
-            if !saved { resetMerge() }
+            if saved {
+                store.savedPages.savedHeld()
+            } else {
+                store.savedPages.forgotHeld(at: clock())
+                resetMerge()
+            }
             return saved
         } catch let error where heldBase != nil && BusyRetry.isBusy(error) {
             throw error
         } catch let error where error is CancellationError && !isDiscarded {
             throw error
         } catch {
+            heldBase = nil
+            store.savedPages.held(since: end)
             resetMerge()
             throw error
         }
@@ -433,6 +472,7 @@ public final class CapturePipeline {
     }
 
     func resetMerge() {
+        if heldBase != nil { store.savedPages.forgotHeld(at: clock()) }
         heldBase = nil
         lastSaved = nil
         changeDetector = ChangeDetector()
