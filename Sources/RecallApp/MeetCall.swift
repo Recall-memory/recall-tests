@@ -29,11 +29,14 @@ nonisolated struct MeetSource: Equatable, Sendable {
         self.audio = audio
     }
 
-    init?(audio: Int32, bundle: String) {
+    init?(
+        audio: Int32,
+        bundle: String,
+        apps: (String) -> [Int32] = MeetSource.apps,
+        copies: (String) -> Int = MeetSource.copies(of:)
+    ) {
         guard let browser = MeetBrowser(audioBundle: bundle) else { return nil }
-        let running = NSRunningApplication.runningApplications(
-            withBundleIdentifier: browser.rawValue
-        ).map(\.processIdentifier)
+        let running = Self.running(browser, audio: audio, apps: apps, copies: copies)
         let owner: Int32? =
             switch browser {
             case .chrome: running.first { $0 == audio || $0 == Self.parent(of: audio) }
@@ -41,6 +44,41 @@ nonisolated struct MeetSource: Equatable, Sendable {
             }
         guard let owner else { return nil }
         self.init(browser: browser, pid: owner, audio: audio)
+    }
+
+    static func running(
+        _ browser: MeetBrowser,
+        audio: Int32,
+        apps: (String) -> [Int32] = MeetSource.apps,
+        copies: (String) -> Int = MeetSource.copies(of:),
+        process: (Int32) -> ZoomCall.Program? = ZoomCall.program,
+        wait: () -> Void = { usleep(3_000) },
+        log: (String) -> Void = CallApp.note
+    ) -> [Int32] {
+        let id = browser.rawValue
+        let first = apps(id)
+        guard first.isEmpty else { return first }
+        let open = copies(id)
+        guard open > 0 else { return [] }
+        let again = CallApp.findAgain(
+            audio,
+            ask: { _ in
+                let found = apps(id)
+                return found.count == open ? found : nil
+            },
+            process: process,
+            wait: wait,
+            log: log
+        )
+        return again ?? []
+    }
+
+    static func apps(_ id: String) -> [Int32] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: id).map(\.processIdentifier)
+    }
+
+    static func copies(of id: String) -> Int {
+        NSWorkspace.shared.runningApplications.count { $0.bundleIdentifier == id }
     }
 
     static func parent(of pid: Int32) -> Int32? {
