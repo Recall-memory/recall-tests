@@ -118,6 +118,34 @@ private struct BudgetFixture {
         )
     }
 
+    func addRecallWindow(hoursAgo hours: Double) throws -> String {
+        let start = hoursAgo(hours)
+        let shown = Moment(
+            timestamp: start,
+            appName: "Recall",
+            bundleID: OwnApp.bundleID,
+            windowTitle: "copy",
+            text: "copy",
+            source: .accessibility
+        )
+        try database.moments.insert(shown)
+        let copy = try write(.video, at: start, fileExtension: "mp4")
+        _ = try database.insertVideo(
+            VideoSegment(
+                displayID: 1,
+                file: copy,
+                startedAt: start,
+                endedAt: start.addingTimeInterval(60),
+                bytes: fileBytes,
+                width: 2,
+                height: 2
+            ),
+            frames: [PendingFrame(capturedAt: start, offsetMilliseconds: 0)],
+            showing: [shown.id]
+        )
+        return copy
+    }
+
     func total() throws -> Int64 {
         try database.purgeDeletedContent(textDeleted: false)
         return try StorageUsage.measure(dataDirectory: folder, database: database, now: now).sizes
@@ -489,6 +517,64 @@ func theDateQuestionCountsRecordingsThatAreOnlyInTheBackup(hasBackup: Bool) thro
     let report = try fixture.run(budget: try fixture.total() / 2, deletesOldText: true)
     #expect((report.budget?.textRecords ?? 0) > 0)
     #expect(!report.summary.contains("only in your Google Drive backup"))
+}
+
+@Test func theTextSettingRemembersARecallWindowOnDriveWhenTheListIsDamaged() throws {
+    let fixture = try BudgetFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    try fixture.addLongText(moments: 200, fromHoursAgo: 230)
+    let copy = try fixture.addRecallWindow(hoursAgo: 2)
+    try GoogleDriveSwitch.set(true, in: fixture.folder)
+    let list = fixture.folder.appendingPathComponent(DriveForgetList.fileName)
+    let damaged = Data("truncated".utf8)
+    try damaged.write(to: list)
+
+    let report = try fixture.run(budget: fixture.total() * 9 / 10, deletesOldText: true)
+
+    let budget = try #require(report.budget)
+    #expect(budget.textRecords > 0)
+    #expect(try !fixture.database.mediaFilePaths().contains(copy))
+    #expect(budget.errors.contains { $0.contains("until it can read its list") })
+    #expect(try Data(contentsOf: list) == damaged)
+    try FileManager.default.removeItem(at: list)
+    #expect(try DriveForgetList.loadPending(in: fixture.folder) == [copy])
+}
+
+@Test(arguments: [false, true])
+func aCleanupThatCannotCommitKeepsItsRecallWindowOnDrive(forSpace: Bool) throws {
+    let fixture = try BudgetFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    try fixture.addLongText(moments: 200, fromHoursAgo: 230)
+    let copy = try fixture.addRecallWindow(hoursAgo: forSpace ? 2 : 190)
+    try GoogleDriveSwitch.set(true, in: fixture.folder)
+    let budget = try fixture.total() * 9 / 10
+    try fixture.database.database.execute(
+        """
+        CREATE TABLE parents (id INTEGER PRIMARY KEY);
+        CREATE TABLE children (
+            parent INTEGER REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED
+        );
+        CREATE TRIGGER stuck AFTER DELETE ON moments BEGIN INSERT INTO children VALUES (1); END;
+        """
+    )
+
+    if forSpace {
+        let report = try fixture.run(budget: budget, deletesOldText: true)
+        #expect(try #require(report.budget).errors.contains { $0.contains("FOREIGN KEY") })
+    } else {
+        let job = RetentionJob(
+            database: fixture.database,
+            mediaFolder: fixture.media,
+            policy: RetentionPolicy(videoDays: 3_650, audioDays: 3_650, textDays: 9)
+        )
+        #expect(throws: StorageError.self) { try job.run(now: fixture.now) }
+    }
+
+    #expect(try fixture.database.moments.count() == 201)
+    #expect(try fixture.database.mediaFilePaths().contains(copy))
+    #expect(try FileManager.default.fileExists(atPath: fixture.media.url(for: copy).path))
+    #expect(try !DriveForgetList.hasUnsureNotes(in: fixture.folder))
+    #expect(try DriveForgetList.loadPending(in: fixture.folder).isEmpty)
 }
 
 @Test func aMostlyAudioHistoryOverBudgetLosesOnlyItsOldestText() throws {
