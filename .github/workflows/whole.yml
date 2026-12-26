@@ -1,0 +1,46 @@
+name: One test many times
+
+on:
+  push:
+    branches: ['test/whole-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  again:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+        load: [calm, busy]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        timeout-minutes: 45
+        run: scripts/ci.sh build
+      - name: The same tests many times
+        env:
+          LOAD: ${{ matrix.load }}
+        run: |
+          helpers=()
+          if [ "$LOAD" = busy ]; then for _ in $(seq "$(sysctl -n hw.ncpu)"); do yes > /dev/null & helpers+=($!); done; fi
+          red=0 runs=0 end=$((SECONDS + 1500))
+          while [ "$SECONDS" -lt "$end" ] && [ "$runs" -lt 300 ]; do
+            runs=$((runs + 1))
+            swift test --skip-build --no-parallel --filter '[./]UnclearCallTests[(/]' > "$RUNNER_TEMP/one.txt" 2>&1 || { red=$((red + 1)); echo "RUN $runs red"; grep -E '✘ Test ' "$RUNNER_TEMP/one.txt" | head -5; }
+            grep -Eq 'Test run with [1-9][0-9]* tests?' "$RUNNER_TEMP/one.txt" || { echo "::error::no test ran"; tail -20 "$RUNNER_TEMP/one.txt"; red=$((red + 1)); break; }
+          done
+          for one in "${helpers[@]:-}"; do [ -z "$one" ] || kill "$one"; done
+          echo "SUM $LOAD | red $red of $runs"
+          [ "$red" = 0 ]

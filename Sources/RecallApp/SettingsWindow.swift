@@ -44,7 +44,7 @@ final class SettingsModel {
     var hiddenApps: [ActiveAppHide] = []
     var hiddenAppsUnavailable = false
     var neverRecorded: [ExclusionEntry]? = []
-    var settingsFileIsMissing: Bool { !ConfigFile.exists(in: dataDirectory) }
+    var settingsFileIsMissing: Bool { ConfigFile.isGone(in: dataDirectory) }
     @ObservationIgnored var exclusionsInUse: @MainActor () -> ExclusionList? = { nil }
     private let dataDirectory: URL
     var hotKeys: [String] = []
@@ -381,7 +381,7 @@ struct SettingsView: View {
                 StorageSummary(
                     measure: model.storage,
                     mark: model.mark,
-                    limitNote: model.state.storageLimitNote,
+                    limitNote: model.state.shownStorageLimitNote,
                     earlierNote: model.state.earlierRecordings?.text
                 )
             }
