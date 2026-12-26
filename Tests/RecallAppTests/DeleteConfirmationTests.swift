@@ -88,14 +88,27 @@ import Testing
 }
 
 @MainActor @Test(arguments: MenuModel.deleteChoices)
-func theDeleteQuestionSaysEarlierPartsOfALongWindowGoToo(minutes: Int) throws {
+func theDeleteQuestionSaysOlderPartsGoAndOlderPagesStay(minutes: Int) throws {
     let text = DeleteDialogs.confirmationAlert(minutes: minutes).informativeText
-    let page = try #require(text.range(of: "tell whether it was open, it keeps the page"))
-    let parts = try #require(text.range(of: "A long chat or Terminal window is saved in parts."))
-    #expect(page.upperBound < parts.lowerBound)
-    #expect(text.contains("its last part from before that time and the part before it go too"))
-    #expect(text.contains("still mostly in the window, even if they were saved long before."))
-    #expect(text.contains("Recall knows this only for parts saved since it last started."))
+    let parts = try #require(text.range(of: "Of a long chat or Terminal window, older parts"))
+    let unknown = try #require(text.range(of: "can’t tell whether a page was open, it keeps it"))
+    let older = try #require(text.range(of: "Older pages can still show some of the same text"))
+    #expect(parts.upperBound < unknown.lowerBound && unknown.upperBound < older.lowerBound)
+    #expect(text.contains("older parts can go too, even if they were saved long before."))
+    #expect(text.contains("To delete those too, "))
+    #expect(text.contains("It also deletes everything newer."))
+}
+
+@MainActor @Test func theDeleteQuestionOffersALongerTimeOnlyWhereTheMenuHasOne() throws {
+    let longest = try #require(MenuModel.deleteChoices.max())
+    for minutes in MenuModel.deleteChoices {
+        let text = DeleteDialogs.confirmationAlert(minutes: minutes).informativeText
+        #expect(text.contains("choose a longer time.") == (minutes != longest))
+        #expect(text.contains("use the recall delete command") == (minutes == longest))
+        #expect(
+            text.contains("“The recall command in a downloaded copy”") == (minutes == longest)
+        )
+    }
 }
 
 @MainActor @Test(arguments: MenuModel.deleteChoices)

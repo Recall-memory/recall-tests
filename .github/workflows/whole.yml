@@ -1,0 +1,44 @@
+name: Whole version
+
+on:
+  push:
+    branches: ['test/whole-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  whole:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        id: build
+        timeout-minutes: 40
+        run: scripts/ci.sh build
+      - name: Named tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          red=0
+          for name in CheckAtCallEndTests MeetingEndTests CancelledMeetingEndTests CallStopTests StuckCheckTests MeetingClipTests LateStartTests; do
+            swift test --skip-build --no-parallel --filter "[./]$name[(/]" 2>&1 | tee "$RUNNER_TEMP/one.txt"
+            [ "${PIPESTATUS[0]}" = 0 ] || red=1
+            grep -Eq 'Test run with [1-9][0-9]* tests?' "$RUNNER_TEMP/one.txt" || { echo "::error::$name matched no test"; red=1; }
+          done
+          exit "$red"
+      - name: Check that the tested files are unchanged
+        if: ${{ !cancelled() }}
+        run: git diff --exit-code --stat HEAD
