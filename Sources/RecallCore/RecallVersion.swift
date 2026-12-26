@@ -1,3 +1,3 @@
 public enum RecallVersion {
-    public static let current = "1.0.3"
+    public static let current = "1.0.4"
 }
