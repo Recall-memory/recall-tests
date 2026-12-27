@@ -229,8 +229,7 @@ func dropPlace(_ s: Pane) -> CGPoint {
     return CGPoint(x: s.frame.minX + s.frame.width * 0.66, y: s.frame.minY + 170)
 }
 func give(_ permission: String, _ service: String, done: () -> Bool) {
-    guard let ask = recallButton("\(permission): Allow") else { event("miss", "No button for \(permission)"); return allowByScript(service) }
-    press(ask)
+    guard pressRecall("\(permission): Allow") else { event("miss", "No button for \(permission)"); return allowByScript(service) }
     guard patient("System Settings opens", 25, { settingsPane() != nil }) else { event("miss", "System Settings didn't open"); return allowByScript(service) }
     let tile = { recallHas { e in words(e).contains { $0.hasSuffix("drag into the list") } }.flatMap(frame) }
     wait(12) { tile() != nil }; spin(2.5)
@@ -391,6 +390,23 @@ func stepAccessibility() {
     spin(1.5); closeSettings(); show(welcome()); spin(2)
     picture("accessibility-done")
 }
+func covering(_ e: AXUIElement) -> String? {
+    guard let f = frame(e), let top = panes().first(where: { $0.layer == 0 && $0.frame.contains(center(f)) }) else { return nil }
+    return top.pid == recallPid() ? nil : top.owner
+}
+func pressRecall(_ label: String) -> Bool {
+    for round in 1...3 {
+        guard let e = recallButton(label) else { return false }
+        guard let over = covering(e) else { press(e); return true }
+        event("note", "\(over) lay over Recall's button, try \(round)"); picture("covered-\(round)")
+        if let w = welcome(), let f = frame(w) { AXUIElementPerformAction(w, "AXRaise" as CFString); click(CGPoint(x: f.midX + 60, y: f.minY + 13)) }
+        spin(1.5)
+        if round == 2, let pid = recallPid() { NSRunningApplication(processIdentifier: pid)?.activate(options: []); spin(1.5) }
+    }
+    guard let e = recallButton(label) else { return false }
+    event("note", "A script pressed Recall's covered button"); AXUIElementPerformAction(e, "AXPress" as CFString)
+    return true
+}
 func restart() {
     event("note", "A script quit Recall and opened it again")
     if let p = recallPid() { NSRunningApplication(processIdentifier: p)?.terminate(); wait(15) { recallPid() == nil } }
@@ -415,12 +431,11 @@ func stepScreen() {
 }
 func stepMicrophone() {
     event("step", "5 Allow the microphone")
-    guard let ask = recallButton("Microphone: ") else { event("miss", "No microphone button"); return }
     let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "?"
-    press(ask)
+    guard pressRecall("Microphone: ") else { event("miss", "No microphone button"); return }
     if !answerAllow(12, 3) {
         event("note", "No microphone question after the first press, \(front) was in front"); survey("no microphone question"); picture("no-microphone-question")
-        if let again = recallButton("Microphone: ") { press(again) }
+        _ = pressRecall("Microphone: ")
         if !answerAllow(12, 3) { event("miss", "No microphone question after two presses"); picture("no-microphone-question-2") }
     }
     if !wait(5, { allowed("Microphone") }) { allowByScript("kTCCServiceMicrophone"); restart(); show(welcome()) }
@@ -438,8 +453,7 @@ func stepRest() {
 }
 func stepStart() {
     event("step", "7 Start recording")
-    guard let start = recallButton("Start recording") else { event("miss", "No Start recording button"); picture("no-start"); return }
-    press(start)
+    guard pressRecall("Start recording") else { event("miss", "No Start recording button"); picture("no-start"); return }
     survey("right after Start recording")
     let asked = answerAllow(12, 4)
     for n in 1...3 {
@@ -450,7 +464,7 @@ func stepStart() {
     event(asked ? "answered" : "note", asked ? "macOS asked about the private window picker" : "macOS didn't ask about the private window picker")
     if !wait(5, { recallButton("Open search") != nil }) { event("miss", "The last page didn't come") }
     show(welcome()); spin(5); picture("started")
-    if let done = recallButton("Done") { press(done) }
+    _ = pressRecall("Done")
     spin(1)
 }
 func stepNote() {
