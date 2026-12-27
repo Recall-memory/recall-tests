@@ -348,25 +348,30 @@ func stepWeb() {
     spin(4); picture("site")
     let direct = { links { address($0).hasSuffix("/Recall.dmg") }.first }
     let top = links { address($0).hasSuffix("#install") && words($0).contains("Download for Mac") }.first ?? links { address($0).hasSuffix("#install") }.first
-    var started = false
+    let answer = {
+        if let yes = safariQuestion() {
+            picture("safari-question"); event("question", "Safari asks whether to allow downloads"); press(yes)
+            if !wait(4, { safariQuestion() == nil }) { AXUIElementPerformAction(yes, "AXPress" as CFString); wait(4) { safariQuestion() == nil } }
+        }
+    }
+    var ok = false
     if let top {
-        press(top); started = wait(10) { safariQuestion() != nil || downloaded() }; spin(1); picture("after-top-button")
-        event("top", "Top button pressed: download started \(started)")
+        press(top); let reacted = wait(10) { safariQuestion() != nil || downloaded() }; spin(1); picture("after-top-button")
+        event("top", "Top button pressed: Safari reacted \(reacted)")
+        answer()
+        if reacted { ok = patient("Downloading", 120, downloaded) }
+        event(ok ? "good" : "miss", ok ? "One press on the top button downloaded the file" : "One press on the top button didn't download the file")
     } else { event("miss", "No top download button") }
-    guard let link = direct() else { event("miss", "No direct download link"); return }
-    event("link", address(link))
-    if !started {
-        event("miss", "One press on the top button didn't start the download")
+    wait(10) { direct() != nil }
+    if let link = direct() { event("link", address(link)) } else { event("miss", "No direct download link") }
+    if !ok, let link = direct() {
         if pageShown(link) == nil { event("note", "A script scrolled to the download button"); AXUIElementPerformAction(link, "AXScrollToVisible" as CFString); spin(2) }
         picture("download-button")
         if let f = pageShown(link) { click(center(f)) } else { event("note", "A script pressed the download button"); AXUIElementPerformAction(link, "AXPress" as CFString) }
         wait(8) { safariQuestion() != nil || downloaded() }
+        answer()
+        ok = patient("Downloading", 120, downloaded)
     }
-    if let yes = safariQuestion() {
-        picture("safari-question"); event("question", "Safari asks whether to allow downloads"); press(yes)
-        if !wait(4, { safariQuestion() == nil }) { AXUIElementPerformAction(yes, "AXPress" as CFString) }
-    }
-    let ok = patient("Downloading", 120, downloaded)
     spin(3); picture("downloaded"); survey("downloaded")
     event(ok ? "good" : "miss", ok ? "Recall.dmg is in Downloads" : "The download didn't arrive")
     let steps = direct().flatMap(pageShown) != nil
