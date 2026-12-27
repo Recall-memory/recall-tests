@@ -1,0 +1,36 @@
+name: Package and MCP over stdio
+
+on:
+  push:
+    branches: [test/package-stdio]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-stdio
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: cea044fd280720a3278322b077aced658f5b3e98
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version && git rev-parse HEAD
+      - name: Build
+        timeout-minutes: 30
+        run: scripts/ci.sh build
+      - name: Test MCP over stdio
+        timeout-minutes: 5
+        run: scripts/ci.sh mcp
+      - name: Build Recall.app
+        timeout-minutes: 30
+        run: RECALL_SIGN_IDENTITY=- scripts/build-app.sh
+      - name: Test packaged MCP over stdio
+        timeout-minutes: 5
+        run: /usr/bin/python3 scripts/test_mcp_stdio.py build/Recall.app/Contents/MacOS/recall
