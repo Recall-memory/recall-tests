@@ -1,0 +1,88 @@
+name: Long recording
+
+on:
+  push:
+    branches: ['test/long-recording']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  long:
+    if: github.repository == 'Recall-memory/recall-tests'
+    name: long (${{ matrix.mac }}, speed ${{ matrix.speed }})
+    runs-on: ${{ matrix.mac }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15, macos-26, xcode-27]
+        speed: ['1', '1.5', '2.5']
+    timeout-minutes: 357
+    steps:
+      - name: Set the deadline
+        run: echo "LONG_DEADLINE=$(($(date +%s) + 350 * 60))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Use the newest Xcode 26 on macOS 15
+        if: matrix.mac == 'macos-15'
+        run: |
+          newest="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          test -n "$newest"
+          echo "DEVELOPER_DIR=$newest/Contents/Developer" >> "$GITHUB_ENV"
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        id: build
+        timeout-minutes: 30
+        run: bash Tests/SoakRun/long.sh build
+      - name: First round, short
+        id: first
+        timeout-minutes: 45
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/first"
+          bash Tests/SoakRun/long.sh first 5 "$RUNNER_TEMP/recall-hunt-data/first" 2>&1 | tee "$RUNNER_TEMP/first/output.txt"
+          code="${PIPESTATUS[0]}"
+          [ "$code" = 0 ] || [ "$code" = 4 ]
+      - name: Gather the first files
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/first"
+          for file in "$RUNNER_TEMP"/recall-hunt-data/first/run-*.log "$RUNNER_TEMP"/recall-hunt-data/first/list.txt "$RUNNER_TEMP"/recall-hunt-data/first/stuck-*.txt; do
+            [ ! -f "$file" ] || cp "$file" "$RUNNER_TEMP/first/"
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: first-${{ matrix.mac }}-${{ matrix.speed }}
+          path: ${{ runner.temp }}/first
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Record for hours
+        timeout-minutes: 318
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/long"
+          bash Tests/SoakRun/long.sh long "${{ matrix.speed }}" "$RUNNER_TEMP/recall-hunt-data/long" 2>&1 | tee "$RUNNER_TEMP/long/output.txt"
+          code="${PIPESTATUS[0]}"
+          if [ "$code" = 4 ]; then echo "::warning::Nothing lost, but not everything was tested"; exit 0; fi
+          exit "$code"
+      - name: Gather the files
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/long"
+          for file in "$RUNNER_TEMP"/recall-hunt-data/long/run-*.log "$RUNNER_TEMP"/recall-hunt-data/long/list.txt "$RUNNER_TEMP"/recall-hunt-data/long/stuck-*.txt; do
+            [ ! -f "$file" ] || cp "$file" "$RUNNER_TEMP/long/"
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: long-${{ matrix.mac }}-${{ matrix.speed }}
+          path: ${{ runner.temp }}/long
+          if-no-files-found: warn
+          retention-days: 7
