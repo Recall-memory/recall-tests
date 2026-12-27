@@ -1,0 +1,51 @@
+name: Older data folder
+
+on:
+  push:
+    branches: ['test/whole-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  older:
+    if: github.repository == 'Recall-memory/recall-tests'
+    name: older (${{ matrix.mac }})
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: The older folder without the app
+        timeout-minutes: 50
+        run: |
+          set -o pipefail
+          swift test --no-parallel --filter 'theOlderFolderKeepsItsHistoryWhenTheSettingsFileGoesAndComesBack|theSameHistoryShrinksWithStandardLimits' 2>&1 | tee "$RUNNER_TEMP/tests.log"
+          for name in theOlderFolderKeepsItsHistoryWhenTheSettingsFileGoesAndComesBack theSameHistoryShrinksWithStandardLimits; do
+            grep -q "Test $name.* passed after" "$RUNNER_TEMP/tests.log" || { echo "$name didn't pass"; exit 1; }
+          done
+      - name: The older folder with the app
+        if: ${{ !cancelled() }}
+        timeout-minutes: 40
+        run: |
+          set -o pipefail
+          scripts/try-older-folder.sh "$RUNNER_TEMP/older" 2>&1 | tee "$RUNNER_TEMP/script.log"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: older-${{ matrix.mac }}
+          path: |
+            ${{ runner.temp }}/older
+            ${{ runner.temp }}/tests.log
+            ${{ runner.temp }}/script.log
+          retention-days: 3

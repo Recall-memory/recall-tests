@@ -115,6 +115,24 @@ extension RecallQueries {
         byteLimit: Int = currentByteLimit,
         warning: String?
     ) throws -> String {
+        try underCurrentRules {
+            try $0.builtContext(
+                minutes: minutes,
+                until: until,
+                projectNames: projectNames,
+                byteLimit: byteLimit,
+                warning: warning
+            )
+        }
+    }
+
+    private func builtContext(
+        minutes: Int,
+        until: Date,
+        projectNames: [String],
+        byteLimit: Int,
+        warning: String?
+    ) throws -> String {
         let since = until.addingTimeInterval(TimeInterval(-60 * minutes))
         let sessionStart = until.addingTimeInterval(TimeInterval(-3_600 * Self.sessionHours))
         let readingStart = until.addingTimeInterval(TimeInterval(-86_400 * Self.readingDays))

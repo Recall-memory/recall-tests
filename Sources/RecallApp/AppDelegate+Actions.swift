@@ -314,16 +314,25 @@ extension AppDelegate {
         func isCurrent() -> Bool {
             canAccess(context) && watch.isStillThere()
         }
+        guard !isShuttingDown else { return }
         let asked = AskedWindow.Place.current
         let hasRecallWindows = WindowCopyRules.mayHaveRecordings(in: context.dataDirectory)
-        guard
-            DeleteDialogs.confirm(
-                minutes: minutes,
-                isCurrent: isCurrent,
-                hasRecallWindows: hasRecallWindows
-            )
-        else { return }
+        let isConfirmed = DeleteDialogs.confirm(
+            minutes: minutes,
+            isCurrent: isCurrent,
+            hasRecallWindows: hasRecallWindows,
+            becameUnavailable: {
+                let nothing = UnfinishedDeletion(
+                    DeletionPeriod(minutes: minutes),
+                    deletedNothing: true,
+                    details: Self.unreachable
+                )
+                Task { await DeleteDialogs.showUnfinished(nothing) }
+            }
+        )
+        guard isConfirmed, !isShuttingDown else { return }
         let period = DeletionPeriod(minutes: minutes)
+        var deletion = runningDeletions.begin(period)
         interruptMeetings(forget: true)
         contextRange.cancel()
         let deleter = RecentDeleter(
@@ -336,64 +345,163 @@ extension AppDelegate {
         Task {
             var isFinished = false
             defer {
+                deletion.stopped(UnfinishedDeletion(period, details: "the delete ended early"))
                 hold.release()
-                if !isFinished { unfinishedDeletes -= 1 }
+                letUploadsGoOn(&isFinished)
             }
-            guard isCurrent() else { return }
+            let nothing = UnfinishedDeletion(
+                period,
+                deletedNothing: true,
+                details: Self.unreachable
+            )
+            guard isCurrent() else {
+                return await tellUnfinished(deletion, nothing, &isFinished)
+            }
             searchPanel.dismiss()
-            await sources?.discardBuffered()
-            guard isCurrent() else { return }
+            let isDropped = await sources?.discardBuffered() ?? true
+            guard isCurrent() else {
+                return await tellUnfinished(deletion, nothing, &isFinished)
+            }
             logger.log("delete: dropped buffered audio, video and screen text state")
             var isRetry = false
             var place = asked
+            var didNotQuit = false
             while true {
-                searchPanel.dismiss()
-                let result = await delete(period, with: deleter, watch, isRetry: isRetry)
+                closeResults()
+                let result = await delete(
+                    period,
+                    with: deleter,
+                    watch,
+                    isRetry: isRetry,
+                    telling: deletion,
+                    isDropped: isDropped
+                )
+                guard await staysOpen() else { return }
+                closeResults()
                 switch result {
                 case .success(let report):
                     guard let report else {
-                        if isRetry { await DeleteDialogs.showMissedRetry(period) }
-                        return
+                        guard isRetry else {
+                            return await tellUnfinished(deletion, nothing, &isFinished)
+                        }
+                        letUploadsGoOn(&isFinished)
+                        didNotQuit = didNotQuit || runningDeletions.isQuitWaiting
+                        deletion.willTellProblem()
+                        return await DeleteDialogs.showMissedRetry(
+                            period,
+                            didNotQuit: saysItDidNotQuit(didNotQuit)
+                        )
                     }
                     controller.update {
                         $0.backupRemovalPending = !report.records.backupErrors.isEmpty
                     }
-                    isFinished = true
-                    unfinishedDeletes -= 1
+                    letUploadsGoOn(&isFinished)
                     if report.records.backupRemovalPending { sendDeletionsSoon() }
                     findEarlierRecordings(afterRemovingSome: report.earlierDeleted > 0)
                     await localServer?.clearFrameCache()
-                    guard isCurrent() else { return }
-                    searchPanel.dismiss()
+                    guard await staysOpen() else { return }
                     logger.log("delete last \(minutes) min: \(report.summary, privacy: .private)")
-                    return await DeleteDialogs.showResult(report, askedFrom: place)
+                    guard isDropped, watch.isStillThere() else {
+                        var details = report.errorDetails
+                        if !isDropped { details.append("a recorder did not answer") }
+                        if !watch.isStillThere() { details.append("the history was replaced") }
+                        return await tellUnfinished(
+                            deletion,
+                            UnfinishedDeletion(
+                                period,
+                                details: details.joined(separator: "\n"),
+                                stays: report.stays
+                            ),
+                            &isFinished,
+                            didNotQuit: didNotQuit
+                        )
+                    }
+                    let quits = runningDeletions.isQuitWaiting && report.isComplete
+                    if !report.isComplete, runningDeletions.isQuitWaiting { didNotQuit = true }
+                    if report.isComplete { deletion.finished() } else { deletion.willTellProblem() }
+                    guard isCurrent() || !report.isComplete,
+                        !quits || runningDeletions.isRunning
+                    else { return }
+                    closeResults()
+                    return await DeleteDialogs.showResult(
+                        report,
+                        askedFrom: place,
+                        didNotQuit: saysItDidNotQuit(didNotQuit)
+                    )
                 case .failure(let error):
                     logger.error("delete failed: \(String(describing: error), privacy: .private)")
                     sendDeletionsSoon()
                     guard isCurrent() else {
-                        if isRetry { await DeleteDialogs.showUnfinishedRetry(period, error) }
-                        return
+                        return await tellUnfinished(
+                            deletion,
+                            UnfinishedDeletion(period, details: "\(error)"),
+                            &isFinished,
+                            didNotQuit: didNotQuit
+                        )
                     }
+                    didNotQuit = didNotQuit || runningDeletions.isQuitWaiting
+                    deletion.willTellProblem()
                     place = place.updated()
                     if let error = error as? ClockSetBack {
+                        letUploadsGoOn(&isFinished)
                         return await DeleteDialogs.showClockProblem(
                             period,
                             error,
-                            askedFrom: place
+                            askedFrom: place,
+                            didNotQuit: saysItDidNotQuit(didNotQuit)
                         )
                     }
                     guard
                         await DeleteDialogs.wantsRetry(
                             of: period,
                             after: error,
-                            askedFrom: place
+                            askedFrom: place,
+                            didNotQuit: saysItDidNotQuit(didNotQuit)
                         )
                     else { return }
-                    guard isCurrent() else { return await DeleteDialogs.showMissedRetry(period) }
+                    guard isCurrent() else {
+                        letUploadsGoOn(&isFinished)
+                        return await DeleteDialogs.showMissedRetry(
+                            period,
+                            didNotQuit: saysItDidNotQuit(didNotQuit)
+                        )
+                    }
+                    guard await staysOpen() else { return }
+                    deletion = runningDeletions.begin(period)
                     isRetry = true
                 }
             }
         }
+    }
+
+    private func closeResults() {
+        let isCleaningUp = searchPanel.model?.settings?.cleaningUp == true
+        searchPanel.dismiss()
+        if isCleaningUp { remoteAccess.showQuitCleanup() }
+    }
+
+    private static let unreachable = "the history was not available"
+
+    private func letUploadsGoOn(_ isFinished: inout Bool) {
+        if !isFinished { unfinishedDeletes -= 1 }
+        isFinished = true
+    }
+
+    private func tellUnfinished(
+        _ deletion: RunningDeletion,
+        _ unfinished: UnfinishedDeletion,
+        _ isFinished: inout Bool,
+        didNotQuit: Bool = false
+    ) async {
+        letUploadsGoOn(&isFinished)
+        guard !runningDeletions.isQuitWaiting else { return deletion.stopped(unfinished) }
+        guard await staysOpen() else { return deletion.stopped(unfinished) }
+        deletion.willTellProblem()
+        await DeleteDialogs.showUnfinished(unfinished, didNotQuit: saysItDidNotQuit(didNotQuit))
+    }
+
+    private func saysItDidNotQuit(_ didNotQuit: Bool) -> Bool {
+        didNotQuit && !runningDeletions.isQuitWaiting
     }
 
     func findEarlierRecordings(afterRemovingSome: Bool = false) {
@@ -424,11 +532,27 @@ extension AppDelegate {
         _ period: DeletionPeriod,
         with deleter: RecentDeleter,
         _ watch: DatabaseFileWatch,
-        isRetry: Bool
+        isRetry: Bool,
+        telling deletion: RunningDeletion,
+        isDropped: Bool
     ) async -> Result<DeletionReport?, any Error> {
         controller.update { $0.deletionsRunning += 1 }
         defer { controller.update { $0.deletionsRunning -= 1 } }
-        return await deleter.onOwnThread(period, isRetry: isRetry) { watch.isStillThere() }
+        return await deleter.onOwnThread(
+            period,
+            isRetry: isRetry,
+            ifStillThere: { watch.isStillThere() },
+            onlyScrubLeft: { report in
+                guard watch.isStillThere() else { return }
+                let isComplete = report.isComplete
+                let stays = report.stays
+                Task { @MainActor [weak self] in
+                    self?.closeResults()
+                    if !isComplete { return deletion.leaves(stays) }
+                    if isDropped { deletion.onlyScrubs { watch.isStillThere() } }
+                }
+            }
+        )
     }
 
     func retentionJob(
