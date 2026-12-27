@@ -547,9 +547,48 @@ func stepAgain() {
     event(kept ? "good" : "miss", kept ? "The first words are still found after the second start" : "The first words aren't found after the second start"); picture("found-again")
     for _ in 0..<3 where panelOpen() { key(53); spin(0.8) }
 }
+func helper() -> Pane? { panes().first { $0.owner == "RecallApp" && $0.title == "Recall permission help" } }
+func everything() -> String {
+    let front = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
+    let count = NSRunningApplication.runningApplications(withBundleIdentifier: settingsApp).filter { !$0.isTerminated }.count
+    let list = panes().map { "\($0.owner)|\($0.title.prefix(30))|\($0.layer)|\(Int($0.frame.minX)),\(Int($0.frame.minY)) \(Int($0.frame.width))x\(Int($0.frame.height))" }.joined(separator: " ; ")
+    return "front \(front), Settings running \(count), \(list)"
+}
+func openPanel() -> Bool {
+    guard pressRecall("Screen & System Audio Recording: Allow") else { event("note", "No Allow button"); return false }
+    wait(25) { settingsPane() != nil }
+    return wait(12) { helper() != nil }
+}
+func stepPanel() {
+    let rounds = 20
+    var came = 0, stayed = 0, vanished = 0, back = 0
+    event("step", "Open the screen recording panel \(rounds) times")
+    for n in 1...rounds {
+        closeSettings(); show(welcome()); spin(1)
+        guard openPanel() else { event("miss", "Round \(n): the panel never came"); say("NEVER \(n): " + everything()); picture("never-\(n)"); continue }
+        came += 1
+        let start = Date()
+        var before = "", looked = false, gone: Double?
+        while Date().timeIntervalSince(start) < 12 {
+            let passed = Date().timeIntervalSince(start), there = helper() != nil, now = everything()
+            if now != before { say("ROUND \(n) after \(String(format: "%.2f", passed)), panel \(there): \(now)"); before = now }
+            if there { gone = nil } else if gone == nil { gone = passed }
+            if n % 2 == 1, !looked, passed > 2.5 { looked = true; if let s = settingsPane() { tree(s.pid, "round \(n)") }; picture("round-\(n)") }
+            spin(0.1)
+        }
+        guard let gone else { stayed += 1; continue }
+        vanished += 1
+        event("miss", "Round \(n): the panel vanished after \(String(format: "%.1f", gone)) s, script looked \(looked)"); picture("vanished-\(n)")
+        say("GRANTED accessibility \(allowed("Accessibility")), screen \(allowed("Screen & System Audio Recording"))")
+        show(welcome()); spin(1)
+        if openPanel(), !wait(6, { helper() == nil }) { back += 1; event("good", "Round \(n): Allow again brought the panel back") } else { event("note", "Round \(n): Allow again didn't bring it back"); say("NOT BACK \(n): " + everything()) }
+        picture("again-\(n)")
+    }
+    event("good", "COUNT of \(rounds): came \(came), stayed \(stayed), vanished \(vanished), back after Allow again \(back)")
+}
 glide(CGPoint(x: 660, y: 540), 0.3); spin(1)
 let plans: [String: [() -> Void]] = [
-    "web": [stepWeb], "install": [stepInstall], "open": [stepOpen, stepWelcome, stepPaused],
+    "panel": [stepAccessibility, stepPanel], "web": [stepWeb], "install": [stepInstall], "open": [stepOpen, stepWelcome, stepPaused],
     "allow": [stepAccessibility, stepScreen, stepMicrophone, stepRest], "start": [stepStart],
     "find": [stepNote, stepSearch, stepMenu], "again": [stepAgain],
 ]

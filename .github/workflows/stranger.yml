@@ -1,25 +1,25 @@
-name: First start from the website
+name: Permission panel, many times
 
 on:
   push:
-    branches: [test/stranger]
+    branches: [test/panel]
 
 permissions:
   contents: read
 
 concurrency:
-  group: stranger
+  group: panel
   cancel-in-progress: false
 
 jobs:
   walk:
     if: github.repository == 'Recall-memory/recall-tests'
-    runs-on: ${{ matrix.mac }}
+    runs-on: macos-15
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-15, macos-26, xcode-27]
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: walk-${{ matrix.mac }}
+          name: panel-${{ matrix.part }}
           path: ${{ runner.temp }}/walk
           if-no-files-found: warn
           retention-days: 3
