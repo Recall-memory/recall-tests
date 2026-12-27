@@ -88,6 +88,9 @@ extension AppDelegate {
             if case ConfigFile.BrowserAudio.Failure.changed = error {
                 alert.informativeText =
                     "The settings or recording session changed while this dialog was open. Reopen the setting to review the latest values."
+            } else if (error as? ConfigFileError)?.isLost == true {
+                alert.informativeText =
+                    "\(LostSettings.advice) The current recording settings are unchanged."
             } else {
                 alert.informativeText =
                     "Check that config.json is valid and writable, then reopen this setting. The current recording settings are unchanged."

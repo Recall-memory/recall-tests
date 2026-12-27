@@ -1563,6 +1563,218 @@ struct AskToolTests {
         #expect(reply.results.dropFirst().allSatisfy { $0["weak"] == .bool(true) })
     }
 
+    @Test(arguments: [
+        ("last night at 9:30", "2026-12-21T16:00:00Z", "2026-12-21T03:30:00Z"),
+        ("last night at 9pm", "2026-12-22T04:00:00Z", "2026-12-21T03:00:00Z"),
+        ("last night at 9pm", "2026-12-21T16:00:00Z", "2026-12-21T03:00:00Z"),
+        ("last night at 1:00", "2026-12-21T16:00:00Z", "2026-12-21T07:00:00Z"),
+        ("last night at midnight", "2026-12-21T16:00:00Z", "2026-12-21T06:00:00Z"),
+        ("last night at 4:30pm", "2026-12-21T16:00:00Z", "2026-12-20T22:30:00Z"),
+        ("last night at 9:30 p.m.", "2026-12-21T16:00:00Z", "2026-12-21T03:30:00Z"),
+        ("this morning at 12:30 p.m.", "2026-12-21T22:00:00Z", "2026-12-21T18:30:00Z"),
+        ("around 9:30 last night", "2026-12-21T16:00:00Z", "2026-12-21T03:30:00Z"),
+        ("last night at 2:30", "2026-12-21T06:30:00Z", "2026-12-20T08:30:00Z"),
+        ("last night at 1:00", "2026-12-21T06:30:00Z", "2026-12-20T07:00:00Z"),
+        ("last night at 11:30", "2026-12-21T06:30:00Z", "2026-12-21T05:30:00Z"),
+        ("yesterday evening at 8:30", "2026-12-21T16:00:00Z", "2026-12-21T02:30:00Z"),
+        ("yesterday morning at 9:30", "2026-12-21T16:00:00Z", "2026-12-20T15:30:00Z"),
+        ("yesterday afternoon at 3:00", "2026-12-21T16:00:00Z", "2026-12-20T21:00:00Z"),
+        ("on Friday night at 1:00", "2026-12-21T16:00:00Z", "2026-12-19T07:00:00Z"),
+        ("last night at 6:00", "2026-12-21T16:00:00Z", "2026-12-21T00:00:00Z"),
+        ("tonight at 8:00", "2026-12-22T04:00:00Z", "2026-12-22T02:00:00Z"),
+        ("tonight at 8:00", "2026-12-21T06:30:00Z", "2026-12-21T02:00:00Z"),
+        ("on Friday night at 9:30", "2026-12-21T16:00:00Z", "2026-12-19T03:30:00Z"),
+        ("this morning at 9:30", "2026-12-21T18:00:00Z", "2026-12-21T15:30:00Z"),
+        ("this afternoon at 3:30", "2026-12-22T00:00:00Z", "2026-12-21T21:30:00Z"),
+        ("this afternoon at 12:30", "2026-12-22T00:00:00Z", "2026-12-21T18:30:00Z"),
+        ("this evening at 6:15", "2026-12-22T03:00:00Z", "2026-12-22T00:15:00Z"),
+        ("tonight at 20:15", "2026-12-22T04:00:00Z", "2026-12-22T02:15:00Z"),
+        ("tonight at 11:00", "2026-12-21T06:30:00Z", "2026-12-21T05:00:00Z"),
+        ("tonight at 3:15", "2026-12-21T09:30:00Z", "2026-12-21T09:15:00Z"),
+        ("tonight at 2:30", "2026-12-21T09:00:00Z", "2026-12-21T08:30:00Z"),
+        ("tonight at 3:45", "2026-12-21T09:55:00Z", "2026-12-21T09:45:00Z"),
+        ("this evening at 6:15", "2026-12-21T06:30:00Z", "2026-12-21T00:15:00Z"),
+        ("this afternoon at 3pm", "2026-12-21T06:30:00Z", "2026-12-20T21:00:00Z"),
+        ("this morning at 9:30", "2026-12-21T06:30:00Z", "2026-12-20T15:30:00Z"),
+        ("this morning at 1:15", "2026-12-21T07:30:00Z", "2026-12-21T07:15:00Z"),
+        ("this afternoon at 6:15", "2026-12-22T02:00:00Z", "2026-12-22T00:15:00Z"),
+        ("at 9:30 p.m. last night", "2026-12-21T16:00:00Z", "2026-12-21T03:30:00Z"),
+        ("this afternoon at 5:45", "2026-12-22T02:00:00Z", "2026-12-21T23:45:00Z"),
+        ("at 9:30 on Friday night", "2026-12-21T16:00:00Z", "2026-12-19T03:30:00Z"),
+        ("last night about 9:30", "2026-12-21T16:00:00Z", "2026-12-21T03:30:00Z"),
+        ("last night: 9:30", "2026-12-21T16:00:00Z", "2026-12-21T03:30:00Z"),
+        ("last night; 9:30", "2026-12-21T16:00:00Z", "2026-12-21T03:30:00Z"),
+        ("this afternoon at 7:00", "2026-12-22T02:00:00Z", "2026-12-22T01:00:00Z"),
+        ("tonight at 3:45", "2026-12-21T10:05:00Z", "2026-12-21T09:45:00Z"),
+        ("tonight at 9:30pm", "2026-12-21T10:30:00Z", "2026-12-21T03:30:00Z"),
+        ("tonight at 9:30pm", "2026-12-21T11:59:00Z", "2026-12-21T03:30:00Z"),
+        ("this afternoon at 3:30pm", "2026-12-21T10:30:00Z", "2026-12-20T21:30:00Z"),
+        ("this morning at 9:30", "2026-12-21T10:30:00Z", "2026-12-20T15:30:00Z"),
+    ])
+    func aClockTimeStaysInTheNamedPartOfTheDay(words: String, asked: String, moment: String)
+        throws
+    {
+        let question = AskQuestion(
+            "What was said about the budget \(words)?",
+            now: utc(asked),
+            zone: chicago
+        )
+        let time = try #require(question.time)
+        #expect(time.since == utc(moment).addingTimeInterval(-3_600), "\(words)")
+        #expect(
+            time.until == min(utc(moment).addingTimeInterval(3_600), utc(asked)),
+            "\(words)"
+        )
+        #expect(question.terms.map(\.shown) == ["budget"], "\(words)")
+        #expect(question.unused == 0)
+    }
+
+    @Test(arguments: [
+        ("this afternoon at 3:00", "16:00", "18:00", "23:00"),
+        ("this morning at 11:00", "15:00", "06:00", "15:00"),
+        ("this afternoon at 7:01", "26:00", "18:00", "23:00"),
+        ("tonight at 8:00", "21:00", "23:00", "30:00"),
+        ("tonight at 9:30pm", "12:00", "23:00", "30:00"),
+        ("tonight at 1:00", "06:00", "-1:00", "06:00"),
+        ("last night at 5:30", "16:00", "-1:00", "12:00"),
+        ("tonight at 12:00", "27:00", "23:00", "27:00"),
+        ("tonight at 3:00", "27:00", "23:00", "27:00"),
+        ("this evening at 6:15", "24:00", "23:00", "24:00"),
+    ])
+    func anHourStillToComeOrInBothHalvesKeepsThePartOfTheDay(
+        words: String,
+        asked: String,
+        since: String,
+        until: String
+    ) throws {
+        func moment(_ hours: String) throws -> Date {
+            let hour = try #require(Double(hours.prefix(2)))
+            return utc("2026-12-21T00:00:00Z").addingTimeInterval(hour * 3_600)
+        }
+        let question = AskQuestion(
+            "What was said about the budget \(words)?",
+            now: try moment(asked),
+            zone: chicago
+        )
+        let time = try #require(question.time)
+        #expect(time.since == (try moment(since)), "\(words)")
+        #expect(time.until == (try moment(until)), "\(words)")
+        #expect(question.terms.map(\.shown) == ["budget"], "\(words)")
+    }
+
+    @Test(arguments: [
+        ("Who was last night at 9 Elm Street?", ["9", "Elm", "Street"]),
+        ("Was the battery last night at 9%?", ["battery", "9%"]),
+        ("Which lamp was last night at $5?", ["lamp", "$5"]),
+        ("Which lamp was last night at #4?", ["lamp", "#4"]),
+        ("Which lamp was last night at 4 of 9?", ["lamp", "4", "9"]),
+        ("What was said about the budget last night at 9?", ["budget", "9"]),
+    ])
+    func aNumberThatMayBeNoHourStaysASearchWord(text: String, terms: [String]) throws {
+        let question = AskQuestion(text, now: now, zone: chicago)
+        #expect(question.time?.since == utc("2026-12-20T23:00:00Z"), "\(text)")
+        #expect(question.time?.until == utc("2026-12-21T12:00:00Z"), "\(text)")
+        #expect(question.terms.map(\.shown) == terms, "\(text)")
+    }
+
+    @Test func anHourWithoutAPartOfTheDayAndADayWithoutAnHourStayAsTheyWere() {
+        let plain = AskQuestion("What opened at 9?", now: now, zone: chicago)
+        #expect(plain.time == nil)
+        #expect(plain.terms.map(\.shown) == ["opened", "9"])
+        let day = AskQuestion("What opened yesterday evening?", now: now, zone: chicago)
+        #expect(day.time?.since == utc("2026-12-20T06:00:00Z"))
+        #expect(day.time?.until == utc("2026-12-21T06:00:00Z"))
+        #expect(day.terms.map(\.shown) == ["opened", "evening"])
+    }
+
+    @Test(arguments: [
+        ("tonight", "2026-12-21T06:30:00Z", "2026-12-20T23:00:00Z", "2026-12-21T06:30:00Z"),
+        ("tonight", "2026-12-21T09:59:00Z", "2026-12-20T23:00:00Z", "2026-12-21T09:59:00Z"),
+        ("this evening", "2026-12-21T06:30:00Z", "2026-12-20T23:00:00Z", "2026-12-21T06:30:00Z"),
+        ("this afternoon", "2026-12-21T06:30:00Z", "2026-12-20T18:00:00Z", "2026-12-20T23:00:00Z"),
+        ("this afternoon", "2026-12-21T09:59:00Z", "2026-12-20T18:00:00Z", "2026-12-20T23:00:00Z"),
+    ])
+    func justAfterMidnightThePartOfTheDayIsTheOneThatPassed(
+        words: String,
+        asked: String,
+        since: String,
+        until: String
+    ) {
+        let question = AskQuestion(
+            "What was said about the budget \(words)?",
+            now: utc(asked),
+            zone: chicago
+        )
+        #expect(question.time?.since == utc(since), "\(words)")
+        #expect(question.time?.until == utc(until), "\(words)")
+    }
+
+    @Test(arguments: [
+        ("What did Sam say at 3pm about tonight?", "2026-12-21T21:00:00Z"),
+        ("What did Sam say at 10am about dinner tonight?", "2026-12-21T16:00:00Z"),
+        ("What did we decide at 9am about this afternoon?", "2026-12-21T15:00:00Z"),
+        ("What did Priya say at 2pm about last night?", "2026-12-21T20:00:00Z"),
+        ("What did Priya say at 10:30 about last night?", "2026-12-21T16:30:00Z"),
+        ("What did Sam say in the 2pm call about this morning?", "2026-12-21T20:00:00Z"),
+        ("What did Sam say this afternoon at 6:15pm?", "2026-12-22T00:15:00Z"),
+        ("What did Sam say this afternoon at 18:15?", "2026-12-22T00:15:00Z"),
+        ("What did Sam say about last night at 10:30 this morning?", "2026-12-21T16:30:00Z"),
+        (
+            "What did Sam say about last night at 10:30 a.m. this morning?",
+            "2026-12-21T16:30:00Z"
+        ),
+        ("What did Sam say at 10:30 on last night's game?", "2026-12-21T16:30:00Z"),
+        ("What did Sam say earlier today at 9:30?", "2026-12-21T15:30:00Z"),
+        ("What did Sam say at 10:30? Last night's game was on too.", "2026-12-21T16:30:00Z"),
+        ("What did Sam say last night? At 10:30 we met.", "2026-12-21T16:30:00Z"),
+        ("What did Sam say yesterday morning at 11:30pm?", "2026-12-21T05:30:00Z"),
+    ])
+    func anHourAwayFromThePartOfTheDayStandsAlone(text: String, moment: String) {
+        let question = AskQuestion(text, now: utc("2026-12-22T02:00:00Z"), zone: chicago)
+        #expect(question.time?.since == utc(moment).addingTimeInterval(-3_600), "\(text)")
+        #expect(question.time?.until == utc(moment).addingTimeInterval(3_600), "\(text)")
+    }
+
+    @Test func aQuestionMarkAfterAShortenedHalfOfTheDayEndsTheSentence() throws {
+        for mark in ["?", "!"] {
+            let question = AskQuestion(
+                "What did Sam say at 6:30 p.m.\(mark) Last night's game was on too.",
+                now: utc("2026-12-22T02:00:00Z"),
+                zone: chicago
+            )
+            let time = try #require(question.time)
+            #expect(time.since >= utc("2026-12-21T06:00:00Z"), "\(mark)")
+        }
+    }
+
+    @Test func fromFourInTheMorningThisAfternoonAndTonightAreStillToCome() {
+        for (words, asked, since, until) in [
+            ("this afternoon", "10:00", "2026-12-21T18:00:00Z", "2026-12-21T23:00:00Z"),
+            ("this afternoon", "11:30", "2026-12-21T18:00:00Z", "2026-12-21T23:00:00Z"),
+            ("tonight", "10:00", "2026-12-21T23:00:00Z", "2026-12-22T06:00:00Z"),
+            ("tonight", "11:30", "2026-12-21T23:00:00Z", "2026-12-22T06:00:00Z"),
+        ] {
+            let question = AskQuestion(
+                "What did we plan for \(words)?",
+                now: utc("2026-12-21T\(asked):00Z"),
+                zone: chicago
+            )
+            #expect(question.time?.since == utc(since), "\(words)")
+            #expect(question.time?.until == utc(until), "\(words)")
+        }
+    }
+
+    @Test func aRecordFromLastNightAtTheNamedHourIsNotWeak() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.speech("2026-12-21T03:30:00Z", "The budget is approved.")
+        try day.speech("2026-12-21T15:30:00Z", "The budget sheet is still open.")
+        let reply = try await day.ask("What was said about the budget last night at 9:30?")
+        #expect(reply.times.first == "2026-12-21T03:30:00Z" && !reply.weak)
+        #expect(reply.results.first?["inAskedTime"] == .bool(true))
+        #expect(reply.results.last?["inAskedTime"] == .bool(false))
+    }
+
     @Test func aClockTimeKeepsAWeekScaleWindow() throws {
         let question = AskQuestion("What did we ship last week at 3pm?", now: now, zone: chicago)
         let time = try #require(question.time)
@@ -1766,7 +1978,12 @@ struct AskToolTests {
         #expect(open.times == ["2026-12-18T15:00:00Z", "2026-12-19T15:00:00Z"])
         #expect(!open.weak && open.results.first?["wording"] == "proposal")
         #expect(open.results.last?["weak"] == .bool(true))
-        #expect(open.note.contains("None of these results states a decision"))
+        #expect(open.results.last?["wording"] == "decision")
+        #expect(
+            open.note.contains("Every result that states a decision is marked weak")
+                && open.note.contains("do not confirm what was chosen")
+        )
+        #expect(!open.note.contains("None of these results states a decision"))
         #expect(!open.note.contains("key word"))
         try day.speech("2026-12-17T15:00:00Z", "we decided on the harbor ferry for the island trip")
         let settled = try await day.ask(question)
@@ -1774,6 +1991,29 @@ struct AskToolTests {
         #expect(settled.results.first?["wording"] == "decision" && !settled.weak)
         #expect(settled.results.last?["weak"] == .bool(true))
         #expect(settled.times.last == "2026-12-19T15:00:00Z")
+    }
+
+    @Test(arguments: [
+        ("We decided the budget is five thousand.", "decision", true),
+        ("We rejected the budget.", "declined", true),
+        ("We decided on the revised budget.", "correction", true),
+        ("Correction: the budget is five thousand.", "correction", true),
+        ("The budget was revised.", "correction", false),
+        ("Maybe raise the budget?", "proposal", false),
+        ("The budget is pending.", "undecided", false),
+    ])
+    func theDecisionWarningFitsTheLabelsShown(text: String, label: String, settled: Bool)
+        async throws
+    {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.speech("2026-12-20T15:00:00Z", text, speaker: nil)
+        let reply = try await day.ask("What did Priya decide about the budget?")
+        let top = try #require(reply.results.first)
+        #expect(top["wording"] == .string(label) && top["weak"] == .bool(true))
+        #expect(reply.note.contains("Every result that states a decision is marked") == settled)
+        #expect(reply.note.contains("None of these results states a decision") == !settled)
+        #expect(reply.note.contains("Items worded proposal or undecided show"))
     }
 
     @Test func meaningHitsBelowTheModelFloorNeverCountAsStrong() async throws {
