@@ -1,0 +1,29 @@
+name: Quiet drive
+
+on:
+  push:
+    branches: [test/quiet-drive]
+
+concurrency:
+  group: quiet-drive
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  drive:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [xcode-27, macos-26]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Ask about a program on a drive that is cut off
+        timeout-minutes: 6
+        run: scripts/quiet-drive.sh
