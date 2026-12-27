@@ -1,0 +1,30 @@
+name: Check after a delete
+
+on:
+  push:
+    branches: ['test/whole-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  proof:
+    if: github.repository == 'Recall-memory/recall-tests'
+    name: proof
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      PROOF_FOLDER: ${{ github.workspace }}/../proof
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: sw_vers && xcodebuild -version && sysctl -n hw.ncpu
+      - name: Check
+        timeout-minutes: 110
+        run: bash Tests/Proof/run.sh

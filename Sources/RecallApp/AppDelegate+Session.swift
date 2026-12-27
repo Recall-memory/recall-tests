@@ -67,7 +67,9 @@ extension AppDelegate {
     func doHousekeeping() {
         noteMenuBarItem()
         updateAppHides()
+        noteMissingSettings()
         stopIfDatabaseIsGone()
+        stopIfNothingCanBeSaved()
         if controller.state.hasEverSaved == false, let database = context?.database {
             Task { await controller.noticeFirstSave(in: database) }
         }
@@ -110,6 +112,9 @@ extension AppDelegate {
     }
 
     func updateAppHides() {
+        if !controller.state.settingsAreLost { keepSettingsMark() }
+        _ = appHideClock
+        guard !SettingsFileMark.settingsAreLost(in: dataDirectory) else { return }
         do {
             try appHideClock.check(dataDirectory: dataDirectory)
         } catch {

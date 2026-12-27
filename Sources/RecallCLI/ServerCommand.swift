@@ -180,7 +180,7 @@ enum ServerSetup {
         guard let database = opened else {
             return nil
         }
-        return RecallQueries(
+        let queries = RecallQueries(
             database: database,
             searcher: ServiceSearch.installed(
                 database: database,
@@ -191,5 +191,6 @@ enum ServerSetup {
             dataDirectory: dataDirectory,
             mediaFiles: LazyMediaFiles(dataDirectory: dataDirectory, keyStore: keyStore)
         )
+        return hidingFromClaude ? queries.followingClaudeFilter() : queries
     }
 }

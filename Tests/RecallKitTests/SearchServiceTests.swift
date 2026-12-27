@@ -1,6 +1,7 @@
 import Foundation
 import RecallCore
 import RecallEmbeddings
+import RecallTestSupport
 import Testing
 
 @testable import RecallKit
@@ -532,4 +533,36 @@ func searchReadsAgainWhenAPageIsEmptiedBeforeTheAnswer(mode: SearchMode) async t
 
     #expect(answer.items.map(\.text) == ["orchard harvest and a much longer page of notes"])
     #expect(rounds.next() == 3)
+}
+
+@Test(arguments: [SearchMode.hybrid, .meaning], [true, false])
+func searchJudgesWeakMatchesAfterRemovingVanishedResults(
+    mode: SearchMode,
+    keepWeakMatch: Bool
+) async throws {
+    let fixture = try MeaningFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    let query = "zxqvbn flurbleglorp"
+    let unrelated = "the dentist moved my appointment"
+    let vanishingText = keepWeakMatch ? query : unrelated
+    for index in 0..<SearchService.maximumReads {
+        try fixture.addMoment(vanishingText, minutes: Double(index))
+    }
+    if keepWeakMatch { try fixture.addMoment(unrelated, minutes: 60) }
+    let database = fixture.database
+    let engine = HashingEmbeddingEngine(modelID: EmbeddingModel.bgeSmallEnglish.id)
+    try await EmbeddingIndexer(database: database, engine: engine, battery: .never)
+        .indexAll(now: { MeaningFixture.start.addingTimeInterval(86_400) })
+    let rounds = Rounds()
+    var service = fixture.service(engine: engine)
+    service.beforeCheck = {
+        let start = MeaningFixture.start.addingTimeInterval(Double(rounds.next() - 1) * 60)
+        _ = try database.deleteRecords(from: start, to: start.addingTimeInterval(10))
+    }
+
+    let answer = try await service.search(SearchRequest(query: query, mode: mode))
+
+    #expect(rounds.next() == SearchService.maximumReads + 1)
+    #expect(answer.items.map(\.text) == (keepWeakMatch ? [unrelated] : []))
+    #expect(answer.note == (keepWeakMatch ? SearchService.weakMatchNote : nil))
 }

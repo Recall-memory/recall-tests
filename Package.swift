@@ -91,8 +91,16 @@ let package = Package(
                 "RecallAudio",
                 "RecallStorage",
                 "RecallKeychain",
+                "RecallDrive",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
+        ),
+        .executableTarget(
+            name: "ProofTest",
+            dependencies: ["RecallCore", "RecallStorage", "RecallKit", "RecallScreen"],
+            path: "Tests/Proof",
+            exclude: ["run.sh"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .executableTarget(
             name: "RecallApp",
@@ -127,7 +135,7 @@ let package = Package(
         .target(
             name: "RecallTestSupport",
             dependencies: [
-                "RecallKit", "RecallServer", "RecallStorage", "RecallEmbeddings",
+                "RecallCore", "RecallKit", "RecallServer", "RecallStorage", "RecallEmbeddings",
                 "RecallTestFolders",
             ],
             path: "Tests/RecallTestSupport"
@@ -163,14 +171,15 @@ let package = Package(
             name: "RecallAudioTests",
             dependencies: [
                 "RecallAudio", "RecallAudioEngine", "RecallCore", "RecallStorage",
-                "RecallTestFolders",
+                "RecallProcessTestSupport", "RecallTestFolders",
                 .product(name: "FluidAudio", package: "FluidAudio"),
             ]
         ),
         .testTarget(
             name: "RecallEmbeddingsTests",
             dependencies: [
-                "RecallEmbeddings", "RecallTestSupport", "RecallTestFolders",
+                "RecallEmbeddings", "RecallProcessTestSupport", "RecallTestSupport",
+                "RecallTestFolders",
                 .product(name: "Embeddings", package: "swift-embeddings"),
                 .product(name: "Safetensors", package: "swift-safetensors"),
             ]
