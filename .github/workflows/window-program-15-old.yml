@@ -1,0 +1,69 @@
+name: Window pictures from one older program
+
+on:
+  push:
+    branches: [test/window-program-15-old]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: window-program-15-old
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        run: swift build -c release --product RecallApp -Xswiftc -enable-testing
+      - name: Pack
+        shell: bash
+        run: |
+          from="$(swift build -c release --product RecallApp -Xswiftc -enable-testing --show-bin-path)"
+          mkdir -p "$RUNNER_TEMP/program"
+          cp "$from/RecallApp" "$RUNNER_TEMP/program/WindowPictures"
+          find "$from" -maxdepth 1 \( -name '*.framework' -o -name '*.bundle' -o -name '*.dylib' \) -exec cp -R {} "$RUNNER_TEMP/program/" \;
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/program.tgz" program
+          ls "$RUNNER_TEMP/program"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program
+          path: ${{ runner.temp }}/program.tgz
+          if-no-files-found: error
+          retention-days: 2
+  draw:
+    needs: build
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15, macos-26]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: program
+          path: ${{ runner.temp }}/got
+      - name: Draw the pictures
+        shell: bash
+        run: |
+          sw_vers
+          tar -C "$RUNNER_TEMP/got" -xzf "$RUNNER_TEMP/got/program.tgz"
+          area=com.apple.universalaccess
+          defaults write "$area" reduceTransparency -bool false || sudo -n defaults write "$HOME/Library/Preferences/$area" reduceTransparency -bool false || echo "Reduce Transparency can't be switched off here."
+          WINDOW_PICTURES="$RUNNER_TEMP/pictures" "$RUNNER_TEMP/got/program/WindowPictures"
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: older-pictures-${{ matrix.mac }}
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: warn
+          retention-days: 7
