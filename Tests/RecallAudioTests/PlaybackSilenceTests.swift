@@ -492,6 +492,27 @@ private func startedRig(
     #expect(callPieces(in: chunks) == 30)
 }
 
+@Test func aHelperOfAListedAppWithNoWindowDoesNotSilenceOtherApps() async throws {
+    let helper = ListedApp(processID: 50, bundleID: "com.apple.Passwords.MenuBarExtra")
+    let list = ExclusionList.defaults
+    #expect(
+        list.exclusionReason(bundleID: helper.bundleID, windowTitle: "", url: nil)
+            == .blockedApp(bundleID: helper.bundleID)
+    )
+    let rig = try await startedRig(
+        silence: AudioSilence(bundleIDs: list.bundleIDs),
+        watch: FakeOutputWatch([]),
+        alsoRunning: [helper]
+    )
+
+    rig.source.play([call.processID: callLevel], seconds: 3, from: rig.at(0))
+    await rig.survey(at: 3)
+
+    #expect(rig.input.statusNote() == nil)
+    #expect(rig.source.filters.last != .hearingNothing)
+    #expect(callPieces(in: await rig.finish()) == 30)
+}
+
 @Test func anExcludedAppWhoseAudioProcessIsNotItsOwnSilencesEverything() async throws {
     let shared = AudioProcess(
         objectID: 11,

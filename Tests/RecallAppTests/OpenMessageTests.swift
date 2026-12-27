@@ -77,6 +77,33 @@ struct OpenMessageTests {
         #expect(message.shown == 2)
     }
 
+    @Test func workGoesOnWhileRecallSaysThatNothingIsSaved() async {
+        let message = OpenMessage()
+        let stop = SavingStop(since: Date(timeIntervalSince1970: 1_800_000_000))
+        var texts: [String] = []
+        await stop.tell(
+            closing: "Still closing: Audio.",
+            details: "x",
+            askedFrom: place,
+            run: { alert in
+                texts.append(alert.informativeText)
+                #expect(!alert.window.preventsApplicationTerminationWhenModal)
+                return message.answer(alert)
+            }
+        )
+        #expect(message.othersWentOn == 1)
+        #expect(texts.first?.contains(SavingStop.advice) == true)
+        #expect(texts.first?.hasSuffix("Still closing: Audio.") == true)
+
+        await stop.tell(
+            details: "x",
+            askedFrom: place,
+            isWanted: { false },
+            run: message.answer
+        )
+        #expect(message.shown == 1)
+    }
+
     @Test func aMessageOpenedInsideATaskWouldHoldWorkUp() async {
         var ran = false
         Task { @MainActor in ran = true }

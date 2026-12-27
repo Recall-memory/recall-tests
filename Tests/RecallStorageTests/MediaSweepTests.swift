@@ -316,6 +316,68 @@ private func pendingAudio(_ fixture: SweepFixture) throws -> (media: URL, sideca
     #expect(try fixture.database.video.frames(from: .distantPast, to: .distantFuture).isEmpty)
 }
 
+@Test(arguments: [MediaKind.audio, .video])
+func aBackedUpRecordingCutShortKeepsItsEntry(kind: MediaKind) throws {
+    let fixture = try SweepFixture()
+    defer { try? FileManager.default.removeItem(at: fixture.folder) }
+    _ = try fixture.database.backupLine()
+    let path = try fixture.files.write(
+        Data(repeating: 4, count: 4_000),
+        kind: kind,
+        startedAt: fixture.now,
+        fileExtension: kind == .audio ? "m4a" : "mp4"
+    )
+    let file = fixture.folder.appendingPathComponent(path)
+    let size = try EncryptedFileStore.size(of: file)
+    if kind == .audio {
+        _ = try fixture.database.audioSegments.insert(
+            AudioSegment(
+                stream: .mic,
+                file: path,
+                startedAt: fixture.now,
+                endedAt: fixture.now,
+                bytes: size
+            )
+        )
+    } else {
+        _ = try fixture.database.insertVideo(
+            VideoSegment(
+                displayID: 1,
+                file: path,
+                startedAt: fixture.now,
+                endedAt: fixture.now.addingTimeInterval(5),
+                bytes: size,
+                width: 320,
+                height: 192
+            ),
+            frames: [PendingFrame(capturedAt: fixture.now, offsetMilliseconds: 0)]
+        )
+    }
+    _ = try fixture.sweep.run(now: fixture.now)
+    #expect(fixture.exists(file))
+    let handle = try FileHandle(forWritingTo: file)
+    try handle.truncate(atOffset: 64)
+    try handle.close()
+
+    let report = try fixture.sweep.run(now: fixture.now)
+
+    #expect(report.lost == 1 && report.errors.isEmpty)
+    #expect(MediaLossLog(dataDirectory: fixture.folder).entries().count == 1)
+    #expect(!fixture.exists(file))
+    #expect(try fixture.database.mediaFilePaths() == [path])
+    let frames = try fixture.database.video.frames(from: .distantPast, to: .distantFuture)
+    #expect(frames.count == (kind == .audio ? 0 : 1))
+    #expect(try fixture.sweep.run(now: fixture.now) == MediaSweepReport())
+    #expect(try fixture.database.mediaFilePaths() == [path])
+
+    try fixture.database.removeBackupTables()
+    let other = try fixture.mediaFile(withRow: true)
+    try FileHandle(forWritingTo: fixture.folder.appendingPathComponent(other))
+        .truncate(atOffset: 1)
+    #expect(try fixture.sweep.run(now: fixture.now).lost == 1)
+    #expect(try fixture.database.mediaFilePaths() == [path])
+}
+
 @Test func aPendingRowSavedByAnotherProcessMidRecoveryIsNotSavedTwice() throws {
     let fixture = try SweepFixture()
     defer { try? FileManager.default.removeItem(at: fixture.folder) }

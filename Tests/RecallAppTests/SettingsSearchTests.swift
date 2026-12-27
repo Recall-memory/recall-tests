@@ -98,6 +98,8 @@ struct SettingsSearchTests {
         ("update now", .updateNow), ("revoke", .remoteMCP), ("remote access", .remoteMCP),
         ("new mac", .connectDrive), ("recovery code", .connectDrive), ("back up now", .backUpNow),
         ("restore", .restoreHistory), ("privacy policy", .privacyPolicy),
+        ("color", .theme), ("glass", .theme), ("follow the day", .followTheDay),
+        ("clear", .dataFolder), ("dark mode", .theme),
     ])
     func everydayWordsFindTheSetting(_ words: String, _ item: SettingsItem) {
         #expect(SettingsItem.matching(words, in: SettingsItem.all).first == item)
