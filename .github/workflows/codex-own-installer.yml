@@ -1,0 +1,25 @@
+name: Codex from its own installer
+
+on:
+  push:
+    branches: [test/codex-own-installer]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-own-installer
+  cancel-in-progress: false
+
+jobs:
+  connect:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers
+      - name: Install, connect and look
+        run: bash scripts/codex-own-installer.sh
