@@ -3,6 +3,7 @@ import Foundation
 import RecallCore
 import RecallKit
 import RecallStorage
+import RecallTestSupport
 import Testing
 
 @testable import RecallServer
@@ -134,6 +135,15 @@ struct MCPVisualEvidenceTests {
                         at: start.addingTimeInterval(-1),
                         until: start.addingTimeInterval(9),
                         title: "Canvas - Private Browsing"
+                    )
+                ]
+            },
+            SourceCase(name: "password helper", expected: .protected) { start in
+                [
+                    VisualFixture.moment(
+                        at: start.addingTimeInterval(-1),
+                        until: start.addingTimeInterval(9),
+                        bundleID: "com.apple.Passwords.MenuBarExtra"
                     )
                 ]
             },

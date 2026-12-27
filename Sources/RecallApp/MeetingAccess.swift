@@ -1,6 +1,7 @@
 import Foundation
 import RecallAudio
 import RecallCore
+import RecallKit
 import RecallStorage
 
 nonisolated struct MeetingAccess: Sendable {
@@ -31,7 +32,9 @@ nonisolated struct MeetingAccess: Sendable {
 
 extension MeetingAccess {
     nonisolated init?(_ context: CaptureContext) {
-        guard let hidden = try? TimelineLocalScreen.hidden(in: context) else { return nil }
+        guard let hidden = try? CallHideRules.shared.filter(in: context.dataDirectory) else {
+            return nil
+        }
         self.init(exclusions: context.exclusions.current, hidden: hidden)
     }
 

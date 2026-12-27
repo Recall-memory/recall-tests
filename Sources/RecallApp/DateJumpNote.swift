@@ -21,7 +21,9 @@ struct DateJumpNote: View {
                 Label {
                     Text(Self.title).fontWeight(.semibold)
                 } icon: {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(
+                        ThemeInk(role: .warning)
+                    )
                 }
                 Text(Self.reason(jump, today: Date()))
                 Text(Self.choice(old, isHeld: isHeld, couldNotCount: couldNotCount))

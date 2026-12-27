@@ -684,3 +684,40 @@ func aPageWhoseReadWasDroppedFollowsTheReason(paused: Bool) throws {
     #expect(!report.records.mayHaveKeptOpenPage)
     #expect(try rig.texts() == ["walnut recipe", "walrus diary entry"])
 }
+
+private let value64 = String(repeating: "Zq8vN3pL", count: 8)
+
+@Test(arguments: [
+    ("password=[REDACTED:password]", "password=hunter2"),
+    ("password: [REDACTED:password], port 22", "password: \(value64), port 22"),
+    ("pwd=[REDACTED:password] region", "pwd=\"\(value64)\(value64)\(value64)\" region"),
+    ("Password: [REDACTED:password]", "Password: at least 8 characters with a number"),
+])
+func anEarlierCopyWithThePasswordMaskFromBeforeStillGoes(saved: String, shown: String) throws {
+    let rig = try DeleteRig()
+    defer { rig.cleanUp() }
+    let rows = "\nregion: eu\nsize: 3\ncolor: blue"
+    try rig.show("walnut recipe", title: "Recipe", at: -2_400)
+    try rig.show(saved + rows, title: "Settings", at: -2_000)
+    try rig.show(shown + rows + "\ntheme: dark", title: "Settings", at: -1_200)
+    try rig.keepReading(until: now - 100)
+
+    _ = try rig.deleter.deleteLast(minutes: 15, now: now)
+
+    #expect(try rig.texts() == ["walnut recipe"])
+}
+
+@Test func everythingSavedInTheChosenTimeGoesWhateverItsPasswordMask() throws {
+    let rig = try DeleteRig()
+    defer { rig.cleanUp() }
+    let rows = "\nregion: eu\nsize: 3\ncolor: blue"
+    try rig.show("walnut recipe", title: "Recipe", at: -2_000)
+    try rig.show("password=[REDACTED:password]\(value64)" + rows, title: "Settings", at: -800)
+    try rig.show("password=\(value64)\(value64)" + rows, title: "Settings", at: -400)
+    #expect(try rig.texts().count == 3)
+    try rig.show("violet garden", title: "Garden", at: -200)
+
+    _ = try rig.deleter.deleteLast(minutes: 15, now: now)
+
+    #expect(try rig.texts().allSatisfy { !$0.contains("region: eu") && $0 != "violet garden" })
+}

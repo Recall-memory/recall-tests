@@ -136,13 +136,20 @@ import Testing
 
 @Test func hidingSaysWhichScreensItCoversBeforeYouChoose() {
     #expect(AppHideDuration.groups.flatMap(\.choices) == AppHideDuration.allCases)
-    #expect(AppHideDuration.groups.map(\.title) == ["New screens only", "Old and new screens"])
+    #expect(AppHideDuration.groups.map(\.title) == ["New screens", "Old and new screens"])
     #expect(AppHideDuration.groups.last?.choices == [.always])
     let note = FrontApp.hiddenAppsNote
     for part in [
         "next request", "recall search, recall context and the full-token API",
         "Recall still records", "AI apps can still read all audio transcripts",
-        "only screens recorded during that time", "stay hidden for good", "midnight",
+        "hides screens recorded during that time or in the 3 seconds before",
+        "what it showed earlier can be hidden too",
+        "its later text can stay hidden for good too",
+        "for example when the page changes, you come back to it or Recall restarts",
+        "AI apps may still find words that were on screen as you chose",
+        "words from the end of that time, usually the last few seconds",
+        "Recall can save the same text again", "AI apps can then find it",
+        "those stay hidden for good", "midnight",
         "shorten or remove Always",
     ] {
         #expect(note.contains(part), "\(part)")
