@@ -1,6 +1,7 @@
 public enum RecentDuration {
     public static let minutesPerDay = 24 * 60
     public static let maximumMinutes = 7 * minutesPerDay
+    public static let menuChoices = [5, 15, 60, minutesPerDay]
 
     public static func minutes(from text: String) -> Int? {
         let number = text.dropLast()

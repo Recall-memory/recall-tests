@@ -21,8 +21,11 @@ extension AppDelegate {
             shortestUpdateGap: 30
         )
         let gate = awayGate
+        let early = gate.early
         let exclusions = context.exclusions
-        let isAway: @Sendable () -> Bool = { gate.isAway || exclusions.isChanging }
+        let isAway: @Sendable () -> Bool = {
+            gate.isAway || early?.isClosed == true || exclusions.isChanging
+        }
         let pause = SavedPause(control: controller.control)
         let isPaused: @Sendable () -> Bool = { pause.isPaused }
         let isHeld: @Sendable () -> Bool = { pause.isPaused || exclusions.isChanging }
@@ -42,7 +45,8 @@ extension AppDelegate {
             context: context,
             screenText: screenText,
             isAway: { isAway() || pause.isPaused },
-            audioAway: { gate.stopsAudio || pause.isPaused },
+            audioAway: { gate.audioCheck() || pause.isPaused },
+            refusesSound: { early?.refuses($0) == true },
             audioEpoch: { gate.audioEpoch },
             savedControl: { [control = controller.control] in
                 control.currentOrPaused()
@@ -71,7 +75,7 @@ extension AppDelegate {
         }
         let ownWindows = OwnWindowRecorder(
             context: context,
-            isAway: { gate.isAway },
+            isAway: { gate.isAway || early?.isAsleep == true },
             isPaused: isHeld,
             changes: pause.changes
         )

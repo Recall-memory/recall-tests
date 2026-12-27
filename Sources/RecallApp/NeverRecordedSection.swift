@@ -14,10 +14,21 @@ struct NeverRecordedSection: View {
         "Changes count from now on. What’s already saved stays, and connected AI apps can still read it. To keep an app’s saved screens from them, choose Always for it in Hidden from AI. Your microphone can still hear sound from these apps through the speakers. Recall can miss a website if it can’t read the browser’s address."
 
     static let missing =
-        "The settings file, config.json, is missing from the data folder. Your list still counts until you quit Recall. Put the file back to keep it. Without the file, Recall starts with only its own list the next time you open it."
+        "The settings file, config.json, is missing from the data folder. Your settings still count until you quit Recall, but you can’t change them and AI apps get no answers. Put the file back before you quit Recall. An older copy may miss your latest choices, and AI apps follow it at once. So first close your AI apps and any apps and websites you excluded. Then check Never Recorded, Hidden from AI and any limits you set by hand. If you hid an app for a set time after that copy was made, choose Always for it. Without the file, Recall doesn’t record the next time you open it."
 
-    static func unreadable(isMissing: Bool) -> String {
-        isMissing ? missing : "Check config.json in the data folder."
+    static func unreadable(isMissing: Bool, isRunning: Bool, state: MenuState) -> String {
+        guard isMissing else { return "Check config.json in the data folder." }
+        if isRunning { return missing }
+        if state.databaseLost { return MenuState.databaseChanged }
+        return state.settingsAreLost ? LostSettings.message : LostSettings.advice
+    }
+
+    static func unreadable(_ model: SettingsModel) -> String {
+        unreadable(
+            isMissing: model.settingsFileIsMissing,
+            isRunning: model.exclusionsInUse() != nil,
+            state: model.state
+        )
     }
 
     var body: some View {
@@ -25,7 +36,7 @@ struct NeverRecordedSection: View {
             Section("Apps") {
                 rows(entries.filter(\.isApp), empty: "No apps added")
                 add(entries).marked(.excludedApps, model.mark)
-                if let appProblem { Text(appProblem).foregroundStyle(.secondary) }
+                if let appProblem { Text(appProblem).foregroundStyle(.quiet) }
             }
             Section {
                 rows(entries.filter { !$0.isApp }, empty: "No websites added")
@@ -38,7 +49,7 @@ struct NeverRecordedSection: View {
                         .accessibilityLabel("Add website")
                 }
                 .marked(.excludedSites, model.mark)
-                if let problem { Text(problem).foregroundStyle(.secondary) }
+                if let problem { Text(problem).foregroundStyle(.quiet) }
             } header: {
                 Text("Websites")
             } footer: {
@@ -47,7 +58,7 @@ struct NeverRecordedSection: View {
             Section {
                 DisclosureGroup("Left out by Recall") {
                     Text("Password apps, banks and similar websites. They can’t be removed.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.quiet)
                     ForEach(ExclusionList.builtInApps, id: \.self) { Text(verbatim: $0) }
                     ForEach(ExclusionList.defaults.hosts, id: \.self) { Text(verbatim: $0) }
                 }
@@ -58,14 +69,14 @@ struct NeverRecordedSection: View {
                     Button("Try Again") { model.refresh() }
                 } label: {
                     Text("Couldn’t read the list")
-                    Text(Self.unreadable(isMissing: model.settingsFileIsMissing))
+                    Text(Self.unreadable(model))
                 }
             }
         }
     }
 
     @ViewBuilder private func rows(_ entries: [ExclusionEntry], empty: String) -> some View {
-        if entries.isEmpty { Text(empty).foregroundStyle(.secondary) }
+        if entries.isEmpty { Text(empty).foregroundStyle(.quiet) }
         ForEach(Self.unique(entries), id: \.self) { row($0, among: entries) }
     }
 
@@ -80,7 +91,7 @@ struct NeverRecordedSection: View {
                 Text(verbatim: entry.name)
                 if let note = entry.note(inUse: model.exclusionsInUse()) {
                     Text(note)
-                        .font(.subheadline).foregroundStyle(.secondary)
+                        .font(.subheadline).foregroundStyle(.quiet)
                 }
             }
             .help(entry.text)
@@ -119,6 +130,7 @@ struct NeverRecordedSection: View {
                 choosing = true
             }
         }
+        .modifier(ThemeControl())
         .fixedSize()
         .accessibilityIdentifier("recall.settings.never.add")
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.application]) { result in
@@ -194,9 +206,13 @@ extension ExclusionEntry {
             case .site(let host): rest.hosts.append(host)
             }
         }
-        return isCovered(by: rest)
-            ? "Another entry in your list still leaves it out."
-            : "From now on, Recall records it like anything else."
+        if isCovered(by: rest) { return "Another entry in your list still leaves it out." }
+        if case .app(let id) = self,
+            ExclusionList.defaults.exclusionReason(bundleID: id, windowTitle: "", url: nil) != nil
+        {
+            return "Recall’s own list still leaves out its text and video."
+        }
+        return "From now on, Recall records it like anything else."
     }
 
     func note(inUse list: ExclusionList?) -> String? {

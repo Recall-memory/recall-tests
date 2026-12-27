@@ -115,6 +115,24 @@ extension RecallQueries {
         byteLimit: Int = currentByteLimit,
         warning: String?
     ) throws -> String {
+        try underCurrentRules {
+            try $0.builtContext(
+                minutes: minutes,
+                until: until,
+                projectNames: projectNames,
+                byteLimit: byteLimit,
+                warning: warning
+            )
+        }
+    }
+
+    private func builtContext(
+        minutes: Int,
+        until: Date,
+        projectNames: [String],
+        byteLimit: Int,
+        warning: String?
+    ) throws -> String {
         let since = until.addingTimeInterval(TimeInterval(-60 * minutes))
         let sessionStart = until.addingTimeInterval(TimeInterval(-3_600 * Self.sessionHours))
         let readingStart = until.addingTimeInterval(TimeInterval(-86_400 * Self.readingDays))
@@ -438,6 +456,10 @@ extension RecallQueries {
             + "\(clock.string(from: span.end)), \(minutes) min\(people)"
     }
 
+    static func nothingToList(minutes: Int) -> String {
+        "Nothing to list from the last \(minutes) minutes."
+    }
+
     static func currentContext(
         minutes: Int,
         visits: [WindowVisit],
@@ -522,7 +544,7 @@ extension RecallQueries {
             top += sessionNote + projectLines(includedProject, windows: projectWindows)
             top += [lastCall].compactMap { $0 } + readingByEvidence[evidence]
             guard !all.isEmpty else {
-                return (top + ["Nothing was recorded in the last \(minutes) minutes."])
+                return (top + [nothingToList(minutes: minutes)])
                     .joined(separator: "\n")
             }
             let header =
@@ -572,7 +594,7 @@ extension RecallQueries {
             compact.append("Researching: " + DayRecap.oneLine(topic.label))
         }
         if all.isEmpty {
-            compact.append("Nothing was recorded in the last \(minutes) minutes.")
+            compact.append(nothingToList(minutes: minutes))
         } else {
             let recent = pages.filter { $0 != currentPage }.prefix(2) + queries.prefix(1)
             if !recent.isEmpty {

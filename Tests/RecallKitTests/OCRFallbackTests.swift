@@ -3,7 +3,7 @@ import Foundation
 import RecallCore
 @testable import RecallKit
 @testable import RecallScreen
-import RecallStorage
+@testable import RecallStorage
 import Testing
 
 private let place = WindowPlace(
@@ -1183,4 +1183,65 @@ func browserDirectMatchingAddressKeepsDocumentEligibility(label: String) {
             "OCR: 0 reads, no eligible window yet", "Verification browser walk=1 eligible=1",
         ]
     )
+}
+
+@Test func wordsReadBeforeALockAreNotSavedAfterItWhenTheDatabaseWasBusy() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-ocr-tests-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let keys = InMemoryKeyStore()
+    let database = try RecallDatabase.open(in: folder, keyStore: keys)
+    let other = try RecallDatabase(
+        databaseURL: folder.appendingPathComponent(RecallDatabase.fileName),
+        keyStore: keys
+    )
+    database.database.setBusyTimeout(milliseconds: 0)
+    let rig = Rig(holdsJobs: true)
+    let provider = FakeSnapshotProvider(Array(repeating: snapshot(), count: 7))
+    let pipeline = CapturePipeline(
+        provider: provider,
+        store: database.moments,
+        exclusions: .defaults,
+        ocr: rig.ocr,
+        shortestUpdateGap: 30
+    )
+    let locked = Flag()
+    pipeline.isAway = { locked.value }
+
+    rig.pixels.show(shade(0.5), at: 50)
+    try pipeline.captureOnce()
+    rig.jobs.runAll()
+    rig.clock.set(102)
+    try pipeline.captureOnce()
+    rig.clock.set(106)
+    rig.pixels.show(shade(0.2), at: 105)
+    rig.recognizer.respond(with: "Quarterly plan for the garden club on Monday")
+    try pipeline.captureOnce()
+    rig.jobs.runAll()
+    rig.clock.set(108)
+    #expect(try pipeline.captureOnce() == .held)
+    rig.clock.set(112)
+    rig.pixels.show(shade(0.8), at: 111)
+    rig.recognizer.respond(with: "Quarterly plan for the garden club on Monday lantern")
+    #expect(try pipeline.captureOnce() == .held)
+    rig.jobs.runAll()
+    #expect(rig.recognizer.calls == 3)
+
+    locked.set(true)
+    rig.clock.set(113)
+    let forgotten = provider.forgetCount
+    try other.database.execute("BEGIN IMMEDIATE")
+    var refused: (any Error)?
+    do { try pipeline.captureOnce() } catch { refused = error }
+    try other.database.execute("COMMIT")
+    #expect(refused.map(BusyRetry.isBusy) == true)
+    #expect(provider.forgetCount > forgotten)
+
+    locked.set(false)
+    rig.clock.set(200)
+    try pipeline.captureOnce()
+    try pipeline.finishHeld()
+
+    #expect(try database.moments.search("lantern").isEmpty)
+    #expect(try database.moments.search("Monday").count == 1)
 }

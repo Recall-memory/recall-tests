@@ -51,7 +51,11 @@ func aSwitchChangeThatWasNotSavedGetsNoRepairSteps(reason: String) throws {
     let advice = ProblemAlert.advice(for: error)
     #expect(advice.contains("couldn’t save that change"))
     #expect(advice.contains("Try again"))
-    #expect(advice.contains("Unless it says “Pause Not Saved”, quit Recall"))
+    #expect(
+        advice.contains(
+            "Unless it says “Pause Not Saved”, “Settings Missing…” or “Settings File Missing…”, quit Recall"
+        )
+    )
     #expect(UnsavedPause.notice.hasPrefix("Pause Not Saved"))
     #expect(!advice.contains("process"))
     #expect(!advice.contains("/made/up"))
@@ -122,6 +126,8 @@ func aSwitchChangeThatWasNotSavedGetsNoRepairSteps(reason: String) throws {
     #expect(!message.contains("Code="))
     #expect(message.contains("A backup may still hold what you deleted."))
     #expect(message.contains("Some files could not be removed."))
+    #expect(message.contains("Recall usually tries again by itself."))
+    #expect(message.contains("See “Delete recent history” in Recall’s README"))
     #expect(!message.contains("Google Drive"))
     #expect(report.errorDetails == records.backupErrors + report.fileErrors)
     #expect(report.summary.contains("Code=1"))
@@ -163,6 +169,7 @@ func aSwitchChangeThatWasNotSavedGetsNoRepairSteps(reason: String) throws {
     #expect(onlyDrive.contains("Google Drive"))
     #expect(onlyDrive.contains("may still be there"))
     #expect(!onlyDrive.contains("Some files could not be removed."))
+    #expect(!onlyDrive.contains("tries again by itself"))
     drive.fileErrors.append("clip.wav: Code=4")
     let both = DeleteDialogs.problemMessage(drive)
     #expect(both.contains("Some files could not be removed."))
