@@ -35,7 +35,7 @@ struct MatchedText: View, Equatable {
     }
 
     private func styled(_ text: AttributedString) -> some View {
-        Text(text)
+        ThemedText(text: text)
             .lineSpacing(4)
             .frame(maxWidth: .infinity, alignment: .leading)
     }

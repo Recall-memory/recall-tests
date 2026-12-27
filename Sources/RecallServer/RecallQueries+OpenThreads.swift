@@ -8,6 +8,10 @@ extension RecallQueries {
     static let openThreadMaxSpan: TimeInterval = 14_400
 
     public func openThreads(_ parameters: QueryParameters) throws -> String {
+        try underCurrentRules { try $0.builtOpenThreads(parameters) }
+    }
+
+    private func builtOpenThreads(_ parameters: QueryParameters) throws -> String {
         try parameters.requireOnly(["since", "until"])
         let range = try parameters.timeRange(defaultSpan: Self.openThreadSpan)
         guard range.until.timeIntervalSince(range.since) <= Self.openThreadMaxSpan else {

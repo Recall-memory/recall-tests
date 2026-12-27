@@ -150,8 +150,8 @@ private func frameIDs(_ json: [String: Any]?) throws -> [Int64] {
         let (status, _) = try await test.get("/v1/frames")
         #expect(status == 500)
         try FileManager.default.removeItem(at: config)
-        let (_, retained) = try await test.get("/v1/frames")
-        #expect(try frameIDs(retained) == [ids[1]])
+        let (refused, _) = try await test.get("/v1/frames")
+        #expect(refused == 500)
     }
     try Data("{".utf8).write(to: config, options: .atomic)
     let (pauseStatus, _) = try await test.send(
@@ -244,10 +244,10 @@ private func frameIDs(_ json: [String: Any]?) throws -> [Int64] {
             #expect(message.contains("Cannot read the sharing settings."))
             #expect(!message.contains("Budget sheet"))
             try FileManager.default.removeItem(at: config)
-            let retained = await mcp.handle(Data(call.utf8))
-            let note = String(decoding: try #require(retained), as: UTF8.self)
-            #expect(note.contains("Groceries"))
-            #expect(!note.contains("Budget sheet"))
+            let refused = await mcp.handle(Data(call.utf8))
+            let note = String(decoding: try #require(refused), as: UTF8.self)
+            #expect(note.contains("settings file is missing"))
+            #expect(!note.contains("Groceries") && !note.contains("Budget sheet"))
         }
     }
 }
@@ -293,28 +293,25 @@ private func frameIDs(_ json: [String: Any]?) throws -> [Int64] {
     #expect(!text.contains("Groceries"))
 }
 
-@Test func repeatedContextCopiesKeepTheirLastFilterWhenSettingsDisappear() async throws {
+@Test func repeatedContextCopiesStopWhenSettingsDisappear() async throws {
     let test = try await TestServer.start()
     defer { test.stop() }
     let sharing = ClaudeSharing()
     let config = test.folder.appendingPathComponent(UserSettings.fileName)
     try Data(#"{"claudeHiddenBundleIDs":["com.apple.Safari"]}"#.utf8)
         .write(to: config, options: .atomic)
-    for _ in 0..<2 {
-        let queries = RecallQueries(
-            database: test.database,
-            searcher: test.queries.searcher,
-            control: test.queries.recordingControl,
-            dataDirectory: test.folder
-        )
-        let filtered = try queries.refreshingClaudeFilter(using: sharing)
-        let note = try filtered.currentContext(QueryParameters([:]))
-        #expect(!note.contains("Budget sheet"))
-        #expect(note.contains("Groceries"))
-        if FileManager.default.fileExists(atPath: config.path) {
-            try FileManager.default.removeItem(at: config)
-        }
-    }
+    let queries = RecallQueries(
+        database: test.database,
+        searcher: test.queries.searcher,
+        control: test.queries.recordingControl,
+        dataDirectory: test.folder
+    )
+    let filtered = try queries.refreshingClaudeFilter(using: sharing)
+    let note = try filtered.currentContext(QueryParameters([:]))
+    #expect(!note.contains("Budget sheet"))
+    #expect(note.contains("Groceries"))
+    try FileManager.default.removeItem(at: config)
+    #expect(throws: APIError.self) { try queries.refreshingClaudeFilter(using: sharing) }
 }
 
 @Test func aReaderWithoutSettingsKeepsItsRulesAndHidesRecallWindows() async throws {
@@ -455,5 +452,8 @@ func timedHideReloadsAllExistingReaders(removedEarly: Bool) async throws {
     try FileManager.default.removeItem(
         at: test.folder.appendingPathComponent(UserSettings.fileName)
     )
-    try await verify(true)
+    #expect(try await test.get("/v1/frames").0 == 500)
+    #expect(throws: APIError.self) { try standalone.refreshingClaudeFilter(using: sharing) }
+    let refused = String(decoding: try #require(await mcp.handle(call)), as: UTF8.self)
+    #expect(refused.contains("settings file is missing"))
 }
