@@ -586,9 +586,45 @@ func stepPanel() {
     }
     event("good", "COUNT of \(rounds): came \(came), stayed \(stayed), vanished \(vanished), back after Allow again \(back)")
 }
+func helperButton(_ yes: (String) -> Bool) -> AXUIElement? {
+    recallPid().flatMap { p in collect(windows(p).filter { words($0).contains("Recall permission help") }) { role($0) == "AXButton" && words($0).contains(where: yes) }.first }
+}
+func stepReturn() {
+    var closed = 0, back = 0
+    for n in 1...6 {
+        let leaves = n % 2 == 0
+        event("step", "Close the panel, \(leaves ? "close System Settings too, " : "")then press Allow again, round \(n)")
+        closeSettings(); show(welcome()); spin(1)
+        guard openPanel() else { event("miss", "Round \(n): the panel never came"); say("NEVER \(n): " + everything()); picture("return-never-\(n)"); continue }
+        spin(2)
+        guard let x = helperButton({ $0 == "Close" }) else { event("miss", "Round \(n): no close button on the panel"); continue }
+        press(x)
+        guard wait(4, { helper() == nil }) else { event("miss", "Round \(n): the panel didn't close"); continue }
+        closed += 1; spin(3)
+        if helper() != nil { event("note", "Round \(n): the panel came back by itself") }
+        if leaves { closeSettings() }
+        show(welcome()); spin(1)
+        let came = openPanel(), stays = came && !wait(6) { helper() == nil }
+        if stays { back += 1 } else { say("NOT BACK \(n): " + everything()) }
+        event(stays ? "good" : "miss", "Round \(n): Allow again, panel came \(came), stayed \(stays)"); picture("return-\(n)")
+    }
+    event("good", "COUNT closed \(closed), back after Allow again \(back)")
+}
+func stepPlus() {
+    event("step", "The way with +")
+    closeSettings(); show(welcome()); spin(1)
+    guard openPanel() else { event("miss", "The panel never came"); return }
+    spin(2)
+    if let help = helperButton({ $0.hasPrefix("Can") && $0.hasSuffix("drag it?") }) { press(help); spin(2); picture("plus-steps"); if let p = recallPid() { tree(p, "plus steps") } } else { event("miss", "The panel has no button for the + way") }
+    guard let s = settingsPane(), let plus = collect(windows(s.pid), { role($0) == "AXButton" && words($0).contains("Add") }).first else { event("miss", "No + in System Settings"); return }
+    press(plus); spin(4); picture("plus-pressed"); say("PLUS " + everything())
+    if let now = settingsPane() { tree(now.pid, "plus pressed") }
+    if passwordPid() != nil { event("note", "+ asks for the Mac's password first, nobody types one here"); leavePassword() } else { event("note", "+ asks for no password first") }
+    spin(2); picture("plus-after")
+}
 glide(CGPoint(x: 660, y: 540), 0.3); spin(1)
 let plans: [String: [() -> Void]] = [
-    "panel": [stepAccessibility, stepPanel], "web": [stepWeb], "install": [stepInstall], "open": [stepOpen, stepWelcome, stepPaused],
+    "panel": [stepAccessibility, stepPanel], "return": [stepAccessibility, stepReturn, stepPlus], "web": [stepWeb], "install": [stepInstall], "open": [stepOpen, stepWelcome, stepPaused],
     "allow": [stepAccessibility, stepScreen, stepMicrophone, stepRest], "start": [stepStart],
     "find": [stepNote, stepSearch, stepMenu], "again": [stepAgain],
 ]

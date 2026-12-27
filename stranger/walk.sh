@@ -64,6 +64,6 @@ spctl -a -t exec -v "$app" 2>&1 | clean | tee -a "$log"; spctl -a -t exec "$app"
 xattr -p com.apple.quarantine "$app" > /dev/null 2>&1 && say "APP MARKED AS DOWNLOADED" || fault "the app isn't marked as downloaded, so macOS won't ask"
 say "== 4 FIRST START"; drive open 240; status "before start"
 python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("paused") is True else 1)' "$history/control.json" 2>/dev/null && say "PAUSED at first start" || fault "not clearly paused at first start"
-say "== 5 THE PANEL"; drive panel 1300; status "after the panel"
+say "== 5 THE PANEL"; drive return 900; status "after the panel"
 say "RESULT macOS $(sw_vers -productVersion), Recall $want: $bad faults"
 [ "$bad" = 0 ]

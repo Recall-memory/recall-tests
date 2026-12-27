@@ -14,12 +14,12 @@ concurrency:
 jobs:
   walk:
     if: github.repository == 'Recall-memory/recall-tests'
-    runs-on: macos-15
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        mac: [macos-15, macos-26]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: panel-${{ matrix.part }}
+          name: panel-${{ matrix.mac }}
           path: ${{ runner.temp }}/walk
           if-no-files-found: warn
           retention-days: 3
