@@ -1,0 +1,41 @@
+name: Capture behavior
+
+on:
+  push:
+    branches: [test/capture-behavior]
+
+concurrency:
+  group: capture-behavior
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 70
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Filter names
+        timeout-minutes: 19
+        run: scripts/filter-names.sh
+
+      - name: Picture timing
+        if: always()
+        timeout-minutes: 20
+        run: scripts/picture-timing.sh
+
+      - name: Window filter
+        if: always()
+        timeout-minutes: 28
+        run: scripts/window-filter.sh
