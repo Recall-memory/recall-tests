@@ -46,7 +46,7 @@ extension StreamWorker {
         guard let relabeler, generation == stretchGeneration else { return }
         do {
             let records = try relabeler.records(for: finished)
-            let turns = try await relabeler.turns(for: finished, naming: records)
+            let turns = try await relabeler.turns(for: finished)
             guard generation == stretchGeneration else { return }
             let result = try relabeler.apply(
                 records,

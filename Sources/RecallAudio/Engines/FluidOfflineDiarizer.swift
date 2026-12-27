@@ -24,23 +24,6 @@ public actor FluidOfflineDiarizer: Diarizer {
         _ = try await loadedManager()
     }
 
-    public func downloadIfMissing() async throws {
-        guard !Self.isDownloaded(in: DiarizerModels.defaultModelsDirectory()) else { return }
-        _ = try await loadedManager()
-        manager = nil
-    }
-
-    static func isDownloaded(in folder: URL) -> Bool {
-        let files = FileManager.default
-        return ModelNames.OfflineDiarizer.requiredModels.allSatisfy { name in
-            let model = folder.appendingPathComponent(name)
-            guard name.hasSuffix(".mlmodelc") else { return files.fileExists(atPath: model.path) }
-            let inside = (try? files.subpathsOfDirectory(atPath: model.path)) ?? []
-            return inside.contains("coremldata.bin")
-                && !inside.contains { $0.hasSuffix(".partial") }
-        }
-    }
-
     public func speakerTurns(samples: [Float]) async throws -> [SpeakerTurn] {
         let manager = try await loadedManager()
         self.manager = nil

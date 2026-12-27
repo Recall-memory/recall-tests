@@ -115,8 +115,6 @@ struct ServerCommand: ParsableCommand {
 }
 
 enum ServerSetup {
-    static let modelQuietLimit: Duration = .seconds(5 * 60)
-
     static func port(_ flag: Int?, config: RecallConfig) throws -> Int {
         let chosen = flag ?? config.server.resolvedPort
         guard ServerSettings.portRange.contains(chosen) else {
@@ -182,11 +180,7 @@ enum ServerSetup {
         }
         return RecallQueries(
             database: database,
-            searcher: ServiceSearch.installed(
-                database: database,
-                dataDirectory: dataDirectory,
-                quietLimit: modelQuietLimit
-            ),
+            searcher: ServiceSearch.installed(database: database, dataDirectory: dataDirectory),
             control: RecordingControl(dataDirectory: dataDirectory),
             dataDirectory: dataDirectory,
             mediaFiles: LazyMediaFiles(dataDirectory: dataDirectory, keyStore: keyStore)

@@ -32,6 +32,7 @@ struct MenuState: Equatable {
     var lastTick: TickResult?
     var openFailure: String?
     private(set) var databaseLost = false
+    var savingStopped: SavingStop?
     var initialPauseUnconfirmed = false
     var isDatabaseOpen = false
     var backupRemovalPending = false
@@ -222,6 +223,10 @@ struct MenuState: Equatable {
         if let openFailure {
             return .error(openFailure)
         }
+        if let savingStopped {
+            let lines = [savingStopped.message, closingLine].compactMap { $0 }
+            return .error(lines.joined(separator: " "))
+        }
         if let upgrade, !isDatabaseOpen {
             return .upgrading(upgrade)
         }
@@ -255,12 +260,17 @@ struct MenuState: Equatable {
         case .away: "Paused while the screen is locked"
         case .needsPermission: "Needs Accessibility permission"
         case .upgrading(let progress): progress.line
+        case .error(let message) where isSavingStopped: message
         case .error(let message): "Error: \(detailedError(message))"
         }
     }
 
     var closingNote: String? {
-        guard control.paused, !stillClosing.isEmpty else { return nil }
+        control.paused ? closingLine : nil
+    }
+
+    var closingLine: String? {
+        guard !stillClosing.isEmpty else { return nil }
         let names = stillClosing.map { $0 == "Audio" ? "Sound recording" : $0 }
         return "Still closing: \(names.joined(separator: ", ")). Nothing new is saved."
     }
@@ -287,6 +297,7 @@ struct MenuState: Equatable {
     mutating func historyRestored() {
         databaseLost = false
         openFailure = nil
+        savingStopped = nil
         initialPauseUnconfirmed = false
     }
 

@@ -24,7 +24,7 @@ private struct CrashingWorker {
               case "$line" in
                 *\(crashMarker)*) kill -KILL $$ ;;
                 *'"text"'*) echo '{"vector":[0.6,0.8]}' ;;
-                *) echo '{"ready":true,"model":"crashing-worker"}' ;;
+                *) echo '{"ready":true}' ;;
               esac
             done
             """

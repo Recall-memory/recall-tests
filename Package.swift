@@ -104,6 +104,14 @@ let package = Package(
         ),
 
         .executableTarget(
+            name: "WholeTest",
+            dependencies: ["RecallCore", "RecallStorage", "RecallKit", "RecallDrive"],
+            path: "Tests/WholeTest",
+            exclude: ["shim.c.txt", "part.sh", "full-disk-images.sh"],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+
+        .executableTarget(
             name: "RecallTestHelper",
             dependencies: ["RecallStorage", "RecallCore", "RecallKit"],
             path: "Tests/RecallTestHelper"

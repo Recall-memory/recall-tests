@@ -165,6 +165,6 @@ extension MenuState {
 
     private func isPlain(_ error: String) -> Bool {
         quitCleanupPending || databaseLost || initialPauseUnconfirmed
-            || error == Self.databaseChanged
+            || error == Self.databaseChanged || isSavingStopped
     }
 }

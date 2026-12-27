@@ -24,19 +24,18 @@ public struct MeaningSetup: Sendable {
 
     public var model: EmbeddingModel { EmbeddingModel.forTier(tier) }
 
-    public func engine(quietLimit: Duration? = nil) -> (any EmbeddingEngine)? {
+    public func engine() -> (any EmbeddingEngine)? {
         guard EmbeddingEngines.isSupported, let worker else {
             return nil
         }
         return WorkerEmbeddingEngine(
             model: model,
-            launch: .recallIndexWorker(executable: worker, tier: tier),
-            quietLimit: quietLimit
+            launch: .recallIndexWorker(executable: worker, tier: tier)
         )
     }
 
-    public func installedEngine(quietLimit: Duration? = nil) -> (any EmbeddingEngine)? {
-        folder.isDownloaded(model) ? engine(quietLimit: quietLimit) : nil
+    public func installedEngine() -> (any EmbeddingEngine)? {
+        folder.isDownloaded(model) ? engine() : nil
     }
 
     public func inProcessEngine() -> (any EmbeddingEngine)? {

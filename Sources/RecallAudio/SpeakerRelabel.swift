@@ -8,7 +8,10 @@ public enum SpeakerRelabel {
         stretchStart: Date,
         labels: inout SpeakerLabels
     ) -> [TranscriptRecord] {
-        let records = renamable(records)
+        let records = records.filter { record in
+            guard let label = record.speaker else { return true }
+            return SpeakerLabels.isNumbered(label)
+        }
         guard !records.isEmpty, !turns.isEmpty else { return [] }
         let offlineIDs = speakerIDs(for: records, turns: turns, stretchStart: stretchStart)
         let names = newNames(
@@ -27,18 +30,6 @@ public enum SpeakerRelabel {
             changed.append(updated)
         }
         return changed
-    }
-
-    static func canChange(_ records: [TranscriptRecord]) -> Bool {
-        let records = renamable(records)
-        return records.count > 1 || records.contains { $0.speaker == nil }
-    }
-
-    private static func renamable(_ records: [TranscriptRecord]) -> [TranscriptRecord] {
-        records.filter { record in
-            guard let label = record.speaker else { return true }
-            return SpeakerLabels.isNumbered(label)
-        }
     }
 
     private static func speakerIDs(

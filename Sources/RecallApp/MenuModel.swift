@@ -439,6 +439,10 @@ extension MenuState {
         if let quiet = shownQuietStop { return quiet.menuTitle }
         if sourceFailure || callSoundIsNotSaved { return "Recording Limited" }
         return switch phase {
+        case .error where isSavingStopped:
+            closingLine != nil
+                ? "Not Saving • Still Closing a Recorder"
+                : savingStopped?.since == nil ? "Not Saving • Stopping…" : "Not Saving"
         case .error: openFailure == nil ? "Recording Error" : "Database Unavailable"
         case .upgrading(let progress): "Upgrading Database (\(progress.percent)%)"
         case .asleep: "Paused While Asleep"

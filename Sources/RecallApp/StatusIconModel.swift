@@ -90,6 +90,8 @@ struct StatusIconModel: Equatable {
             (.needsPermission, "Recall needs the Accessibility permission.")
         case .upgrading(let progress):
             (.starting, "Recall is upgrading its database, \(progress.percent)% done.")
+        case .error(let message) where state.isSavingStopped:
+            (.error, message)
         case .error(let message) where state.openFailure == nil && !state.quitCleanupPending:
             (.error, "Recall couldn’t save the screen’s text: \(state.plainError(message))")
         case .error(let message):

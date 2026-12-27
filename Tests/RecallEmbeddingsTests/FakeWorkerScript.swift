@@ -33,7 +33,7 @@ struct FakeWorkerScript {
             *\(hangMarker)*) continue ;;
             *\(failMarker)*) echo '{"error":"the model refused"}' ;;
             *'"text"'*) echo '{"vector":[0.6,0.8]}' ;;
-            *) echo '{"ready":true,"model":"fake-worker"}' ;;
+            *) echo '{"ready":true}' ;;
           esac
         done
         """
@@ -42,16 +42,12 @@ struct FakeWorkerScript {
         EmbeddingWorkerLaunch(executable: executable, requestTimeout: requestTimeout)
     }
 
-    func engine(
-        requestTimeout: Duration = .seconds(20),
-        quietLimit: Duration? = nil
-    ) -> WorkerEmbeddingEngine {
+    func engine(requestTimeout: Duration = .seconds(20)) -> WorkerEmbeddingEngine {
         WorkerEmbeddingEngine(
             modelID: "fake-worker",
             dimensions: 2,
             maxCharacters: 200,
-            launch: launch(requestTimeout: requestTimeout),
-            quietLimit: quietLimit
+            launch: launch(requestTimeout: requestTimeout)
         )
     }
 

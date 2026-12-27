@@ -46,6 +46,7 @@ public actor LiveSources {
     private let onDiscard: @Sendable (Date?) -> Void
     private let stopWait: @Sendable (TimeInterval) async throws -> Void
     private var started = false
+    private var followsWhileStopped = false
     private var startedControl: RecordingControl?
     private var stillStopping: Set<Int> = []
     private var confirmedPaused: Set<Int> = []
@@ -91,22 +92,27 @@ public actor LiveSources {
 
     public func report() async -> Report {
         var lines: [String] = []
-        for source in sources where started && SourceTrouble.sources.contains(source.name) {
+        for source in sources
+        where (started || followsWhileStopped) && SourceTrouble.sources.contains(source.name) {
             lines.append(await line(of: source).text)
         }
         var stillStopping = unclosed.map { sources[$0].name }
-        if startedControl?.currentOrPaused().paused == true, !stillStopping.contains("Audio"),
-            lines.contains(where: { $0.hasPrefix("Audio: ") && $0.contains(" not answering") })
-        {
-            stillStopping.append("Audio")
-        }
         let isClosing = lines.contains {
             $0.hasPrefix("Audio: ") && $0.contains(" still closing")
+        }
+        if followsWhileStopped || startedControl?.currentOrPaused().paused == true,
+            !stillStopping.contains("Audio"),
+            followsWhileStopped && isClosing
+                || lines.contains(where: {
+                    $0.hasPrefix("Audio: ") && $0.contains(" not answering")
+                })
+        {
+            stillStopping.append("Audio")
         }
         return Report(
             running: started,
             stillStopping: stillStopping,
-            trouble: SourceTrouble(lines: lines),
+            trouble: SourceTrouble(lines: started ? lines : []),
             pauseConfirmed: stillStopping.isEmpty && !isClosing
                 && (!started || confirmedPaused.isSuperset(of: sources.indices))
         )
@@ -122,6 +128,37 @@ public actor LiveSources {
     public func pauseSeen(_ state: RecordingState) async {
         guard let control = startedControl else { return }
         await controlChanged(control, seen: state)
+    }
+
+    package func followRequestsWhileStopped() async {
+        await inOrder { await self.followWhileStopped() }
+    }
+
+    package func followLastRequest() async {
+        await inOrder { await self.followLast() }
+    }
+
+    private func followLast() async {
+        guard followsWhileStopped, let control = startedControl else { return }
+        await followStopped(currentState(control))
+    }
+
+    private func followStopped(_ state: RecordingState) async {
+        if state.paused {
+            for index in sources.indices { await applyOne(index, state) }
+        }
+        await discardIfAsked(state)
+    }
+
+    private func followWhileStopped() async {
+        guard !started, let control = startedControl else { return }
+        followsWhileStopped = true
+        if observation == nil {
+            observation = control.observeReads { [weak self] seen in
+                Task { await self?.controlChanged(control, seen: seen) }
+            }
+        }
+        await followStopped(currentState(control))
     }
 
     func controlChanged(_ control: RecordingControl, seen: RecordingState?) async {
@@ -236,6 +273,7 @@ public actor LiveSources {
             Task { await self?.controlChanged(control, seen: seen) }
         }
         observation = watcher
+        followsWhileStopped = false
         let state = watcher.initial
         handledDiscardRequest = state.discardBuffersRequestedAt
         startedControl = control
@@ -486,6 +524,10 @@ public actor LiveSources {
     func follow(_ control: RecordingControl) async {
         await inOrder {
             let state = await self.currentState(control)
+            guard await !self.followsWhileStopped else {
+                await self.followStopped(state)
+                return
+            }
             await self.applySaved(control)
             await self.discardIfAsked(state)
             await self.followStartRetries(state)
@@ -700,11 +742,21 @@ public actor LiveSources {
         await inOrder { await self.stopNow() }
     }
 
-    private func stopNow() async {
+    package func stopButFollowRequests() async {
+        dropStartRetries()
+        await inOrder {
+            await self.stopNow(keepsWatching: true)
+            await self.followWhileStopped()
+        }
+    }
+
+    private func stopNow(keepsWatching: Bool = false) async {
         dropRetry()
         dropStartRetries()
-        observation?.cancel()
-        observation = nil
+        if !keepsWatching {
+            observation?.cancel()
+            observation = nil
+        }
         started = false
         for index in sources.indices.reversed() where !stillStopping.contains(index) {
             let source = sources[index]
