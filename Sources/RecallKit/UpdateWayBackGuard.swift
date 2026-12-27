@@ -76,6 +76,9 @@ package struct UpdateWayBackGuard {
     static let notRecording =
         "Recall isn’t working after an update, so nothing is being recorded. Your history is still on this Mac. Open Recall to check it. If it doesn’t open, download Recall again and replace the copy in the same folder."
 
+    static let settingsMissing =
+        "Recall isn’t working after an update, and its settings file is missing, so nothing is being recorded. Your history is still on this Mac. Put config.json back in Recall’s data folder. An older copy may miss your latest choices, so check it first. Then Recall may go back to the version from before the update."
+
     static let staysClosed =
         "Recall stopped while a pause wasn’t saved. It stays closed, so nothing is being recorded. Your history is still on this Mac. If your disk is full, free up some space first. Then open Recall. It may start recording, so pause it again if you want it paused."
 
@@ -162,8 +165,16 @@ package struct UpdateWayBackGuard {
         _ record: UpdateWayBack.Record,
         _ watch: inout UpdateWayBackWatch
     ) -> Ending {
+        var toldOfSettings = false
+        var waiting: Int32?
         while (try? store.record()) == record {
             let sight = sight(record)
+            if sight.health == .noLibrary, store.settingsAreLost { waiting = sight.running }
+            if let waiting, sight.running == waiting, sight.health != .working {
+                watch.again(at: platform.uptime())
+                platform.pause()
+                continue
+            }
             switch watch.next(sight, at: platform.uptime()) {
             case .wait: platform.pause()
             case .open:
@@ -171,6 +182,11 @@ package struct UpdateWayBackGuard {
                 platform.open(record.app)
             case .finished: return .working
             case .leave: return .left(sight)
+            case .goBack where store.settingsAreLost:
+                if !toldOfSettings { platform.tell(Self.settingsMissing) }
+                toldOfSettings = true
+                watch.again(at: platform.uptime())
+                platform.pause()
             case .goBack(let pid): return .goBack(stopping: pid)
             }
         }

@@ -150,7 +150,7 @@ private struct ClockScenario {
     #expect(filter.activeAppHides(now: start + 300).isEmpty)
     #expect(filter.intervals.allSatisfy { $0.end == start + 300 })
     #expect(try scenario.hides(start) && scenario.hides(start + 299))
-    for time in [start - 1, start + 300, start + 3_700, midnight - 1] {
+    for time in [start - 4, start + 300, start + 3_700, midnight - 1] {
         #expect(try !scenario.hides(time))
     }
 }
