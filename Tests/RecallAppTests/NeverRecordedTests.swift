@@ -64,8 +64,45 @@ import Testing
     let video = AppDelegate.restartProblem(isHeld: false)
     #expect(held.contains("isn’t recording your screen now"))
     #expect(!video.contains("isn’t recording your screen now") && video.contains("in use"))
-    #expect(NeverRecordedSection.unreadable(isMissing: true).contains("missing"))
-    #expect(!NeverRecordedSection.unreadable(isMissing: false).contains("missing"))
+    for isRunning in [true, false] {
+        let damaged = NeverRecordedSection.unreadable(
+            isMissing: false,
+            isRunning: isRunning,
+            state: MenuState()
+        )
+        #expect(!damaged.contains("missing"))
+    }
+}
+
+@MainActor
+@Test func aStoppedRecallDoesNotSayThatTheSettingsStillCount() throws {
+    let folder = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-never-stopped-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let model = SettingsModel(dataDirectory: folder, usage: { nil }, handle: { _ in })
+    #expect(NeverRecordedSection.unreadable(model) == LostSettings.advice)
+    model.state.openFailure = ConfigFileError.lost
+    #expect(NeverRecordedSection.unreadable(model) == LostSettings.message)
+    model.state.markDatabaseLost()
+    #expect(NeverRecordedSection.unreadable(model) == MenuState.databaseChanged)
+    #expect(!LostSettings.message.contains("still count"))
+    model.exclusionsInUse = { .defaults }
+    #expect(NeverRecordedSection.unreadable(model) == NeverRecordedSection.missing)
+    try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)
+    #expect(NeverRecordedSection.unreadable(model) == "Check config.json in the data folder.")
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+}
+
+@MainActor
+@Test func aHelperOfAListedAppCanBeAddedAndRemoved() {
+    let helper = FrontApp(name: "Helper", bundleID: "com.apple.Passwords.MenuBarExtra")
+    let entry = ExclusionEntry.app(helper.bundleID)
+    #expect(NeverRecordedSection.choice((helper, nil), among: []).app == helper)
+    #expect(entry.removalNote(among: [entry]).contains("still leaves out its text and video"))
+    #expect(entry.note(inUse: .defaults)?.contains("config.json") == true)
+    let own = ExclusionEntry.app("com.example.Vault.helper")
+    #expect(own.removalNote(among: [own]).contains("From now on"))
 }
 
 @Test func removingSaysWhenRecallsOwnListStillLeavesItOut() {

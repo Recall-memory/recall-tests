@@ -1,0 +1,57 @@
+name: One picture test many times
+
+on:
+  push:
+    branches: ['test/whole-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  again:
+    if: github.repository == 'Recall-memory/recall-tests'
+    name: again (${{ matrix.kind }})
+    runs-on: macos-26
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [alone, busy, suite]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        timeout-minutes: 45
+        run: scripts/ci.sh build
+      - name: The same test many times
+        env:
+          KIND: ${{ matrix.kind }}
+          CLEAR_PICTURES: ${{ runner.temp }}/clear
+        run: |
+          mkdir -p "$CLEAR_PICTURES"
+          helpers=()
+          if [ "$KIND" = busy ]; then for _ in $(seq "$(sysctl -n hw.ncpu)"); do yes > /dev/null & helpers+=($!); done; fi
+          filter='[./]clearLooksTheSameAsBefore[(/]'; most=100
+          if [ "$KIND" = suite ]; then filter='[./]WindowThemeTests[(/]'; most=15; fi
+          red=0 runs=0 end=$((SECONDS + 2900))
+          while [ "$SECONDS" -lt "$end" ] && [ "$runs" -lt "$most" ]; do
+            runs=$((runs + 1))
+            swift test --skip-build --no-parallel --filter "$filter" > "$RUNNER_TEMP/one.txt" 2>&1 || { red=$((red + 1)); echo "RUN $runs red"; grep -E '✘ Test |CLEAR DIFFERS' "$RUNNER_TEMP/one.txt" | head -8; }
+            grep -Eq 'Test run with [1-9][0-9]* tests?' "$RUNNER_TEMP/one.txt" || { echo "::error::no test ran"; tail -20 "$RUNNER_TEMP/one.txt"; red=$((red + 1)); break; }
+          done
+          for one in "${helpers[@]:-}"; do [ -z "$one" ] || kill "$one"; done
+          echo "SUM $KIND | red $red of $runs"
+          [ "$red" = 0 ]
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: clear-${{ matrix.kind }}
+          path: ${{ runner.temp }}/clear
+          if-no-files-found: ignore
+          retention-days: 3

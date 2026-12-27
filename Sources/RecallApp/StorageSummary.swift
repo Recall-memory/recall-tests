@@ -37,13 +37,15 @@ struct StorageSummary: View {
                         Text("Low disk space. Free up space on this disk to keep recording.")
                             .fixedSize(horizontal: false, vertical: true)
                     } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(
+                            ThemeInk(role: .warning)
+                        )
                     }
                 }
             } else if loading {
-                Text("Checking storage…").foregroundStyle(.secondary)
+                Text("Checking storage…").foregroundStyle(.quiet)
             } else {
-                Text("Couldn’t measure storage. Try refreshing.").foregroundStyle(.secondary)
+                Text("Couldn’t measure storage. Try refreshing.").foregroundStyle(.quiet)
             }
         } footer: {
             if limitNote != nil || earlierNote != nil {

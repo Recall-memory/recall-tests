@@ -101,14 +101,23 @@ struct TranscribeCommand: AsyncParsableCommand {
         let records = try await ModelOutputGuard.run {
             try await transcribeSamples(samples, startedAt: startedAt, with: transcriber)
         }
+        try show(records, fileStart: startedAt)
+    }
+
+    func show(
+        _ records: [TranscriptRecord],
+        fileStart: Date,
+        output: (String) -> Void = { print($0) },
+        note: (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
+    ) throws {
         if json {
-            print(try TranscriptFormatter.json(records))
+            output(try TranscriptFormatter.json(records))
         } else {
-            print(TranscriptFormatter.fileText(records, fileStart: startedAt))
+            output(TranscriptFormatter.fileText(records, fileStart: fileStart))
         }
-        if save {
-            print("Saved \(records.count) segments.")
-        }
+        guard save else { return }
+        let saved = "Saved \(records.count) segments."
+        if json { note(saved) } else { output(saved) }
     }
 
     private func transcribeSamples(

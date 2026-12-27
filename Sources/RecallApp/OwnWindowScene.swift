@@ -152,7 +152,8 @@ final class OwnWindowScene {
 
     static func records(_ section: SettingsSection, more: Bool) -> Bool {
         switch section {
-        case .recording, .sound, .aiApps, .shortcuts, .storage, .general, .permissions, .developer:
+        case .recording, .sound, .aiApps, .theme, .shortcuts, .storage, .general, .permissions,
+            .developer:
             true
         case .diagnostics:
             more

@@ -94,6 +94,9 @@ public struct Redactor: Sendable {
         if rule.requiresAssignmentSeparator, !Self.containsAssignmentSign(text) {
             return (text, [])
         }
+        if !rule.labelCues.isEmpty, !LabelCue.mayAppear(rule.labelCues, in: text) {
+            return (text, [])
+        }
         let original = text as NSString
         let bridged = original as String
         var secrets: [NSRange] = []
