@@ -1,6 +1,6 @@
 #!/bin/bash
 set -u -o pipefail
-usage() { echo "Usage: crash.sh build COMMIT WORK_FOLDER, or crash.sh run COMMIT WORK_FOLDER PLAN MINUTES, plans: smoke fresh big permissions quits"; exit 2; }
+usage() { echo "Usage: crash.sh build COMMIT WORK_FOLDER, or crash.sh run COMMIT WORK_FOLDER PLAN MINUTES, plans: smoke fresh big big-every permissions quits"; exit 2; }
 [ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
 [ "$(sysctl -n kern.hv_vmm_present)" = 1 ] || { echo "Only for virtual Macs."; exit 3; }
 part=${1:-} commit=${2:-} work=${3:-}
@@ -14,7 +14,8 @@ if [ "$part" = run ]; then
     /usr/bin/codesign --verify --deep --strict "$app" || finish 24
     [ "$(cat "$work/commit.txt")" = "$commit" ] || { echo "The build is from another commit"; finish 26; }
     echo "APP $commit TOOLS $(git -C "$here" rev-parse HEAD) PROGRAM $(shasum -a 256 "$app/Contents/MacOS/RecallApp" | cut -c1-16)"
-    echo "CHECKS pause hidden steps picture"
+    xcrun swiftc -O -swift-version 5 "$here/work.swift" -o "$work/system-windows" > "$work/compile-system-windows.log" 2>&1 || { grep -m5 error: "$work/compile-system-windows.log"; finish 25; }
+    echo "CHECKS pause hidden steps picture system-windows"
     /usr/bin/python3 -B "$here/crash.py" "$work" "$app" "$commit" "$4" "$5" 2>&1
     finish $?
 fi
@@ -22,7 +23,7 @@ fi
 mkdir -p "$work/models"
 git clone -q --no-checkout "$(git -C "$here" rev-parse --show-toplevel)" "$work/app" || finish 20
 cd "$work/app" || finish 20
-git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q https://github.com/Harsha0912/recall.git "$commit" || finish 21
+git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q https://github.com/Recall-memory/recall-tests.git "$commit" || finish 21
 git -c advice.detachedHead=false checkout -q --detach "$commit" || finish 21
 echo "APP $(git rev-parse HEAD) TOOLS $(git -C "$here" rev-parse HEAD)"
 build() {
@@ -54,7 +55,7 @@ def once(path, old, new):
     open(path, "w").write(text.replace(old, new))
 line = "    public func readKey(named name: KeyName) throws -> Data? {\n"
 once("Sources/RecallKeychain/KeychainKeyStore.swift", line, line + '        if service.hasPrefix("crashtest.") {\n            return Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &+ name.rawValue.count) })\n        }\n')
-once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, FillCommand.self, CrashCheckCommand.self, CallSoundCommand.self, MadeUpPagesCommand.self]")
+once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, FillCommand.self, CrashCheckCommand.self, CallSoundCommand.self, MadeUpPagesCommand.self, LocalVideosCommand.self]")
 line = "                self.context = context\n"
 once("Sources/RecallApp/AppDelegate.swift", line, line + "                CrashWriter.start(context.database, in: directory)\n")
 P

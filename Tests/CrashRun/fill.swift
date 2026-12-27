@@ -115,3 +115,30 @@ struct MadeUpPagesCommand: ParsableCommand {
         }
     }
 }
+
+struct LocalVideosCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "local-videos")
+
+    @OptionGroup var data: DataOptions
+    @Argument var from: Double
+    @Argument var to: Double
+
+    func run() throws {
+        let directory = data.directory
+        try TestHooksGate.check(directory)
+        guard let database = try RecallDatabase.openExisting(in: directory) else {
+            throw ValidationError("No history yet.")
+        }
+        let folder = CoverageFiles(dataDirectory: directory).folder
+        let start = Date(timeIntervalSince1970: from)
+        let end = Date(timeIntervalSince1970: to)
+        let local = try database.video.segments(from: start, to: end).filter {
+            guard let path = CoverageFiles.localPath(forWitness: $0.file),
+                let file = try? folder.url(for: path)
+            else { return false }
+            return FileManager.default.fileExists(atPath: file.path)
+        }
+        let inside = local.filter { $0.startedAt >= start && $0.endedAt <= end }
+        print("LOCAL \(local.count) INSIDE \(inside.count)")
+    }
+}
