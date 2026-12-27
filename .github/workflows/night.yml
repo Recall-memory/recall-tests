@@ -5,7 +5,7 @@ on:
     branches: [test/night-try]
 
 concurrency:
-  group: big-turns-${{ github.ref }}
+  group: windows-${{ github.sha }}
   cancel-in-progress: false
 
 permissions:
@@ -19,44 +19,44 @@ jobs:
       matrix:
         include:
           - mac: 1
-            seed: 114
-            order: old new
+            seed: 7114
+            order: v105 a v104 nothemes
           - mac: 2
-            seed: 214
-            order: new old
+            seed: 7214
+            order: a nothemes v105 v104
           - mac: 3
-            seed: 314
-            order: old new
+            seed: 7314
+            order: nothemes v104 a v105
           - mac: 4
-            seed: 414
-            order: new old
+            seed: 7414
+            order: v104 v105 nothemes a
           - mac: 5
-            seed: 514
-            order: old new
+            seed: 7514
+            order: v105 a v104 nothemes
           - mac: 6
-            seed: 614
-            order: new old
+            seed: 7614
+            order: a nothemes v105 v104
           - mac: 7
-            seed: 714
-            order: old new
+            seed: 7714
+            order: nothemes v104 a v105
           - mac: 8
-            seed: 814
-            order: new old
+            seed: 7814
+            order: v104 v105 nothemes a
           - mac: 9
-            seed: 914
-            order: old new
+            seed: 7914
+            order: v105 a v104 nothemes
           - mac: 10
-            seed: 1014
-            order: new old
+            seed: 8014
+            order: a nothemes v105 v104
           - mac: 11
-            seed: 1114
-            order: old new
+            seed: 8114
+            order: nothemes v104 a v105
           - mac: 12
-            seed: 1214
-            order: new old
+            seed: 8214
+            order: v104 v105 nothemes a
     name: turns-${{ matrix.mac }}
     runs-on: macos-26
-    timeout-minutes: 120
+    timeout-minutes: 230
     steps:
       - uses: actions/checkout@v7
         with:
@@ -64,23 +64,53 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: app-use
-          path: zips/old
-          run-id: 51844705177
+          path: zips/v105
+          run-id: 52043339462
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v8
         with:
           name: app-use
-          path: zips/new
+          path: zips/a
+          run-id: 52045046923
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: zips/nothemes
+          run-id: 52059232120
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: zips/v104
           run-id: 52025045629
           github-token: ${{ github.token }}
-      - name: Take turns
-        timeout-minutes: 110
+      - name: Take the first turn
+        timeout-minutes: 70
         env:
           CRASH_SEED: ${{ matrix.seed }}
         run: |
           set -o pipefail
           echo "TOOLS $GITHUB_SHA" | tee "$RUNNER_TEMP/turns.txt"
-          caffeinate -d -i Tests/CrashRun/turns.sh "$PWD/zips" "$RUNNER_TEMP/kept" 60 "${{ matrix.order }}" 2>&1 | tee -a "$RUNNER_TEMP/turns.txt"
+          caffeinate -d -i Tests/CrashRun/turns.sh "$PWD/zips" "$RUNNER_TEMP/kept" 30 "$(echo ${{ matrix.order }} | cut -d" " -f1)" 2>&1 | tee -a "$RUNNER_TEMP/turns.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: first-${{ matrix.mac }}
+          path: |
+            ${{ runner.temp }}/turns.txt
+            ${{ runner.temp }}/kept
+          retention-days: 7
+      - name: Take the other turns
+        if: ${{ !cancelled() }}
+        timeout-minutes: 220
+        env:
+          TURNS_DONE: 1
+          CRASH_SEED: ${{ matrix.seed }}
+        run: |
+          set -o pipefail
+          true
+          caffeinate -d -i Tests/CrashRun/turns.sh "$PWD/zips" "$RUNNER_TEMP/kept" 30 "$(echo ${{ matrix.order }} | cut -d" " -f2-)" 2>&1 | tee -a "$RUNNER_TEMP/turns.txt"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -103,4 +133,4 @@ jobs:
         with:
           pattern: turns-*
           path: all
-      - run: python3 -I Tests/CrashRun/turns.py all
+      - run: grep -rhE '^(FIRST WINDOW|USE STEPS|QUITS [0-9]|PROBLEMS)' all | sort | uniq -c | head -200
