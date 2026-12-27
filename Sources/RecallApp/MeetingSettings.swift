@@ -15,7 +15,7 @@ struct MeetingSettings: View {
             Text(
                 "Choose which apps can offer notes. Recall checks local microphone activity and call status. No bot joins your call."
             )
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.quiet)
             .marked(.meetingNotes, mark)
             if #available(macOS 14.2, *) {
                 ForEach(MeetingApp.allCases, id: \.self) { app in
@@ -32,13 +32,14 @@ struct MeetingSettings: View {
                             Text("Always during detected calls").tag(MeetingPreference.always)
                         }
                     }
+                    .modifier(ThemeControl())
                 }
                 Text(Self.soundNote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
                 Text(
                     "Detection can miss a call or mistake an audio check for a meeting. If confirmation is lost, automatic audio stops. Normal Recall recording continues."
                 )
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.quiet)
                 if manual {
                     Label(
                         "Manual Call Mode is on. It can include sound from other apps. Meeting detection is paused.",
@@ -52,7 +53,7 @@ struct MeetingSettings: View {
                     Text(
                         "On some Macs this becomes available only after the first normal lock and unlock while Recall is running."
                     )
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
                 } else if let offer = controller.status.offer {
                     MeetingOfferActions(offer: offer) { controller.respond(to: offer, accept: $0) }
                 } else if let caption {
@@ -66,12 +67,12 @@ struct MeetingSettings: View {
                     Text(
                         "The most recent range is available until you quit, clear history or finish another meeting. Save your edits with Copy Notes."
                     )
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
                 }
                 Text(
                     "Requires an active, unlocked recording and existing permissions. Review the transcript and add names in the Recall menu after the meeting."
                 )
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.quiet)
             } else {
                 Text("Meeting detection requires macOS 14.2 or later.")
             }
@@ -94,7 +95,7 @@ private struct MeetingOfferActions: View {
                     .help("Dismiss for this meeting. Normal recording continues.")
                 Spacer()
                 Button("Take Notes") { answer(true) }
-                    .buttonStyle(.borderedProminent)
+                    .modifier(ThemeProminent())
                     .help("Use this meeting only. Stop anytime in the Recall menu.")
             }
         }

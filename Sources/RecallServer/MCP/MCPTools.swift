@@ -80,7 +80,8 @@ struct MCPTools: Sendable {
                     bounds,
                     answerLines: !evidence,
                     phrase: contiguous,
-                    groupsRepeatedSpeech: true
+                    groupsRepeatedSpeech: true,
+                    excerptLength: evidence ? PageExcerpt.evidence : PageExcerpt.standard
                 )
                 let preview = try parameters.wholeNumber("limit") == nil
                 if byDay {

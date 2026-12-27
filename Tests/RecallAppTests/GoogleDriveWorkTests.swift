@@ -28,6 +28,9 @@ import Testing
         #expect(text.contains("Delete hidden app data"))
         #expect(text.contains("old database copies"))
     }
+    let lost = AppDelegate.turnOffText(canReachDrive: true, settingsAreMissing: true)
+    #expect(lost.contains("choose Cancel and put the old config.json back in"))
+    #expect(!lost.contains("raise the limits in config.json"))
     #expect(AppDelegate.leftCopiesText.contains("may still have copies"))
     #expect(AppDelegate.foundNoCopiesText.contains("it deleted nothing"))
 }

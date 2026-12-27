@@ -305,3 +305,85 @@ test("closing the result discards a late text lookup", async () => {
   await done;
   assert.doesNotMatch(byId("frame-area").text, /Passport/);
 });
+
+const nodesIn = (node) => [node, ...(node.children ?? []).flatMap(nodesIn)];
+const inFrames = (matches) => nodesIn(byId("frame-area")).find(matches);
+const shownPicture = () => inFrames(node => node.class === "frame");
+
+async function press(name) {
+  inFrames(node => node.textContent === name).listeners.click();
+  await settled();
+}
+
+function twoFrames(failingPath) {
+  const answer = answers();
+  const later = moment + 2;
+  return (path, query) => {
+    if (path === "/v1/frames") {
+      return { frames: [{ id: 1, capturedAt: iso(moment) }, { id: 2, capturedAt: iso(later) }] };
+    }
+    const isLater = query.id === "2" || Date.parse(query.at) === later * 1000;
+    if (path === failingPath && isLater) {
+      return Response.json({ error: { message: "This part is gone." } }, { status: 404 });
+    }
+    return path === "/v1/frame" ? new Response("image") : answer(path, query);
+  };
+}
+
+test("a picture that cannot be loaded does not leave the one before under its time", async () => {
+  await openResultWithoutPicture(twoFrames("/v1/frame"));
+  assert.ok(shownPicture());
+  await press("Next frame");
+  assert.match(byId("frame-area").text, /frame 2 of 2/);
+  assert.equal(shownPicture(), undefined);
+  assert.match(inFrames(node => node["aria-live"] === "polite").text, /0?2:03:07\sPM/);
+  assert.match(byId("frame-area").text, /This part is gone/);
+  assert.match(byId("frame-area").text, /Passport/);
+  await press("Previous frame");
+  assert.ok(shownPicture());
+  assert.doesNotMatch(byId("frame-area").text, /This part is gone/);
+});
+
+test("a picture is shown even when its text cannot be loaded", async () => {
+  await openResultWithoutPicture(twoFrames("/v1/context"));
+  const before = shownPicture().src;
+  await press("Next frame");
+  assert.match(byId("frame-area").text, /This part is gone/);
+  assert.notEqual(shownPicture().src, before);
+});
+
+function manyFrames(failsAt = Infinity) {
+  const serverMaximum = 1000;
+  const saved = Array.from({ length: 3000 }, (_, index) => ({
+    id: index + 1, capturedAt: iso(moment - 300 + Math.floor(index / 5)),
+  }));
+  const answer = answers();
+  let requests = 0;
+  return (path, query) => {
+    if (path === "/v1/frame") return new Response("image");
+    if (path !== "/v1/frames") return answer(path, query);
+    if (++requests >= failsAt) {
+      return Response.json({ error: { message: "The pictures are gone." } }, { status: 500 });
+    }
+    const found = saved.filter(({ capturedAt }) =>
+      Date.parse(capturedAt) >= Date.parse(query.since) && Date.parse(capturedAt) < Date.parse(query.until));
+    return { frames: found.slice(0, serverMaximum), hasMore: found.length > serverMaximum };
+  };
+}
+
+test("the opened time is found among more frames than one reply holds", async () => {
+  const shown = await openResultWithoutPicture(manyFrames());
+  assert.match(shown, /0?2:03:05\sPM, frame 1501 of 3000/);
+});
+
+test("the nearest loaded frame shows when a later reply fails", async () => {
+  const shown = await openResultWithoutPicture(manyFrames(2));
+  assert.match(shown, /0?2:01:24\sPM, frame \d+ of 1000/);
+  assert.match(shown, /Passport/);
+  assert.doesNotMatch(shown, /The pictures are gone/);
+});
+
+test("an error shows when no frame could be loaded", async () => {
+  const shown = await openResultWithoutPicture(manyFrames(1));
+  assert.match(shown, /The pictures are gone/);
+});

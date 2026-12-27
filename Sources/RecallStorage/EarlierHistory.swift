@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import RecallCore
 
 package struct EarlierRecording: Equatable, Sendable {
     package let url: URL
@@ -31,12 +32,22 @@ package struct HistoryFiles {
 }
 
 struct HistoryStart {
+    static let widestTimeZoneGap: TimeInterval = 26 * 60 * 60
+
     let date: Date
+    let isRestore: Bool
     private let day: String
 
     init(date: Date) {
         self.date = date
+        isRestore = false
         day = MediaFolder.day(of: date)
+    }
+
+    init(restoredAt date: Date) {
+        self.date = date
+        isRestore = true
+        day = MediaFolder.day(of: date.addingTimeInterval(Self.widestTimeZoneGap))
     }
 
     init?(of file: URL) {
@@ -44,6 +55,20 @@ struct HistoryStart {
         guard lstat(file.path, &info) == 0 else { return nil }
         self.init(date: Date(info.st_birthtimespec))
     }
+
+    static func ofItsRecordings(_ database: URL, in directory: URL) -> HistoryStart? {
+        guard let begun = HistoryStart(of: database) else { return nil }
+        let file = directory.appendingPathComponent(RecallConfig.restoredFileName)
+        var info = stat()
+        guard lstat(file.path, &info) == 0 else { return errno == ENOENT ? begun : nil }
+        let restore = (try? Data(contentsOf: file)).flatMap {
+            try? JSONDecoder().decode(Restore.self, from: $0)
+        }
+        let date = restore?.restoredAt ?? Date(info.st_mtimespec)
+        return date > begun.date ? HistoryStart(restoredAt: date) : begun
+    }
+
+    private struct Restore: Decodable { var restoredAt: Date? }
 
     static func begin(_ file: URL, in directory: URL) throws {
         let now = Date()
@@ -74,14 +99,35 @@ struct HistoryStart {
     }
 
     func isAfter(created: Date, changed: Date, day fileDay: String?) -> Bool {
-        min(created, changed) < date || fileDay.map { $0 < day } ?? false
+        min(created, changed) < date
+            || fileDay.map { $0 < day || isRestore && $0 == day } ?? false
+    }
+
+    func wasPutBack(_ file: URL, created: Date, changed: Date) -> Bool {
+        guard isRestore, let added = Self.added(file) else { return false }
+        return added > max(created, changed).addingTimeInterval(MediaSweep.minimumAge)
+    }
+
+    private static func added(_ file: URL) -> Date? {
+        var attributes = attrlist()
+        attributes.bitmapcount = UInt16(ATTR_BIT_MAP_COUNT)
+        attributes.commonattr = attrgroup_t(ATTR_CMN_ADDEDTIME)
+        var answer = [UInt8](repeating: 0, count: 4 + MemoryLayout<timespec>.size)
+        let size = answer.count
+        guard
+            getattrlist(file.path, &attributes, &answer, size, UInt32(FSOPT_NOFOLLOW)) == 0,
+            answer.withUnsafeBytes({ $0.loadUnaligned(as: UInt32.self) }) == UInt32(size)
+        else { return nil }
+        let time = answer.withUnsafeBytes {
+            $0.loadUnaligned(fromByteOffset: 4, as: timespec.self)
+        }
+        return time.tv_sec > 0 ? Date(time) : nil
     }
 }
 
 package struct EarlierHistory {
     package static let backupDays = 30
     private static let longestRecording: TimeInterval = 10 * 60
-    private static let widestTimeZoneGap: TimeInterval = 26 * 60 * 60
 
     let database: RecallDatabase
     let folder: MediaFolder
@@ -90,10 +136,11 @@ package struct EarlierHistory {
     package init(database: RecallDatabase, folder: MediaFolder) {
         self.database = database
         self.folder = folder
-        start = HistoryStart(of: database.fileURL)
+        start = HistoryStart.ofItsRecordings(database.fileURL, in: folder.dataDirectory)
     }
 
     package var startedAt: Date? { start?.date }
+    package var beganWithRestore: Bool { start?.isRestore ?? false }
     package var dataDirectory: URL { folder.dataDirectory }
 
     package func recordings() throws -> [EarlierRecording] { try files().recordings }
@@ -293,7 +340,9 @@ package struct EarlierHistory {
         let changed = Date(info.st_mtimespec)
         let parts = path.split(separator: "/").map(String.init)
         let day = parts.count == 3 ? parts[1] : nil
-        guard start?.isAfter(created: created, changed: changed, day: day) ?? true else {
+        if let start, !start.isAfter(created: created, changed: changed, day: day),
+            !start.wasPutBack(url, created: created, changed: changed)
+        {
             return nil
         }
         let time = Self.time(created: created, changed: changed, day: day)
@@ -313,7 +362,7 @@ package struct EarlierHistory {
         started: Date, ended: Date
     ) {
         if let end = day.flatMap(MediaFolder.end(ofDay:)),
-            min(created, changed) > end.addingTimeInterval(widestTimeZoneGap)
+            min(created, changed) > end.addingTimeInterval(HistoryStart.widestTimeZoneGap)
         {
             return (end.addingTimeInterval(-25 * 60 * 60), end)
         }
