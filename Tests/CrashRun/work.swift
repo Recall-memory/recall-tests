@@ -316,6 +316,33 @@ func recordSystemWindows(_ folder: String) {
     }
 }
 
+func timeAnswers(_ pid: Int32) {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 60)
+    var asks = 0
+    while kill(pid, 0) == 0 {
+        let began = Date()
+        var value: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(app, "AXRole" as CFString, &value)
+        let took = Date().timeIntervalSince(began)
+        asks += 1
+        if asks == 1 || took > 0.5 {
+            print("ANSWER \(String(format: "%.2f %.2f", began.timeIntervalSince1970, took)) result \(result.rawValue)")
+        }
+        usleep(150_000)
+    }
+    print("ASKED \(asks)")
+}
+
+func bigWindows(_ pid: Int) -> Int {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+    return list.filter { window in
+        let bounds = window["kCGWindowBounds"] as? [String: Any] ?? [:]
+        return window["kCGWindowOwnerPID"] as? Int == pid && (window["kCGWindowLayer"] as? Int ?? 99) < 25
+            && (bounds["Width"] as? Double ?? 0) > 300 && (bounds["Height"] as? Double ?? 0) > 60
+    }.count
+}
+
 if Bundle.main.bundleIdentifier == "test.example.meeting" {
     let app = NSApplication.shared
     let meeting = MainActor.assumeIsolated { Meeting() }
@@ -338,6 +365,19 @@ if Bundle.main.bundleIdentifier == "test.example.meeting" {
     print(isShown ? "SHOWN" : "HIDDEN")
 } else if args.count == 3, args[1] == "record-system-windows" {
     recordSystemWindows(args[2])
+} else if args.count == 3, args[1] == "time-answers", let pid = Int32(args[2]) {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    timeAnswers(pid)
+} else if args.count == 3, args[1] == "one-answer", let pid = Int32(args[2]) {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 60)
+    var value: CFTypeRef?
+    print("ONE ANSWER \(AXUIElementCopyAttributeValue(app, "AXRole" as CFString, &value).rawValue)")
+} else if args.count == 3, args[1] == "big-windows", let pid = Int(args[2]) {
+    print("BIG WINDOWS \(bigWindows(pid))")
+} else if args.count == 2, args[1] == "look" {
+    let workspace = NSWorkspace.shared
+    print("LOOK less transparency \(workspace.accessibilityDisplayShouldReduceTransparency) more contrast \(workspace.accessibilityDisplayShouldIncreaseContrast) less motion \(workspace.accessibilityDisplayShouldReduceMotion)")
 } else if args.count == 2, args[1] == "test-notice" {
     print("NOTICE \(CFUserNotificationDisplayNotice(6, CFOptionFlags(kCFUserNotificationNoteAlertLevel), nil, nil, nil, "Recorder check" as CFString, "This made-up notice closes by itself." as CFString, "OK" as CFString))")
 } else if args.count == 2, args[1] == "windows" {

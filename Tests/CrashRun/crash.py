@@ -1029,6 +1029,10 @@ def session(name, settings, fill, steady, length):
             part.chmod(0o600)
             part.replace(file)
         recall.start(wait=10)
+    if plan == "windows":
+        open_windows(recall)
+        questions("at the end")
+        return
     health(recall, "first")
     questions("after the start")
     if plan == "quits":
@@ -1162,6 +1166,99 @@ def quits_while_writing(recall, length):
     recall.env.pop("CRASH_WRITER")
 
 
+def answers_of(log):
+    return [(float(found[1]), float(found[2])) for found in re.finditer(r"^ANSWER ([\d.]+) ([\d.]+) result", log.read_text(errors="replace") if log.exists() else "", re.M)]
+
+
+def main_thread_seconds(pid):
+    lines = run("/bin/ps", "-M", "-p", str(pid))[1].splitlines()
+    times = re.findall(r"\b(\d+):(\d+\.\d+)\b", lines[1]) if len(lines) > 1 else []
+    return round(sum(int(minutes) * 60 + float(seconds) for minutes, seconds in times), 2) if len(times) == 2 else None
+
+
+def open_window(recall, kind, first, number):
+    history.append(f"{kind}@{time.time() - started_at:.0f}")
+    counts[kind] += 1
+    before = run(RECORDER, "big-windows", str(recall.process.pid))[1]
+    spent = main_thread_seconds(recall.process.pid)
+    began, title = time.time(), "Search Recall" if kind == "search" else "Settings"
+    reached = menu(recall, title)
+    shown = None
+    while reached and shown is None and time.time() - began < 25:
+        if re.fullmatch(r"BIG WINDOWS [1-9]\d*", run(RECORDER, "big-windows", str(recall.process.pid))[1]):
+            shown = time.time() - began
+        else:
+            time.sleep(0.2)
+    after = main_thread_seconds(recall.process.pid)
+    time.sleep(1)
+    if kind == "search":
+        run(HELPER, "type", pick.choice(["budget garden", "supplier", "health check"]))
+    else:
+        run(HELPER, "keys", "down,down,down,down")
+    time.sleep(1)
+    used, closed = time.time(), False
+    later = main_thread_seconds(recall.process.pid)
+    for _ in range(5):
+        run(HELPER, "keys", "escape,escape")
+        closed = run(RECORDER, "big-windows", str(recall.process.pid))[1] == "BIG WINDOWS 0"
+        if closed:
+            break
+    time.sleep(1)
+    work_done = [None if spent is None or value is None else round(value - spent, 2) for value in (after, later)]
+    return dict(number=number, kind=kind, first=first, before=before, open_cpu=work_done[0], used_cpu=work_done[1], began=began, used=used, reached=reached, shown=shown, closed=closed)
+
+
+def open_windows(recall):
+    rounds = int(os.environ.get("CRASH_STEPS") or 30)
+    say(run(RECORDER, "look")[1])
+    crowd, driver, done = spawn(HELPER, "crowd", "40"), None, 0
+    for number in range(1, rounds + 1):
+        recall.quit()
+        recall.start(wait=1)
+        recall.opened()
+        log = work / f"answers-{number}.log"
+        timer = spawn(RECORDER, "time-answers", str(recall.process.pid), log=str(log))
+        time.sleep(6)
+        if driver and driver.poll() is None:
+            driver.terminate()
+            driver.wait()
+        if run("/usr/bin/pgrep", "-x", "Safari")[0] == 1:
+            spawn("/usr/bin/open", "-a", "Safari", stage_base + "/page0.html")
+        driver = spawn(WORK, "drive", "write" if number // 2 % 2 else "web", "120", stage_base, str(work / "print-now"), str(work / "Meeting.app"))
+        time.sleep(3)
+        order = ["search", "settings"] if number % 2 else ["settings", "search"]
+        openings = []
+        for place, kind in enumerate(order + order):
+            if not recall.alive():
+                break
+            openings.append(open_window(recall, kind, place < 2, number))
+        alive, all_asked = recall.alive(), timer.poll() is None
+        if alive and run(RECORDER, "one-answer", str(recall.process.pid), limit=70)[1] != "ONE ANSWER 0":
+            all_asked = False
+            problem("NO ANSWER FOR 70 S", f"round {number}")
+        time.sleep(0.5)
+        answers = answers_of(log)
+        timed = bool(answers)
+        if not timed:
+            problem("NO ANSWER TIMES", f"round {number}")
+        for item in openings:
+            slow = [(began, took) for began, took in answers if item["began"] - 0.2 <= began < item["used"]]
+            item["worst"] = max((took for _, took in slow), default=0)
+            say(f"OPENING {json.dumps(item)}")
+        done += len(openings) == 4 and alive and all_asked and timed
+        read_reports()
+        read_hangs()
+        attempt(system_windows)
+    say(f"USE STEPS {done} of {rounds} in {time.time() - started_at:.0f} s")
+    for child in (driver, crowd):
+        if child and child.poll() is None:
+            child.terminate()
+    recall.check_all()
+    recall.quit()
+    if checked(recall, None) is not None:
+        say("  HISTORY SOUND at the end")
+
+
 def permissions(recall):
     say(run(WORK, "access")[1])
     say("From here the hang watcher may have no access. APP DID NOT ANSWER is the hang check.")
@@ -1236,12 +1333,13 @@ def first_windows():
 
 
 BIG = {"claudeHiddenBundleIDs": ["test.example.hidden"], "claudeHiddenHosts": ["hidden.example"]}
-PLANS = {"smoke": (BIG, 76000, True), "fresh": (None, 0, False), "big": (BIG, 76000, True), "permissions": (None, 0, False), "quits": (None, 2000, True)}
+PLANS = {"smoke": (BIG, 76000, True), "fresh": (None, 0, False), "big": (BIG, 76000, True), "permissions": (None, 0, False), "quits": (None, 2000, True), "windows": (BIG, 76000, True)}
 seen |= reports()
 settings, fill, steady = PLANS[plan]
 recorder = attempt(record_system_windows)
 try:
-    first_windows()
+    if plan != "windows":
+        first_windows()
 except Exception as error:
     say("FIRST WINDOW FAILED", repr(error)[:300])
 stage_base = stage()
