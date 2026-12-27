@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import RecallCore
 import ScreenCaptureKit
@@ -9,6 +10,15 @@ struct CaptureSurvey: Sendable {
     var detection: BrowserDetection = .shared
     var addresses = BrowserWindowAddresses()
     var records = WindowRecords()
+    var family = LeftOutFamily()
+    var names = LeftOutNames()
+    var programID: @Sendable (Int32) -> ProgramID = ProgramID.of
+    var registeredID: @Sendable (Int32) -> String? = ProgramID.registered
+    var folderID: @Sendable (String?) -> ProgramID = ProgramID.at
+    var engineAnswer: @Sendable (String?, String) -> Bool? = {
+        CaptureSurvey.engine(at: $0, bundleID: $1)
+    }
+    var geckoAnswer: (@Sendable (ScreenApp) -> Bool?)?
     var ownProcessID: Int32 = ProcessInfo.processInfo.processIdentifier
     var processBundleID: String? = Bundle.main.bundleIdentifier
 
@@ -31,6 +41,9 @@ struct CaptureSurvey: Sendable {
     func plan(of content: SCShareableContent) -> CaptureFilterPlan {
         let apps = content.screenApps(detection: detection)
         let windows = content.screenWindows()
+        guard unreadAddress != .saveEveryWindow else {
+            return everyWindowPlan(apps: apps, windows: windows)
+        }
         let deadline = ContinuousClock.now + addresses.budget
         let titleReads = WindowTitleReads.recorded(
             windows: windows,
@@ -55,6 +68,252 @@ struct CaptureSurvey: Sendable {
             unreadAddress: unreadAddress,
             recordingEvidence: recordingEvidence
         )
+    }
+
+    func everyWindowPlan(
+        apps: [ScreenApp],
+        windows: [ScreenWindow],
+        isGecko: ((ScreenApp) -> Bool?)? = nil
+    ) -> CaptureFilterPlan {
+        let since = names.time
+        let listed = family.living(apps)
+        let named = identified(listed)
+        let apps = named.apps
+        let isGecko = isGecko ?? { self.isGecko($0) }
+        let answers = apps.map { (processID: $0.processID, isGecko: isGecko($0)) }
+        let gecko = Set(answers.filter { $0.isGecko == true }.map(\.processID))
+        let unsure = Set(answers.filter { $0.isGecko == nil }.map(\.processID))
+            .union(named.unreadable)
+        let list = exclusions.effectiveBundleIDs
+        let bundles = list.map { $0.lowercased() }
+        resolveTraces(list: bundles)
+        var reasons: [Int32: String] = [:]
+        let unseen = family.living(family.unseen(besides: apps))
+        let hidden = Set(unseen.filter { isGecko($0) == true }.map(\.processID))
+        for app in apps + unseen {
+            if let reason = reason(app, list: bundles, isGecko: gecko.union(hidden)) {
+                reasons[app.processID] = reason
+            }
+        }
+        let known = CaptureFilterPlan.leftOut(
+            apps: apps,
+            exclusions: exclusions,
+            ownProcessID: ownProcessID,
+            ownBundleID: ownBundleID,
+            also: gecko.union(reasons.keys)
+        )
+        let remembered = family.all(
+            among: apps,
+            from: reasons,
+            unsure: Set(family.living(apps).map(\.processID)).intersection(unsure),
+            following: list
+        )
+        let staysOut = remembered.union(known).union(names.learned(since: since))
+        let appNames = Self.names(of: listed + apps + unseen)
+        let stillApps = family.living(apps)
+        let others = Set((stillApps + family.living(unseen)).map(\.processID))
+            .subtracting(staysOut)
+        names.surveyed(
+            leftOut: appNames.filter { staysOut.contains($0.key) },
+            living: others,
+            started: family.started(appNames.keys),
+            since: since
+        )
+        let visible = Set(
+            windows.lazy.filter { $0.isOnScreen && !$0.frame.isEmpty }.map(\.processID)
+        )
+        names.saw(visible)
+        let leftOutNames = names.leftOut(showing: visible)
+        let sameName = Set(appNames.filter { !$0.value.isDisjoint(with: leftOutNames) }.keys)
+        let missing = sameName.subtracting(staysOut).flatMap { appNames[$0] ?? [] }
+        names.keepsOut(Set(missing).intersection(leftOutNames))
+        var plan = CaptureFilterPlan.make(
+            apps: stillApps,
+            windows: windows,
+            exclusions: exclusions,
+            ownProcessID: ownProcessID,
+            ownBundleID: ownBundleID,
+            unreadAddress: .saveEveryWindow,
+            recordingEvidence: recordingEvidence,
+            geckoProcessIDs: gecko.union(unsure),
+            leftOutFamily: staysOut,
+            sameName: sameName
+        )
+        plan.leftOutNames.bundleIDs = leftOutNames
+        plan.appNames = appNames.filter { plan.includedProcessIDs.contains($0.key) }
+        return plan
+    }
+
+    static let lookInterval: Duration = .milliseconds(500)
+
+    func keepLooking(every interval: Duration = Self.lookInterval) -> Task<Void, Never>? {
+        guard unreadAddress == .saveEveryWindow else { return nil }
+        return Task.detached(priority: .userInitiated) {
+            while (try? await Task.sleep(for: interval)) != nil { rememberStartedPrograms() }
+        }
+    }
+
+    func rememberStartedPrograms() {
+        guard unreadAddress == .saveEveryWindow else { return }
+        let apps = family.living(family.unseen(besides: []))
+        let list = exclusions.effectiveBundleIDs
+        let bundles = list.map { $0.lowercased() }
+        resolveTraces(list: bundles)
+        let gecko = Set(apps.filter { isGecko($0) == true }.map(\.processID))
+        var reasons: [Int32: String] = [:]
+        for app in apps {
+            if let reason = reason(app, list: bundles, isGecko: gecko) {
+                reasons[app.processID] = reason
+            }
+        }
+        let members = family.all(among: apps, from: reasons, following: list)
+        names.looked(
+            leftOut: Self.names(of: apps).filter { members.contains($0.key) },
+            started: family.started(members)
+        )
+    }
+
+    private func resolveTraces(list: [String]) {
+        let traces = names.unresolved
+        guard !traces.isEmpty else { return }
+        var engines: [ProgramTrace.Step: Bool?] = [:]
+        func app(_ step: ProgramTrace.Step) -> ScreenApp? {
+            guard case .known(let bundleID) = folderID(step.path) else { return nil }
+            return ScreenApp(processID: step.processID, bundleID: bundleID, kind: .other)
+        }
+        func reasons(_ trace: ProgramTrace) -> Set<String> {
+            trace.steps.reduce(into: []) { found, step in
+                guard let app = app(step) else { return }
+                let engine = Self.isGecko(
+                    app,
+                    engine: engineAnswer(step.path, app.bundleID),
+                    detection: detection
+                )
+                engines[step] = .some(engine)
+                let gecko: Set<Int32> = engine == true ? [app.processID] : []
+                if let reason = reason(app, list: list, isGecko: gecko) { found.insert(reason) }
+            }
+        }
+        let sure = family.learn(
+            traces,
+            because: reasons,
+            following: exclusions.effectiveBundleIDs
+        )
+        var leftOut: [Int32: Set<String>] = [:]
+        var maybe: [Int32: Set<String>] = [:]
+        for trace in traces {
+            guard let own = trace.steps.first else { continue }
+            let processID = own.processID
+            let ownID = programID(processID)
+            let found = [ownID, folderID(own.path)]
+            let known: Set<String> = found.reduce(into: []) {
+                if case .known(let bundleID) = $1 { $0.insert(bundleID.lowercased()) }
+            }
+            if sure.contains(trace) {
+                leftOut[processID, default: []].formUnion(known)
+                if known.isEmpty || !ownID.isKnown && isRunning(own) {
+                    leftOut[processID, default: []].insert("")
+                }
+                let isUnnamed = known.isEmpty && found.contains(.unreadable)
+                maybe[processID, default: []].insert(isUnnamed ? LeftOutNames.anyName : "")
+            } else if known.isEmpty, found.contains(.unreadable) {
+                maybe[processID, default: []].insert("")
+            } else if let engine = engines[own], engine == nil {
+                maybe[processID, default: []].formUnion(known.union([""]))
+            }
+        }
+        names.resolved(traces, leftOut: leftOut, maybe: maybe)
+    }
+
+    private func isRunning(_ program: ProgramTrace.Step) -> Bool {
+        let app = ScreenApp(processID: program.processID, bundleID: "", kind: .other)
+        return !family.living([app]).isEmpty
+            && family.started([program.processID])[program.processID] == program.started
+    }
+
+    private static func engine(at path: String?, bundleID: String) -> Bool? {
+        guard let path else { return nil }
+        return GeckoBrowser.answer(
+            for: 0,
+            bundleID: bundleID,
+            bundle: nil,
+            processes: GeckoProcesses(),
+            started: { _ in nil },
+            executable: { _ in URL(filePath: path) }
+        )
+    }
+
+    private static func names(of apps: [ScreenApp]) -> [Int32: Set<String>] {
+        apps.reduce(into: [:]) {
+            let isBlank = ProgramID.isBlank($1.bundleID)
+            $0[$1.processID, default: []].insert(isBlank ? "" : $1.bundleID.lowercased())
+        }
+    }
+
+    private func identified(_ apps: [ScreenApp]) -> (apps: [ScreenApp], unreadable: Set<Int32>) {
+        var unreadable: Set<Int32> = []
+        let started = family.started(
+            apps.lazy.filter { ProgramID.isBlank($0.bundleID) }.map(\.processID)
+        )
+        let named = apps.map { app in
+            guard ProgramID.isBlank(app.bundleID) else { return app }
+            var app = app
+            let answer = names.programID(
+                of: app.processID,
+                started: started[app.processID],
+                registered: registeredID,
+                look: programID
+            )
+            switch answer {
+            case .known(let bundleID): app.bundleID = bundleID
+            case .unreadable: unreadable.insert(app.processID)
+            case .none: break
+            }
+            return app
+        }
+        return (named, unreadable)
+    }
+
+    private func reason(_ app: ScreenApp, list: [String], isGecko: Set<Int32>) -> String? {
+        let staysOut =
+            app.processID == ownProcessID || isGecko.contains(app.processID)
+            || GeckoBrowser.isListed(bundleID: app.bundleID)
+            || LeftOutFamily.isSystemDialog(bundleID: app.bundleID)
+            || CaptureFilterPlan.belongs(
+                bundleID: app.bundleID,
+                toAnyOf: [ownBundleID.lowercased()]
+            )
+        if staysOut { return LeftOutFamily.always }
+        guard CaptureFilterPlan.belongs(bundleID: app.bundleID, toAnyOf: list) else { return nil }
+        return app.bundleID.lowercased()
+    }
+
+    private func isGecko(_ app: ScreenApp) -> Bool? {
+        if let geckoAnswer { return geckoAnswer(app) }
+        return Self.isGecko(app, detection: detection)
+    }
+
+    static func mayBeGecko(_ app: ScreenApp, detection: BrowserDetection = .shared) -> Bool {
+        isGecko(app, detection: detection) != false
+    }
+
+    static func isGecko(_ app: ScreenApp, detection: BrowserDetection = .shared) -> Bool? {
+        if GeckoBrowser.isListed(bundleID: app.bundleID) { return true }
+        let answer = GeckoBrowser.answer(
+            for: app.processID,
+            bundleID: app.bundleID,
+            bundle: NSRunningApplication(processIdentifier: app.processID)?.bundleURL
+        )
+        return isGecko(app, engine: answer, detection: detection)
+    }
+
+    static func isGecko(
+        _ app: ScreenApp,
+        engine answer: Bool?,
+        detection: BrowserDetection = .shared
+    ) -> Bool? {
+        if !app.isBrowser, detection.isNeverBrowser(bundleID: app.bundleID) { return false }
+        return answer ?? (GeckoBrowser.mayBeGecko(bundleID: app.bundleID) ? nil : false)
     }
 
     func titledProcessIDs(apps: [ScreenApp]) -> Set<Int32> {

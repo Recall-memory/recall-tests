@@ -236,6 +236,7 @@ public struct RecordingState: Equatable, Codable, Sendable {
         let trial = visualTrial
         let oldTrial = old.visualTrial
         if trial.steadySampling, !oldTrial.steadySampling { return true }
+        if trial.saveEveryWindow, !oldTrial.saveEveryWindow { return true }
         return trial.keepUnreadAddressLocally && !oldTrial.keepUnreadAddressLocally
     }
 

@@ -1,5 +1,6 @@
 extension VisualTrial {
     public var unreadAddress: UnreadAddressPolicy {
-        keepUnreadAddressLocally ? .keepLocalOnly : .leaveOut
+        if saveEveryWindow { return .saveEveryWindow }
+        return keepUnreadAddressLocally ? .keepLocalOnly : .leaveOut
     }
 }

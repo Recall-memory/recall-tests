@@ -7,6 +7,7 @@ import RecallStorage
 final class AppController {
     let control: RecordingControl
     private(set) var state = MenuState()
+    var recordChoiceRetry: Task<Void, Never>?
 
     var onChange: (MenuState) -> Void = { _ in }
     var onSave: () -> Void = {}
@@ -52,6 +53,8 @@ final class AppController {
         case .toggleKeepUnreadAddressLocally:
             let wanted = !state.control.visualTrial.keepUnreadAddressLocally
             try save { $0.visualTrial.keepUnreadAddressLocally = wanted }
+        case .saveEveryWindow(let every):
+            try save { $0.visualTrial.saveEveryWindow = every }
         case .recordOwnWindows(let choice):
             try save { $0.ownWindows = choice }
         case .recordMoreOwnWindows(let more):
@@ -118,6 +121,9 @@ final class AppController {
         watcher?.recheckIfDifferent(from: newState)
         state.control = newState
         state.pausedUntil = newState.pausedUntil
+        if state.recordChoice == .everyWindow, !newState.visualTrial.saveEveryWindow {
+            forgetUnusedRecordChoice()
+        }
         onChange(state)
     }
 

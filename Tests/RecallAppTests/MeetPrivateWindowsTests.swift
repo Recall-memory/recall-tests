@@ -114,7 +114,7 @@ struct MeetPrivateWindowsTests {
         let offer = try #require(controller.status.offer)
         #expect(!offer.addsSound)
         #expect(offer.explanation.contains("Google Meet’s sound stays off"))
-        #expect(offer.explanation.contains("Your settings leave out private windows"))
+        #expect(offer.explanation.contains("leave out the sound of private windows"))
         #expect(offer.explanation.contains("your microphone can hear them"))
         #expect(offer.explanation.contains("Get everyone’s consent first"))
         #expect(!offer.explanation.contains("Screen Recording"))
@@ -214,7 +214,7 @@ struct MeetPrivateWindowsTests {
         let new = try #require(controller.status.offer)
         #expect(new.id != old.id)
         #expect(!new.addsSound)
-        #expect(new.explanation.contains("Your settings leave out private windows"))
+        #expect(new.explanation.contains("leave out the sound of private windows"))
         controller.respond(to: old, accept: true)
         #expect(controller.status.offer == new)
         #expect(controller.status.active == nil)
@@ -333,7 +333,7 @@ struct MeetPrivateWindowsTests {
         let note = MeetingSettings.soundNote
         #expect(
             note.contains(
-                "If your settings leave out private windows, its notes use only your microphone"
+                "If your settings leave out the sound of private windows, its notes use only your microphone"
             )
         )
         #expect(note.contains("private windows too"))

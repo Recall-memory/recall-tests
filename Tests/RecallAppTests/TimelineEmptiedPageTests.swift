@@ -237,7 +237,7 @@ func aPageBesideSpeechLosesItsTextWhenItIsEmptied() async throws {
 
     #expect(text.contains("already open when that time began"))
     #expect(text.contains("text, title, address and pins go too"))
-    #expect(text.contains("stay in your Timeline and still show the page"))
+    #expect(text.contains("older pictures in your Timeline can still show the page"))
     #expect(text.hasSuffix(" This cannot be undone."))
     #expect(!text.contains("own windows"))
     let more = DeleteDialogs.confirmationAlert(minutes: 60, hasRecallWindows: true).informativeText

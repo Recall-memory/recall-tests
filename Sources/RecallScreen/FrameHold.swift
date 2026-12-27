@@ -88,6 +88,10 @@ struct FrameHold<Item> {
         return released
     }
 
+    mutating func drop(because reason: FrameDrop, where test: (Item) -> Bool) {
+        remove(reason) { test($0.item) }
+    }
+
     mutating func dropAll(because reason: FrameDrop) {
         guard !items.isEmpty else { return }
         drops[reason, default: 0] += items.count

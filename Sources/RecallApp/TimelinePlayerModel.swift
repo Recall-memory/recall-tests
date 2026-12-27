@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import RecallAudio
+import RecallCore
 import RecallKit
 import RecallScreen
 import RecallStorage
@@ -947,7 +948,7 @@ final class TimelinePlayerModel {
                     among: displays,
                     preferring: preferred,
                     context: context,
-                    hidden: { try TimelineLocalScreen.hidden(in: context) },
+                    hidden: { ShareFilter() },
                     preview: false
                 )
                 guard !Task.isCancelled, token == self.imageID, self.allowed() else { return }
@@ -1036,7 +1037,7 @@ final class TimelinePlayerModel {
                     to: span.end,
                     near: near,
                     context: context,
-                    hidden: { try TimelineLocalScreen.hidden(in: context) }
+                    hidden: { ShareFilter() }
                 )) ?? []
             found.formUnion(more)
         }
@@ -1253,7 +1254,9 @@ extension TimelinePlayerModel {
     }
 
     func awaitingSpeech(at now: Date) -> Bool {
-        guard let evidence, let clock, now.timeIntervalSince(clock) < RecentReplay.speechLag
+        let sound = audio()
+        guard let evidence, let clock, now.timeIntervalSince(clock) < RecentReplay.speechLag,
+            captureState != .paused, !(sound.recording.isEmpty && sound.unknown.isEmpty)
         else { return false }
         let since = now.addingTimeInterval(-RecentReplay.speechLag)
         return !evidence.selection.periods.contains {

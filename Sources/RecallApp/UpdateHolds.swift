@@ -47,8 +47,10 @@ enum UpdateWait: Equatable, Sendable {
     case onCall
     case backupRemoval
     case unsavedPause
+    case unsavedRecordChoice
     case busy
     case startupFailed
+    case settingsMissing
     case checkingClients
     case restartChoice
     case userActive
@@ -115,7 +117,11 @@ enum UpdateWait: Equatable, Sendable {
         case .onCall: "Waiting for your call to end."
         case .backupRemoval: "Waiting for a backup cleanup to finish."
         case .unsavedPause: "Waiting until Recall can save your pause."
+        case .unsavedRecordChoice:
+            "Waiting until Recall can save your choice in Settings → Recording."
         case .busy: "Waiting for Recall to finish background work."
+        case .settingsMissing:
+            "Waiting until Recall’s settings file, config.json, is back. Recall may restart soon after that, so check an older copy before you put it there."
         case .startupFailed:
             "Recall can’t install the downloaded update while its library is unavailable. Follow Recall’s steps for the library first. The update may install when Recall quits."
         case .checkingClients: "Checking that Recall is ready to restart."

@@ -43,6 +43,14 @@ public final class LiveExclusions: Sendable {
         tellObservers()
     }
 
+    public func leavePrivateWindowsOut() {
+        value.withLock {
+            $0.version += 1
+            $0.list.recordsPrivateWindows = false
+        }
+        tellObservers()
+    }
+
     package func observe(_ handler: @escaping @Sendable () -> Void) -> Observer {
         let id = Observer()
         value.withLock { $0.observers[id] = handler }

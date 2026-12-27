@@ -234,7 +234,7 @@ private func followUp(
         let replay = try await followUp(
             server,
             arguments,
-            label: "speech mic Pilot, \(expected.count) hit"
+            label: "speech mic Pilot, \(expected.count) result"
         )
         #expect(replay["since"] == .string(since ?? start))
         #expect(replay["until"] == .string(until ?? end))

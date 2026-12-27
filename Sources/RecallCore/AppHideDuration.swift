@@ -3,6 +3,8 @@ import Foundation
 public enum AppHideDuration: CaseIterable, Equatable, Sendable {
     case fifteenMinutes, oneHour, untilTomorrow, always
 
+    package static let lead: TimeInterval = 3
+
     func end(from now: Date, calendar: Calendar) -> Date? {
         switch self {
         case .fifteenMinutes: now.addingTimeInterval(900)
@@ -79,7 +81,8 @@ extension ShareFilter {
         intervals.removeAll(where: replaced.contains)
         let chosen = duration?.end(from: now, calendar: calendar) ?? now
         let end = max(chosen, kept ?? chosen)
-        let starts = Set(replaced.map(\.start) + [now])
+        let begins = duration == nil ? now : now.addingTimeInterval(-AppHideDuration.lead)
+        let starts = Set(replaced.map(\.start) + [begins])
         for start in starts.sorted() where start < end {
             intervals.append(AppHideInterval(bundleID: bundleID, start: start, end: end))
         }

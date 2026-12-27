@@ -4,6 +4,7 @@ import RecallKit
 
 struct ContextRangeStore {
     static let key = "contextRangeMarkingSince"
+    static let onKey = "contextRangeIsOn"
 
     let defaults: UserDefaults?
     let log: (String) -> Void
@@ -24,6 +25,16 @@ struct ContextRangeStore {
     }
 
     var start: Date? { defaults?.object(forKey: Self.key) as? Date }
+
+    var isOn: Bool { defaults?.object(forKey: Self.onKey) as? Bool ?? false }
+
+    func saveOn(_ on: Bool) {
+        if on {
+            defaults?.set(true, forKey: Self.onKey)
+        } else {
+            defaults?.removeObject(forKey: Self.onKey)
+        }
+    }
 
     func save(_ start: Date?) {
         guard let defaults else { return }

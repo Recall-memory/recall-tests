@@ -82,7 +82,8 @@ package struct CoverageWriter: Sendable {
         endedAt: Date,
         width: Int,
         height: Int,
-        evidence: SegmentEvidence
+        evidence: SegmentEvidence,
+        isLost: (any Error) -> Bool = { _ in true }
     ) throws -> LocalOnlyMovie {
         guard evidence.slots.contains(where: { $0.restriction.isLocalOnly }) else {
             throw CoverageProblem.evidenceMismatch
@@ -139,7 +140,9 @@ package struct CoverageWriter: Sendable {
             )
         } catch {
             store.paths.discard(witnesses: [witness])
-            MediaLossLog(dataDirectory: store.main.folder.dataDirectory).record(1, at: Date())
+            if isLost(error) {
+                MediaLossLog(dataDirectory: store.main.folder.dataDirectory).record(1, at: Date())
+            }
             throw error
         }
     }

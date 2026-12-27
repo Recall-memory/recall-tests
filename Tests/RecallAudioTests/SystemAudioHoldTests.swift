@@ -31,7 +31,8 @@ struct SystemAudioRig {
         keepsSilence: Bool = true,
         speechCheck: (any SpeechCheck)? = nil,
         savedControl: @escaping @Sendable () -> RecordingState = { RecordingState(callMode: true) },
-        isAway: @escaping @Sendable () -> Bool = { false }
+        isAway: @escaping @Sendable () -> Bool = { false },
+        refuses: @escaping @Sendable (ContinuousClock.Instant) -> Bool = { _ in false }
     ) throws {
         start = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let clock = TestClock(start)
@@ -79,6 +80,7 @@ struct SystemAudioRig {
             watchesSleep: false,
             speechCheck: speechCheck,
             isAway: isAway,
+            refuses: refuses,
             now: { clock.instant }
         )
     }
@@ -390,6 +392,37 @@ private final class AwayFlag: @unchecked Sendable {
 
     let chunks = await rig.finish()
     #expect(chunks.isEmpty)
+}
+
+private final class LockTime: @unchecked Sendable {
+    private let lock = NSLock()
+    private var from: ContinuousClock.Instant?
+
+    func set(_ moment: ContinuousClock.Instant) { lock.withLock { from = moment } }
+
+    func refuses(_ heard: ContinuousClock.Instant) -> Bool {
+        lock.withLock { from.map { heard >= $0 } ?? false }
+    }
+}
+
+@Test func heldSystemAudioIsSplitAtALockTheAppHasNotHandled() async throws {
+    let locked = LockTime()
+    let rig = try SystemAudioRig(refuses: { locked.refuses($0) })
+    try await rig.recorder.start()
+    await rig.recorder.apply(callState())
+
+    rig.source.play([callApp.processID: callLevel], seconds: 5, from: rig.at(0))
+    #expect(rig.input.heldSeconds > 4.9)
+    locked.set(rig.clock.heard(at: rig.at(2.95)))
+    await rig.survey(at: 5)
+    let savedBeforeTheAppAnswers = await eventually { !rig.handler.chunks.isEmpty }
+    #expect(savedBeforeTheAppAnswers)
+
+    let chunks = await rig.finish()
+    #expect(chunks.count == 1)
+    #expect(count(of: callLevel, in: chunks) == 3 * perSecond)
+    #expect(chunks.first?.startedAt == rig.at(0))
+    #expect(chunks.first?.startsNewStretch == false)
 }
 
 @Test func onTheSpeechGatedPathSpeechThatLeaksWhileHearingNothingIsDropped() async throws {

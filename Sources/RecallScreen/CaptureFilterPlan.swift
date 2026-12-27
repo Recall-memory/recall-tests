@@ -9,10 +9,16 @@ public struct CaptureFilterPlan: Equatable, Sendable {
     public var clearedBrowserWindows: [UInt32: String] = [:]
     public var localOnlyBrowserWindows: [UInt32: String] = [:]
     public var leftOutProcessIDs: Set<Int32> = []
+    var leftOutNames = SeenNames()
+    var appNames: [Int32: Set<String>] = [:]
     private(set) var unnamedBackgroundProcesses: Set<Int32> = []
     private(set) var unnamedOnScreen: Set<Int32> = []
     private(set) var recordingEvidence = false
+    private(set) var savesEveryWindow = false
     var streamProcessIDs: Set<Int32> { includedProcessIDs.subtracting(unnamedBackgroundProcesses) }
+    var streamBundleIDs: Set<String> {
+        streamProcessIDs.reduce(into: []) { $0.formUnion(appNames[$1] ?? []) }
+    }
     public var titleCheckedProcessIDs: Set<Int32> = []
     public var clearedWindows: [UInt32: String] = [:]
     public var bundleIDs: [Int32: String] = [:]
@@ -37,15 +43,21 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         titleReads: WindowTitleReads = WindowTitleReads(),
         unreadAddress: UnreadAddressPolicy = .leaveOut,
         recordingEvidence: Bool = false,
-        ownWindows: [UInt32: UUID] = [:]
+        ownWindows: [UInt32: UUID] = [:],
+        geckoProcessIDs: Set<Int32> = [],
+        leftOutFamily: Set<Int32> = [],
+        sameName: Set<Int32> = []
     ) -> CaptureFilterPlan {
         var plan = CaptureFilterPlan(includedProcessIDs: [], exceptedWindowIDs: [])
         plan.leftOutProcessIDs = leftOut(
             apps: apps,
             exclusions: exclusions,
             ownProcessID: ownProcessID,
-            ownBundleID: ownBundleID
+            ownBundleID: ownBundleID,
+            also: geckoProcessIDs.union(leftOutFamily)
         )
+        .union(sameName)
+        plan.savesEveryWindow = unreadAddress == .saveEveryWindow
         var unnamed = Set<Int32>()
         plan.recordingEvidence = recordingEvidence
         if recordingEvidence {
@@ -70,7 +82,8 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             included[app.processID] = app
             if app.isBrowser {
                 plan.browserProcessIDs.insert(app.processID)
-            } else if titleReads.trusted, !exclusions.recordsPrivateWindows {
+            } else if titleReads.trusted, !exclusions.recordsPrivateWindows, !plan.savesEveryWindow
+            {
                 plan.titleCheckedProcessIDs.insert(app.processID)
             }
         }
@@ -78,6 +91,20 @@ public struct CaptureFilterPlan: Equatable, Sendable {
             plan.ownWindows = ownWindows
             plan.ownProcessID = ownProcessID
             plan.bundleIDs[ownProcessID] = ownBundleID
+        }
+        guard !plan.savesEveryWindow else {
+            let shown = Set(
+                windows.lazy.filter { $0.isOnScreen && $0.mayShowAPage }.map(\.processID)
+            )
+            plan.videoDoubts =
+                Set(
+                    apps.lazy
+                        .filter { geckoProcessIDs.contains($0.processID) }
+                        .filter { shown.contains($0.processID) }
+                        .map { AudioDoubt.unreadWindow(app: $0.displayName) }
+                )
+                .sorted()
+            return plan
         }
         var doubts = Set<AudioDoubt>()
         for window in windows {
@@ -207,7 +234,8 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         apps: [ScreenApp],
         exclusions: ExclusionList,
         ownProcessID: Int32,
-        ownBundleID: String?
+        ownBundleID: String?,
+        also others: Set<Int32> = []
     ) -> Set<Int32> {
         var bundles = exclusions.effectiveBundleIDs.map { $0.lowercased() }
         if let ownBundleID, !ownBundleID.isEmpty {
@@ -228,7 +256,7 @@ public struct CaptureFilterPlan: Equatable, Sendable {
         }
         var leftOut = Set(
             apps.filter { app in
-                app.processID == ownProcessID
+                app.processID == ownProcessID || others.contains(app.processID)
                     || matches(app.bundleID)
             }
             .map(\.processID)

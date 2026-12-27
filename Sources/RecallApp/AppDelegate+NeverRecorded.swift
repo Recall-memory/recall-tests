@@ -23,7 +23,11 @@ extension AppDelegate {
             ProblemAlert.show(
                 "Recall could not save that change",
                 message: (error as? ConfigFileError)?.isMissing == true
-                    ? NeverRecordedSection.missing
+                    ? NeverRecordedSection.unreadable(
+                        isMissing: true,
+                        isRunning: list != nil,
+                        state: controller.state
+                    )
                     : "The list is the same as before. " + ProblemAlert.advice(for: error),
                 details: "\(error)"
             )
@@ -31,6 +35,10 @@ extension AppDelegate {
         }
         refreshNeverRecorded()
         guard let list else { return }
+        restartScreen(with: list, askedFrom: place)
+    }
+
+    func restartScreen(with list: LiveExclusions, askedFrom place: AskedWindow.Place) {
         let began = ContinuousClock.now
         let restart = lifecycleCoordinator.enqueue { [weak self] sources in
             let restarted = await sources.restartScreen { list.endChange() }
@@ -55,8 +63,8 @@ extension AppDelegate {
     static func restartProblem(isHeld: Bool) -> String {
         let now =
             isHeld
-            ? "Your list is saved, but Recall isn’t recording your screen now."
-            : "Your list is saved and in use, but a screen recorder isn’t answering. Some of your screen may not be saved right now."
+            ? "Your change counts, but Recall isn’t recording your screen now."
+            : "Your change is in use, but a screen recorder isn’t answering. Some of your screen may not be saved right now."
         return now
             + " Unless you pause, it starts again when the recorder answers. If that takes long, quit Recall and open it again. This doesn’t stop sound."
     }
@@ -79,7 +87,7 @@ extension AppDelegate {
                     isHeld: context?.exclusions.isChanging == true
                 ),
                 details:
-                    "A screen recorder didn’t answer while the list of apps and websites changed.",
+                    "A screen recorder didn’t answer while what Recall leaves out changed.",
                 run: { $0.runModal() }
             )
         }

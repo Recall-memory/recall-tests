@@ -57,16 +57,18 @@ final class AppStatusWriter {
     }
 
     func refreshStartupIfDue(_ state: MenuState, now: Date = Date()) {
-        guard state.isSetupPending || state.shownQuietStop != nil, heartbeatDue(at: now)
+        guard state.isSetupPending || state.shownQuietStop != nil || state.isSavingStopped,
+            heartbeatDue(at: now)
         else { return }
         write(state, now: now)
     }
 
     func write(_ state: MenuState, now: Date = Date(), evenIfUnchanged: Bool = false) {
-        let holdsUnsavedChoice =
+        let holdsUnsavedPause =
             state.initialPauseUnconfirmed
             || RecordingControl(dataDirectory: dataDirectory).holdsUnsavedPause
-        unsavedPause.isOn = holdsUnsavedChoice
+        unsavedPause.isOn = holdsUnsavedPause
+        let holdsUnsavedChoice = holdsUnsavedPause || state.recordChoiceIsUnsaved
         let permissions = readPermissions()
         let (appState, message) = state.appStatus
         if loginItem == nil || now.timeIntervalSince(loginItemReadAt) > 60 {

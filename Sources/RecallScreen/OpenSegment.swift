@@ -5,6 +5,7 @@ final class OpenSegment: @unchecked Sendable {
     let displayID: UInt32
     let startedAt: Date
     let localOnly: Bool
+    let savesEveryWindow: Bool
     let session: CaptureSessionID?
     let ownWindow: UUID?
     private let ownWindows: OwnWindows
@@ -40,6 +41,7 @@ final class OpenSegment: @unchecked Sendable {
         ownWindow = frame.ownWindow
         self.ownWindows = ownWindows
         self.localOnly = localOnly
+        savesEveryWindow = localOnly && Self.savesEveryWindow(frame.visibility)
         self.session = session
         self.coverage = session == nil ? nil : coverage
         encoder = try makeEncoder(frame.width, frame.height)
@@ -56,6 +58,13 @@ final class OpenSegment: @unchecked Sendable {
     }
 
     func holdsFrames(in ranges: [ClosedRange<Date>]) -> Bool {
+        if savesEveryWindow, let first = frames.first?.capturedAt {
+            return ranges.contains { first <= $0.upperBound }
+        }
+        return framesAreTaken(in: ranges)
+    }
+
+    private func framesAreTaken(in ranges: [ClosedRange<Date>]) -> Bool {
         frames.contains { frame in ranges.contains { $0.contains(frame.capturedAt) } }
     }
 
@@ -132,8 +141,12 @@ final class OpenSegment: @unchecked Sendable {
         )
     }
 
+    static let longestLocalOnly = CoverageLimits.maxSegmentSpan - 1
+
     private func shownUntil(_ end: Date, _ lastFrame: Date) -> Date {
-        guard let ownWindow else { return end }
+        guard let ownWindow else {
+            return localOnly ? min(end, startedAt.addingTimeInterval(Self.longestLocalOnly)) : end
+        }
         let seen = ownWindows.lastSaw(ownWindow, on: displayID) ?? lastFrame
         return min(end, seen.addingTimeInterval(OwnWindows.longestTail))
     }
@@ -161,6 +174,11 @@ final class OpenSegment: @unchecked Sendable {
         )
         if !localOnly { evidence.attribution = .captureFilter }
         return evidence
+    }
+
+    static func savesEveryWindow(_ visibility: CaptureVisibility) -> Bool {
+        guard case .localOnly(let windowIDs) = visibility else { return false }
+        return windowIDs.contains(CaptureVisibility.noWindow)
     }
 
     private static func affectedWindows(_ visibility: CaptureVisibility) -> [UInt32] {

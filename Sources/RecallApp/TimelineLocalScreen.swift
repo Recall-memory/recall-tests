@@ -8,8 +8,33 @@ enum TimelineLocalScreen {
 
     static func hidden(in context: CaptureContext) throws -> ShareFilter {
         let folder = context.dataDirectory
-        return try ConfigFile.claudeFilter(in: folder)
+        return try ConfigFile.savedFilter(in: folder)
             ?? RecallConfig(dataDirectory: folder).claudeHidden
+    }
+
+    @MainActor
+    static func notesAccess(to context: CaptureContext, reopening: Bool)
+        -> (@MainActor () -> Bool)?
+    {
+        var original: ShareFilter?
+        var wasLost = false
+        do {
+            original = try hidden(in: context)
+        } catch {
+            guard reopening, (error as? ConfigFileError)?.isLost == true else { return nil }
+            wasLost = true
+        }
+        return {
+            do {
+                let current = try hidden(in: context)
+                wasLost = false
+                if original == nil { original = current }
+                return current == original
+            } catch {
+                if (error as? ConfigFileError)?.isLost == true { wasLost = true }
+                return wasLost
+            }
+        }
     }
 
     static func spans(of evidence: TimelineEvidence, window: RecentReplayWindow?)
@@ -26,16 +51,23 @@ enum TimelineLocalScreen {
     static func shows(in window: RecentReplayWindow, context: CaptureContext) async -> Bool {
         guard window.duration > 0 else { return false }
         return await Task.detached(priority: .utility) {
-            guard let hidden = try? Self.hidden(in: context) else { return false }
             let reader = CoverageReader(
-                database: context.database.hiding(hidden),
+                database: context.database,
                 files: context.mediaFiles
             )
             let frames = try? reader.localOnlyFrames(
                 from: window.start.addingTimeInterval(-LocalPlayLookup.hold),
                 to: window.end
             )
-            return frames?.isEmpty == false
+            if frames?.isEmpty == false { return true }
+            let lookup = LocalPlayLookup(context: context, hidden: ShareFilter())
+            let displays = try? lookup.evidenced(from: window.start, to: window.end, near: [])
+            return (displays ?? []).contains {
+                guard case .local? = try? lookup.view(at: window.start, displayID: $0) else {
+                    return false
+                }
+                return true
+            }
         }.value
     }
 

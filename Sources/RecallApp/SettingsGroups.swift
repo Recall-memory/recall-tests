@@ -85,6 +85,7 @@ extension SettingsSection {
         switch self {
         case .general, .shortcuts, .storage, .developer: .gray
         case .recording: .red
+        case .theme: .teal
         case .sound: .orange
         case .neverRecorded: .pink
         case .aiApps: .purple
@@ -107,7 +108,7 @@ extension SettingsSection {
                 Self.split(entries) { $0 == .toggleScreenImages }
             case .shortcuts: Self.shortcuts(entries)
             case .diagnostics: Self.diagnostics(entries)
-            case .hiddenApps, .cloudApps, .neverRecorded: []
+            case .hiddenApps, .cloudApps, .neverRecorded, .theme: []
             case .storage: Self.storage(entries)
             default: [SettingsGroup(rows: SettingsRow.group(entries))]
             }
@@ -157,18 +158,10 @@ extension SettingsSection {
     private static func recording(_ entries: [MenuEntry]) -> [SettingsGroup] {
         var main = SettingsGroup()
         var trials = SettingsGroup(title: "Trials")
-        var windows: [SettingsRow] = []
         var plain: [MenuEntry] = []
         for entry in entries {
             switch entry {
             case .info(trialNotes): trials.footer = trialNotes
-            case .info(let text) where text.hasPrefix(privateWindowsPrefix):
-                windows.append(
-                    .value(
-                        "Private windows",
-                        String(text.dropFirst(privateWindowsPrefix.count)).capitalizedFirst
-                    )
-                )
             default: plain.append(entry)
             }
         }
@@ -183,7 +176,6 @@ extension SettingsSection {
             default: main.rows.append(row)
             }
         }
-        main.rows += windows
         return [main, trials]
     }
 
@@ -234,8 +226,6 @@ extension SettingsSection {
 
     static let backupRemovalNote =
         "Back Up Everything keeps its own copy. To remove that too, turn it off first and wait until it’s off. Otherwise the copy stays on Google Drive, and Recall can’t remove it any more."
-
-    static let privateWindowsPrefix = "Private windows "
 
     private static func diagnostics(_ entries: [MenuEntry]) -> [SettingsGroup] {
         let rows = SettingsRow.group(entries).map { row -> SettingsRow in

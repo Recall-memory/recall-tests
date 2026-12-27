@@ -44,7 +44,7 @@ final class SettingsModel {
     var hiddenApps: [ActiveAppHide] = []
     var hiddenAppsUnavailable = false
     var neverRecorded: [ExclusionEntry]? = []
-    var settingsFileIsMissing: Bool { !ConfigFile.exists(in: dataDirectory) }
+    var settingsFileIsMissing: Bool { ConfigFile.isGone(in: dataDirectory) }
     @ObservationIgnored var exclusionsInUse: @MainActor () -> ExclusionList? = { nil }
     private let dataDirectory: URL
     var hotKeys: [String] = []
@@ -95,9 +95,10 @@ final class SettingsModel {
         switch item {
         case .remoteMCP: remote != nil
         case .ownWindows, .excludedApps, .excludedSites, .firstAnswer, .agentInstructions,
-            .hiddenApps, .storageSizes, .login,
+            .hiddenApps, .theme, .followTheDay, .storageSizes, .login,
             .accessibility, .screenRecording, .microphone, .recheckPermissions, .status:
             true
+        case .privateWindows: state.recordsPrivateWindows != nil
         case .meetingNotes: meetings != nil
         case .quickSearch: quickSearchShortcut != nil
         case .timeMarker: contextRange != nil
@@ -233,7 +234,8 @@ struct SettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             if !model.cleaningUp {
-                sidebar.frame(width: PanelMetrics.sidebar)
+                GeometryReader { place in sidebar(height: place.size.height) }
+                    .frame(width: PanelMetrics.sidebar)
                 Divider().overlay(alignment: .top) {
                     PanelDragArea().frame(height: PanelMetrics.header)
                 }
@@ -243,14 +245,16 @@ struct SettingsView: View {
                     .font(.title3.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
                     .allowsHitTesting(false)
+                    .modifier(ThemeWords())
                     .padding(.leading, PanelMetrics.edge)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: PanelMetrics.header)
                     .background(PanelDragArea())
                     .zIndex(1)
                 if model.page == nil {
-                    Text(model.section.purpose)
-                        .foregroundStyle(.secondary)
+                    Text(model.section.purpose(savesEveryWindow: model.state.videoShowsEveryWindow))
+                        .foregroundStyle(.quiet)
+                        .modifier(ThemeWords())
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, PanelMetrics.edge)
                         .padding(.top, -PanelMetrics.lift)
@@ -264,11 +268,13 @@ struct SettingsView: View {
                         .scrollContentBackground(.hidden)
                         .contentMargins(.top, 0, for: .scrollContent)
                         .padding(.top, -PanelMetrics.lift)
+                        .modifier(ThemeWords())
+                        .modifier(ThemeRimSpace())
                 } else {
                     pane
                 }
             }
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(ThemePane())
         }
         .onChange(of: model.section) { model.refresh() }
         .onChange(of: model.page) { if model.page != nil { sidebarFocused = false } }
@@ -294,7 +300,7 @@ struct SettingsView: View {
         }
     }
 
-    private var sidebar: some View {
+    private func sidebar(height: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 if model.page != nil {
@@ -307,6 +313,7 @@ struct SettingsView: View {
                 }
                 Spacer(minLength: 0)
             }
+            .modifier(ThemeWords())
             .padding(.leading, PanelMetrics.tight)
             .frame(height: PanelMetrics.header)
             .background(PanelDragArea())
@@ -315,12 +322,12 @@ struct SettingsView: View {
             if model.isSearching {
                 SettingsSearchResults(model: model)
             } else {
-                sections
+                sections(height: height)
             }
         }
     }
 
-    private var sections: some View {
+    private func sections(height: CGFloat) -> some View {
         VStack(spacing: 0) {
             List(
                 selection: Binding<SettingsSection?>(
@@ -332,7 +339,7 @@ struct SettingsView: View {
                     Section {
                         ForEach(group) { section in
                             Label {
-                                Text(section.rawValue)
+                                Text(section.rawValue).modifier(ThemeSidebarText())
                             } icon: {
                                 SettingsIcon(section: section)
                             }
@@ -347,14 +354,28 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .contentMargins(.top, 0, for: .scrollContent)
             .padding(.top, -PanelMetrics.tight * 2)
+            .modifier(ThemeSidebarSpace(isShort: height < PanelPlaces.size.height))
             .accessibilityLabel("Settings sections")
             .focused($sidebarFocused)
             .onAppear { sidebarFocused = model.page == nil && !searchFocused }
         }
     }
 
+    @ViewBuilder private var page: some View {
+        if model.section == .theme {
+            Form { ThemeSettings(mark: model.mark) }
+        } else {
+            form.modifier(ThemeWords())
+        }
+    }
+
     private var pane: some View {
-        form
+        page
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .contentMargins(.top, 0, for: .scrollContent)
+            .padding(.top, -PanelMetrics.lift)
+            .modifier(ThemeRimSpace())
             .id(model.section)
             .id(model.presentation)
     }
@@ -381,7 +402,7 @@ struct SettingsView: View {
                 StorageSummary(
                     measure: model.storage,
                     mark: model.mark,
-                    limitNote: model.state.storageLimitNote,
+                    limitNote: model.state.shownStorageLimitNote,
                     earlierNote: model.state.earlierRecordings?.text
                 )
             }
@@ -397,6 +418,13 @@ struct SettingsView: View {
                     )
                 }
                 if index == 0, model.section == .recording {
+                    if model.state.recordsPrivateWindows != nil {
+                        RecordChoiceSettings(
+                            state: model.state,
+                            mark: model.mark,
+                            handle: model.handle
+                        )
+                    }
                     OwnWindowSettings(choice: model.state.control.ownWindows, mark: model.mark) {
                         model.handle(.control(.recordOwnWindows($0)))
                     }
@@ -423,10 +451,6 @@ struct SettingsView: View {
             if model.section == .hiddenApps { HiddenAppsSection(model: model) }
             if model.section == .neverRecorded { NeverRecordedSection(model: model) }
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .contentMargins(.top, 0, for: .scrollContent)
-        .padding(.top, -PanelMetrics.lift)
     }
 
     private func section(_ group: SettingsGroup, first: Bool) -> some View {
@@ -456,7 +480,7 @@ struct SettingsView: View {
         switch row {
         case .entry(.info(let text)):
             Text(verbatim: text)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.quiet)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -523,7 +547,7 @@ struct SettingsView: View {
                                 systemName: step.isComplete
                                     ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
                             )
-                            .foregroundStyle(step.isComplete ? .green : .orange)
+                            .foregroundStyle(ThemeInk(role: step.isComplete ? .good : .warning))
                             .accessibilityHidden(true)
                         }
                         if step.isComplete || !PermissionGuide.guided.contains(step.permission) {
@@ -572,6 +596,7 @@ struct SettingsView: View {
                 Text(item.title).tag(item.updateConsent)
             }
         }
+        .modifier(ThemeControl())
         .pickerStyle(.radioGroup)
     }
 
@@ -594,7 +619,7 @@ struct SettingsView: View {
             Button(item.title) { model.handle(item.action) }
             if let shortcut = item.shortcut {
                 Spacer()
-                Text(shortcut.symbols).foregroundStyle(.secondary)
+                Text(shortcut.symbols).foregroundStyle(.quiet)
             }
         }
     }

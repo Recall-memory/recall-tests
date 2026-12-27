@@ -79,3 +79,34 @@ private func decoded(_ text: String) throws -> RecordingState {
     #expect(state.recordsScreen == before.1)
     #expect(state.recordsScreenPixels == before.2)
 }
+
+@Test func savingEveryWindowIsOffUnlessItIsSaidPlainly() throws {
+    for trial in [
+        "{}",
+        #"{"saveEveryWindow": "yes"}"#,
+        #"{"saveEveryWindow": 1}"#,
+        #"{"saveEveryWindow": false}"#,
+    ] {
+        let state = try decoded(#"{"visualTrial": \#(trial)}"#)
+        #expect(state.visualTrial.unreadAddress == .leaveOut)
+        #expect(state.visualTrial == .off)
+    }
+    #expect(RecordingState().visualTrial.unreadAddress == .leaveOut)
+    #expect(RecordingState.unreadable.visualTrial.unreadAddress == .leaveOut)
+}
+
+@Test func savingEveryWindowCountsAsRecordingMoreAndChangesNoSound() throws {
+    let before = RecordingState(callMode: true)
+    var after = before
+    after.visualTrial.saveEveryWindow = true
+
+    #expect(after.visualTrial.unreadAddress == .saveEveryWindow)
+    #expect(after.visualTrial != .off)
+    #expect(after.recordsMore(than: before))
+    #expect(!before.recordsMore(than: after))
+    #expect(after.recordsSystemAudio == before.recordsSystemAudio)
+    #expect(after.recordsMicrophone == before.recordsMicrophone)
+    #expect(try decoded(String(decoding: JSONEncoder().encode(after), as: UTF8.self)) == after)
+    after.visualTrial.keepUnreadAddressLocally = true
+    #expect(after.visualTrial.unreadAddress == .saveEveryWindow)
+}

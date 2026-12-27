@@ -195,8 +195,13 @@ package struct UpdateWayBack: Sendable {
         }
     }
 
+    var settingsAreLost: Bool {
+        SettingsFileMark.settingsAreLost(in: folder.deletingLastPathComponent())
+    }
+
     package func settingsAreReadable(_ record: Record) throws {
         let directory = folder.deletingLastPathComponent()
+        guard !settingsAreLost else { throw Failure.inUse }
         let config = Self.contents(of: UserSettings.fileName, in: directory)
         let control = Self.contents(of: RecordingControl.fileName, in: directory)
         do {
@@ -204,6 +209,15 @@ package struct UpdateWayBack: Sendable {
             if let control { _ = try JSONDecoder().decode(RecordingState.self, from: control) }
         } catch {
             throw Failure.settingsChanged
+        }
+        do {
+            try RecordChoiceFile.finish(in: directory, waitingUpTo: 5)
+        } catch StorageError.keyLockFailed(_, EWOULDBLOCK) {
+            throw Failure.inUse
+        } catch StorageError.lockWaitTimedOut {
+            throw Failure.inUse
+        } catch {
+            throw Failure.choiceNotSaved
         }
         let known = Set(record.settings)
         guard Self.settingNames(in: directory).allSatisfy(known.contains) else {

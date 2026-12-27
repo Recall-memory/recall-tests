@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import RecallCore
 
 actor FrameFlow {
@@ -14,6 +15,7 @@ actor FrameFlow {
     nonisolated let witness = AppWitness()
     nonisolated let ownPictures = OwnWindowPictures()
     private nonisolated let missed: MissedPictures?
+    private let leftOut: LeftOutWatch?
     private let exclusions: ExclusionList
     private let now: @Sendable () -> ContinuousClock.Instant
     private var sync = FilterSync()
@@ -28,18 +30,23 @@ actor FrameFlow {
         listWindows: @escaping @Sendable () -> [OnScreenWindow] = OnScreenWindow.all,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
         ownWindows: OwnWindows = .shared,
-        missed: MissedPictures? = MissedPictures()
+        missed: MissedPictures? = MissedPictures(),
+        longestHold: TimeInterval = HeldFrames.longestHold,
+        leftOut: LeftOutWatch? = nil
     ) {
         gate = CaptureGate(
             exclusions: exclusions,
             listWindows: listWindows,
             ownWindows: ownWindows,
-            now: now
+            now: now,
+            leftOut: leftOut
         )
+        self.leftOut = leftOut
         held = HeldFrames(
             maxFramesPerSecond: maxFramesPerSecond,
             displays: displays,
-            ledger: ledger
+            ledger: ledger,
+            longestHold: longestHold
         )
         self.ledger = ledger
         self.missed = missed
@@ -58,6 +65,7 @@ actor FrameFlow {
         session += 1
         self.plan = plan
         sync.started(on: displays, plan: plan)
+        leftOut?.names.streams(sync.namedBundleIDs)
         witness.streamShows(plan, on: displays, since: nil)
         gate.filters.started(plan, on: displays)
         gate.filterApplied(plan, exclusions: exclusions)
@@ -151,8 +159,15 @@ actor FrameFlow {
                 front,
                 ordinary: admitted.ordinaryProcessIDs
             )
+            if let front, gate.savesEveryWindow, gate.holdsFront(front, on: displayFrame) {
+                stamped.visibility = stamped.visibility.merged(
+                    with: .localOnly(windowIDs: [front.windowID])
+                )
+            }
             stamped.ownWindow = admitted.ownWindow
             stamped.sight = admitted.sight
+            stamped.shownProcessIDs = admitted.shownProcessIDs
+                .union(frame.fillTicket?.shownProcessIDs ?? [])
             stamped.front =
                 admitted.ownWindow != nil
                 ? nil
@@ -185,6 +200,7 @@ actor FrameFlow {
     }
 
     nonisolated func windowAppeared(at time: ContinuousClock.Instant) {
+        guard !gate.savesEveryWindow else { return }
         held.windowAppeared(at: time)
     }
 
@@ -198,9 +214,15 @@ actor FrameFlow {
         startedAt: ContinuousClock.Instant,
         plan: CaptureFilterPlan,
         displays: [UInt32],
+        early: (@Sendable ([ScreenFrame]) -> Void)? = nil,
         apply: @Sendable (UInt32) async -> Bool
     ) async -> Surveyed {
         let current = session
+        if let early, sync.onlyShowsMore(plan, displays: displays),
+            !sync.behind(plan, displays: displays).isEmpty
+        {
+            early(releaseBeforeUpdate(startedAt: startedAt))
+        }
         var result = await judged(
             startedAt: startedAt,
             plan: plan,
@@ -216,6 +238,27 @@ actor FrameFlow {
         return result
     }
 
+    private func mayShowLeftOut(among names: Set<String>) -> ((ScreenFrame) -> Bool)? {
+        leftOut.map { leftOut in
+            { leftOut.names.mayShow($0.shownProcessIDs, among: names) }
+        }
+    }
+
+    private func releaseBeforeUpdate(startedAt: ContinuousClock.Instant) -> [ScreenFrame] {
+        let ready = held.surveyFinished(
+            startedAt: startedAt,
+            appliedAt: nil,
+            tightened: false,
+            unless: mayShowLeftOut(among: sync.namedBundleIDs)
+        )
+        gate.released(ready)
+        missed?.released(ready)
+        let own = ownPictures.take(upTo: startedAt)
+        ledger.released(own.count)
+        if !own.isEmpty { gate.owePicture(on: Set(own.map(\.displayID))) }
+        return (ready + own).sorted { $0.capturedAt < $1.capturedAt }
+    }
+
     private func judged(
         startedAt: ContinuousClock.Instant,
         plan target: CaptureFilterPlan,
@@ -225,6 +268,7 @@ actor FrameFlow {
         let current = session
         ledger.surveyTook(now() - startedAt)
         var state = sync
+        let namedBefore = sync.namedBundleIDs
         let witness = witness
         let filters = gate.filters
         filters.learn(target)
@@ -250,6 +294,8 @@ actor FrameFlow {
         }
         guard current == session else { return Surveyed() }
         sync = state
+        leftOut?.names.streams(sync.namedBundleIDs)
+        defer { leftOut?.names.settled(before: startedAt) }
         var result = Surveyed()
         var appliedAt: ContinuousClock.Instant?
         var tightened = false
@@ -281,7 +327,8 @@ actor FrameFlow {
         result.released = held.surveyFinished(
             startedAt: startedAt,
             appliedAt: appliedAt,
-            tightened: tightened
+            tightened: tightened,
+            unless: mayShowLeftOut(among: namedBefore.union(sync.namedBundleIDs))
         )
         gate.released(result.released)
         missed?.released(result.released)

@@ -8,7 +8,11 @@ import Testing
 
 @MainActor
 private final class QuietInput: ContextRangeInput {
-    func start(_ deliver: @escaping @MainActor (ContextRangeGesture.Input) -> Void) -> Bool { true }
+    var starts = 0
+    func start(_ deliver: @escaping @MainActor (ContextRangeGesture.Input) -> Void) -> Bool {
+        starts += 1
+        return true
+    }
     func stop() {}
     func keyboardIsClear() -> Bool { true }
 }
@@ -38,11 +42,13 @@ private final class Mac {
         ContextRangeStore(defaults: defaults) { [weak self] in self?.log.append($0) }
     }
 
-    func launch() -> ContextRangeController {
+    func launch(input: QuietInput = QuietInput()) -> ContextRangeController {
         let store = store
         menus = []
         let marker = ContextRangeController(
-            input: QuietInput(),
+            input: input,
+            savedOn: store.isOn,
+            saveOn: { store.saveOn($0) },
             savedMark: store.start,
             saveMark: { store.save($0) },
             wasDeleted: { [weak self] in
@@ -107,7 +113,7 @@ struct ContextRangeRestartTests {
     }
 
     @Test(arguments: ["stop", "cancel", "delete", "lock", "pause", "disable"])
-    func markingThatEndedStaysOffAfterARestart(how: String) throws {
+    func markingThatEndedDoesNotGoOnAfterARestart(how: String) throws {
         let mac = try Mac()
         defer { mac.clean() }
         let marker = mac.marking()
@@ -127,7 +133,8 @@ struct ContextRangeRestartTests {
         mac.availability = .ready
         let after = mac.launch()
         after.refreshAvailability()
-        #expect(!after.enabled && !after.active && after.notice == nil)
+        #expect(after.enabled == (how != "disable"))
+        #expect(!after.active && after.notice == nil)
         #expect(mac.log == ["marking on", "marking off"])
     }
 
@@ -155,7 +162,7 @@ struct ContextRangeRestartTests {
             let after = mac.launch()
             if whileStarting { change() }
             after.refreshAvailability()
-            #expect(!after.enabled && !after.active && after.waiting == nil)
+            #expect(after.enabled && !after.active && after.waiting == nil)
             #expect(after.notice?.contains(reason) == true)
             #expect(mac.saved == nil && mac.log == ["marking on", "marking off"])
             #expect(!mac.menus.contains(.marking))
@@ -206,7 +213,7 @@ struct ContextRangeRestartTests {
         #expect(after.waiting != nil && mac.log == ["marking on"])
         mac.date += 12 * 3_600 + 1
         after.refreshAvailability()
-        #expect(after.waiting == nil && !after.enabled && mac.saved == nil)
+        #expect(after.waiting == nil && after.enabled && mac.saved == nil)
         #expect(after.notice?.contains("more than 12 hours ago") == true)
         #expect(mac.log == ["marking on", "marking off"])
     }
@@ -225,6 +232,8 @@ struct ContextRangeRestartTests {
         }
         #expect(after.waiting == nil && mac.saved == nil && mac.log.last == "marking off")
         #expect((after.notice?.contains("were deleted") == true) == (how == "delete"))
+        #expect(after.enabled == (how != "disable"))
+        #expect(mac.launch().enabled == (how != "disable"))
         mac.availability = .ready
         after.refreshAvailability()
         #expect(!after.active)
@@ -276,6 +285,100 @@ struct ContextRangeRestartTests {
         #expect(await recorder.statusLine() == "waiting for Marking")
     }
 
+    @Test func theMarkerStaysOnUntilItIsTurnedOff() throws {
+        let mac = try Mac()
+        defer { mac.clean() }
+        let first = mac.launch()
+        first.refreshAvailability()
+        #expect(!first.enabled)
+        first.shutdown()
+        #expect(!mac.launch().enabled)
+
+        first.setEnabled(true)
+        first.shutdown()
+        for _ in 0..<2 {
+            let next = mac.launch()
+            #expect(next.enabled && !next.active && next.waiting == nil && next.notice == nil)
+            next.refreshAvailability()
+            #expect(next.available && mac.menus.last == .ready)
+            next.shutdown()
+        }
+
+        mac.launch().setEnabled(false)
+        #expect(!mac.launch().enabled)
+        #expect(mac.defaults.object(forKey: ContextRangeStore.onKey) == nil)
+    }
+
+    @Test func withoutAccessibilityTheMarkerWaitsAndStaysOn() throws {
+        let mac = try Mac()
+        defer { mac.clean() }
+        mac.launch().setEnabled(true)
+        mac.availability = .needsAccessibility
+        let input = QuietInput()
+        let after = mac.launch(input: input)
+        #expect(input.starts == 0)
+        after.refreshAvailability()
+        #expect(after.enabled && !after.available && input.starts == 0)
+        #expect(after.guidance.contains("Accessibility"))
+        after.shutdown()
+
+        mac.availability = .ready
+        let next = mac.launch(input: input)
+        #expect(input.starts == 0)
+        next.refreshAvailability()
+        #expect(next.available && input.starts == 1)
+    }
+
+    @Test(arguments: ["yes", 7, Date(timeIntervalSince1970: 0)] as [any Sendable])
+    func aDamagedValueMeansOff(_ value: any Sendable) throws {
+        let mac = try Mac()
+        defer { mac.clean() }
+        mac.defaults.set(value, forKey: ContextRangeStore.onKey)
+        #expect(!mac.launch().enabled)
+    }
+
+    @Test func anOpenMarkFromAnOlderVersionKeepsTheMarkerOn() throws {
+        let mac = try Mac()
+        defer { mac.clean() }
+        mac.defaults.set(mac.date, forKey: ContextRangeStore.key)
+        mac.date += 60
+        let after = mac.launch()
+        after.refreshAvailability()
+        #expect(after.active)
+        after.toggle()
+        after.shutdown()
+        #expect(mac.launch().enabled)
+    }
+
+    @Test(arguments: [true, false])
+    func anOldMarkThatCannotGoOnDoesNotTurnTheMarkerOn(whileWaiting: Bool) throws {
+        let mac = try Mac()
+        defer { mac.clean() }
+        mac.defaults.set(mac.date, forKey: ContextRangeStore.key)
+        mac.availability = .paused
+        if !whileWaiting { mac.date += 13 * 3_600 }
+        let after = mac.launch()
+        #expect(after.enabled == whileWaiting)
+        if whileWaiting { mac.date += 13 * 3_600 }
+        after.refreshAvailability()
+        #expect(!after.enabled && after.waiting == nil && mac.saved == nil)
+        #expect(after.notice?.contains("more than 12 hours ago") == true)
+        #expect(!mac.launch().enabled)
+    }
+
+    @Test func cancellingAnOlderVersionsWaitingMarkKeepsTheMarkerOn() throws {
+        let mac = try Mac()
+        defer { mac.clean() }
+        mac.defaults.set(mac.date, forKey: ContextRangeStore.key)
+        mac.availability = .paused
+        let after = mac.launch()
+        #expect(after.enabled && after.waiting != nil)
+        after.cancelMarking()
+        #expect(after.enabled && after.waiting == nil && mac.saved == nil)
+        after.shutdown()
+        #expect(mac.launch().enabled)
+    }
+
     @Test func onlyTheNormalDataFolderKeepsAMark() throws {
         let mac = try Mac()
         defer { mac.clean() }
@@ -294,6 +397,10 @@ struct ContextRangeRestartTests {
             let kept = store.start == mac.date
             store.save(nil)
             #expect(store.start == nil)
+            store.saveOn(true)
+            #expect(store.isOn == kept)
+            store.saveOn(false)
+            #expect(!store.isOn)
             #expect(log == (kept ? ["marking on", "marking off"] : []))
             return kept
         }

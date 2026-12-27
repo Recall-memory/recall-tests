@@ -24,6 +24,8 @@ final class ContextRangeController {
     private let input: any ContextRangeInput
     private let saveMode: (String) -> Void
     private let saveMark: (Date?) -> Void
+    private let saveOn: (Bool) -> Void
+    @ObservationIgnored private var staysOn: Bool
     private let wasDeleted: (Date) -> Bool
     @ObservationIgnored private var savedMark: Date?
     @ObservationIgnored private var closed = false
@@ -40,6 +42,8 @@ final class ContextRangeController {
         input: any ContextRangeInput,
         savedMode: String? = nil,
         saveMode: @escaping (String) -> Void = { _ in },
+        savedOn: Bool = false,
+        saveOn: @escaping (Bool) -> Void = { _ in },
         savedMark: Date? = nil,
         saveMark: @escaping (Date?) -> Void = { _ in },
         wasDeleted: @escaping (Date) -> Bool = { _ in false },
@@ -51,6 +55,8 @@ final class ContextRangeController {
         self.input = input
         self.saveMode = saveMode
         self.saveMark = saveMark
+        self.saveOn = saveOn
+        staysOn = savedOn
         self.wasDeleted = wasDeleted
         self.savedMark = savedMark
         self.availability = availability
@@ -60,6 +66,7 @@ final class ContextRangeController {
         if let savedMode, let mode = ContextRangeGesture.Mode(rawValue: savedMode) {
             state.mode = mode
         }
+        state.setEnabled(savedOn)
         guard let savedMark else { return }
         if let problem = problem(with: savedMark) {
             drop(because: problem)
@@ -67,6 +74,12 @@ final class ContextRangeController {
             waiting = savedMark
             state.setEnabled(true)
         }
+    }
+
+    private func keepOn(_ on: Bool) {
+        guard on != staysOn else { return }
+        staysOn = on
+        saveOn(on)
     }
 
     private static let deleted = "recordings were deleted after it began"
@@ -83,8 +96,8 @@ final class ContextRangeController {
     private func drop(because problem: String) {
         waiting = nil
         savedMark = nil
-        state.setEnabled(false)
-        notice = "Marking is off, because \(problem)."
+        state.setEnabled(staysOn)
+        notice = "The open mark ended, because \(problem)."
         saveMark(nil)
     }
 
@@ -152,6 +165,7 @@ final class ContextRangeController {
         notice = nil
         suspend()
         state.setEnabled(enabled)
+        keepOn(enabled)
         refreshAvailability()
     }
 
@@ -159,7 +173,7 @@ final class ContextRangeController {
         guard enabled else { return }
         if let waiting, let problem = problem(with: waiting) {
             drop(because: problem)
-            return
+            guard enabled else { return }
         }
         let next = availability()
         guard next == .ready else {
@@ -172,6 +186,7 @@ final class ContextRangeController {
         if let start = waiting {
             waiting = nil
             state.resume(from: start)
+            keepOn(true)
             saveMark(start)
         }
         startListening()
@@ -287,6 +302,7 @@ final class ContextRangeController {
     }
 
     func cancelMarking() {
+        if waiting != nil { keepOn(true) }
         waiting = nil
         endMark()
     }
@@ -386,7 +402,7 @@ struct ContextRangeSettings: View {
     var body: some View {
         Section("Context time marker") {
             Toggle(
-                "Enable time marker for this launch",
+                "Enable time marker",
                 isOn: Binding(
                     get: { controller.enabled },
                     set: { controller.setEnabled($0) }
@@ -403,12 +419,13 @@ struct ContextRangeSettings: View {
                 Text("Single Tap").tag(ContextRangeGesture.Mode.singleTap)
                 Text("Double Tap").tag(ContextRangeGesture.Mode.doubleTap)
             }
+            .modifier(ThemeControl())
             .pickerStyle(.segmented)
             .disabled(controller.active)
             Text(
-                "Mark part of a recording. Stopping copies only a $recall-context command with both times. Nothing is sent. Recall remembers your gesture choice, and when an unfinished mark began, so it can go on after Recall restarts."
+                "Mark part of a recording. Stopping copies only a $recall-context command with both times. Nothing is sent. The marker stays on until you turn it off, unless Recall uses another data folder. Recall also remembers your gesture choice, and when an unfinished mark began, so it can go on after Recall restarts."
             )
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.quiet)
             .fixedSize(horizontal: false, vertical: true)
             if let notice = controller.notice {
                 Text(notice)
@@ -438,12 +455,12 @@ struct ContextRangeSettings: View {
                     "If Fn/Globe triggers a macOS shortcut, use the buttons above. Recall leaves system shortcuts unchanged."
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.quiet)
                 .fixedSize(horizontal: false, vertical: true)
                 Text(
                     "With screen image sharing and a video trial on, copying may save overlapping video segments early, including frames outside the marked time. Pausing later keeps saved video."
                 )
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.quiet)
                 .fixedSize(horizontal: false, vertical: true)
             }
         }
