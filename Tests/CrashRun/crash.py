@@ -755,6 +755,68 @@ def questions(when):
 
 
 questions.before = []
+RECORDER, windows_log, windows_read = str(work / "system-windows"), work / "system-windows.log", 0
+
+
+def record_system_windows():
+    say("SYSTEM WINDOWS BEFORE THE CHECK", sorted(run(WORK, "asks")[1].splitlines()))
+    kept = pathlib.Path(os.environ.get("RUNNER_TEMP") or "/nowhere") / "kept"
+    folder = kept if kept.is_dir() else work / "stuck"
+    folder.mkdir(exist_ok=True)
+    recorder = spawn(RECORDER, "record-system-windows", str(folder), log=str(windows_log))
+    check_system_windows(recorder, "at the start")
+    return recorder
+
+
+def check_system_windows(recorder, when):
+    def found(kind, wanted=lambda event: True):
+        return next((event for event in window_events()[old:] if event["event"] == kind and wanted(event)), None)
+
+    old, end = 0, time.time() + 20
+    while time.time() < end and not found("RECORDING"):
+        time.sleep(0.5)
+    ready, old = found("RECORDING") is not None, len(window_events())
+    say(" ", run(RECORDER, "test-notice")[1])
+    end, notice, closed = time.time() + 40, None, None
+    while time.time() < end and not closed and recorder.poll() is None:
+        time.sleep(1)
+        notice = found("DETAILS", lambda event: "Recorder check" in json.dumps(event["text"]))
+        closed = notice and found("CLOSED", lambda event: event["id"] == notice["id"])
+    picture = notice and notice.get("picture", "none") != "none"
+    good = ready and closed and (picture or when != "at the start")
+    say(f"SYSTEM WINDOW CHECK {when}", "works" if good else f"FAILED, ready {ready}, running {recorder.poll() is None}, seen {bool(notice)}, closed {bool(closed)}, picture {bool(picture)}")
+
+
+def attempt(work, *parts):
+    try:
+        return work(*parts)
+    except Exception as error:
+        say("SYSTEM WINDOWS FAILED", work.__name__, repr(error)[:300])
+
+
+def window_events():
+    events = []
+    for line in windows_log.read_text(errors="replace").split("\n")[:-1] if windows_log.exists() else []:
+        try:
+            events.append(json.loads(line))
+        except ValueError:
+            events.append({"event": "UNREADABLE", "time": time.time(), "id": 0, "text": [line[:300]]})
+    return events
+
+
+def system_windows():
+    global windows_read
+    events = window_events()
+    for event in events[windows_read:]:
+        at = event["time"] - started_at
+        before = [step for step in history if float(step.rsplit("@", 1)[-1]) <= at] if all("@" in step for step in history) else list(history)
+        clock = time.strftime("%H:%M:%S", time.gmtime(event["time"]))
+        if event["event"] == "RECORDING":
+            continue
+        details = " ".join(f"{key} {json.dumps(event[key])}" for key in ("owner", "name", "picture", "bounds", "text") if key in event)
+        say(f"  SYSTEM WINDOW {event['event']} at {at:.0f} s, {clock} UTC, id {event['id']} {details}"[:3000])
+        say("    STEPS BEFORE " + " > ".join(before[-4:]))
+    windows_read = len(events)
 
 
 def rate(recall):
@@ -1010,6 +1072,7 @@ def session(name, settings, fill, steady, length):
             resumed(recall)
         read_reports()
         read_hangs()
+        attempt(system_windows)
         if number % 40 == 0:
             for child in (driver, crowd):
                 child.send_signal(signal.SIGCONT)
@@ -1032,6 +1095,7 @@ def session(name, settings, fill, steady, length):
     pause_check(recall, "last")
     if settings and fill:
         hidden_check(recall, "last", fill)
+    attempt(system_windows)
     questions("at the end")
     for line in recall.state().get("sources") or []:
         say("   ", line.replace("\n", " ")[:260])
@@ -1175,6 +1239,7 @@ BIG = {"claudeHiddenBundleIDs": ["test.example.hidden"], "claudeHiddenHosts": ["
 PLANS = {"smoke": (BIG, 76000, True), "fresh": (None, 0, False), "big": (BIG, 76000, True), "permissions": (None, 0, False), "quits": (None, 2000, True)}
 seen |= reports()
 settings, fill, steady = PLANS[plan]
+recorder = attempt(record_system_windows)
 try:
     first_windows()
 except Exception as error:
@@ -1193,6 +1258,10 @@ finally:
     time.sleep(8)
     read_reports(final=True)
     read_hangs(final=True)
+    if recorder:
+        attempt(check_system_windows, recorder, "at the end")
+    attempt(system_windows)
+    say("SYSTEM WINDOWS", json.dumps(dict(collections.Counter(event["event"] for event in attempt(window_events) or []))), "two notices are the checks")
     for child in children:
         if child.poll() is None:
             child.terminate()

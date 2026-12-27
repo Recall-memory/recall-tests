@@ -14,7 +14,8 @@ if [ "$part" = run ]; then
     /usr/bin/codesign --verify --deep --strict "$app" || finish 24
     [ "$(cat "$work/commit.txt")" = "$commit" ] || { echo "The build is from another commit"; finish 26; }
     echo "APP $commit TOOLS $(git -C "$here" rev-parse HEAD) PROGRAM $(shasum -a 256 "$app/Contents/MacOS/RecallApp" | cut -c1-16)"
-    echo "CHECKS pause hidden steps picture"
+    xcrun swiftc -O -swift-version 5 "$here/work.swift" -o "$work/system-windows" > "$work/compile-system-windows.log" 2>&1 || { grep -m5 error: "$work/compile-system-windows.log"; finish 25; }
+    echo "CHECKS pause hidden steps picture system-windows"
     /usr/bin/python3 -B "$here/crash.py" "$work" "$app" "$commit" "$4" "$5" 2>&1
     finish $?
 fi

@@ -241,6 +241,80 @@ final class Meeting: NSObject, NSApplicationDelegate, AVAudioPlayerDelegate {
     }
 }
 
+let systemOwners = ["SecurityAgent", "universalAccessAuthWarn", "UserNotificationCenter", "CoreServicesUIAgent"]
+
+func windowText(_ pid: Int32) -> [String] {
+    AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
+    var queue = attribute(AXUIElementCreateApplication(pid), "AXWindows") as? [AXUIElement] ?? []
+    var index = 0
+    var found: [String] = []
+    let end = Date().addingTimeInterval(5)
+    while index < queue.count, index < 400, Date() < end {
+        let item = queue[index]
+        let role = attribute(item, "AXRole") as? String ?? "?"
+        for name in ["AXTitle", "AXValue", "AXDescription"] {
+            if let text = attribute(item, name) as? String, !text.isEmpty { found.append("\(role): \(text)") }
+        }
+        queue += attribute(item, "AXChildren") as? [AXUIElement] ?? []
+        index += 1
+    }
+    return found
+}
+
+func recordSystemWindows(_ folder: String) {
+    var open: Set<Int> = []
+    var pictures = 0
+    var first = true
+    func write(_ line: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: line, options: [.sortedKeys]) else { return }
+        print(String(decoding: data, as: UTF8.self))
+    }
+    while getppid() != 1 {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
+            sleep(1)
+            continue
+        }
+        var now: Set<Int> = []
+        for window in list {
+            guard let owner = window["kCGWindowOwnerName"] as? String, systemOwners.contains(owner),
+                let id = window["kCGWindowNumber"] as? Int, let pid = window["kCGWindowOwnerPID"] as? Int
+            else { continue }
+            now.insert(id)
+            guard !open.contains(id) else { continue }
+            let seen = Date().timeIntervalSince1970
+            write([
+                "event": first ? "ALREADY THERE" : "OPENED", "time": seen, "id": id, "owner": owner,
+                "name": window["kCGWindowName"] as? String ?? "", "bounds": "\(window["kCGWindowBounds"] ?? "")",
+            ])
+            var text: [String] = []
+            for _ in 0..<4 where text.isEmpty {
+                usleep(400_000)
+                text = windowText(Int32(pid))
+            }
+            var line: [String: Any] = ["event": "DETAILS", "time": seen, "id": id, "text": text]
+            if pictures < 5 {
+                pictures += 1
+                let path = "\(folder)/system-window-\(Int(seen))-\(id).png"
+                let camera = Process()
+                camera.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                camera.arguments = ["-x", path]
+                if (try? camera.run()) != nil {
+                    let end = Date().addingTimeInterval(10)
+                    while camera.isRunning, Date() < end { usleep(100_000) }
+                    if camera.isRunning { camera.terminate() }
+                }
+                line["picture"] = FileManager.default.fileExists(atPath: path) ? path : "none"
+            }
+            write(line)
+        }
+        for id in open.subtracting(now) { write(["event": "CLOSED", "time": Date().timeIntervalSince1970, "id": id]) }
+        open = now
+        if first { write(["event": "RECORDING", "time": Date().timeIntervalSince1970, "id": 0]) }
+        first = false
+        sleep(1)
+    }
+}
+
 if Bundle.main.bundleIdentifier == "test.example.meeting" {
     let app = NSApplication.shared
     let meeting = MainActor.assumeIsolated { Meeting() }
@@ -261,6 +335,10 @@ if Bundle.main.bundleIdentifier == "test.example.meeting" {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
     let isShown = list.contains { $0["kCGWindowOwnerPID"] as? Int == pid && $0["kCGWindowLayer"] as? Int == 0 }
     print(isShown ? "SHOWN" : "HIDDEN")
+} else if args.count == 3, args[1] == "record-system-windows" {
+    recordSystemWindows(args[2])
+} else if args.count == 2, args[1] == "test-notice" {
+    print("NOTICE \(CFUserNotificationDisplayNotice(6, CFOptionFlags(kCFUserNotificationNoteAlertLevel), nil, nil, nil, "Recorder check" as CFString, "This made-up notice closes by itself." as CFString, "OK" as CFString))")
 } else if args.count == 2, args[1] == "windows" {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
     for window in list where (window["kCGWindowLayer"] as? Int ?? 0) < 25 {
