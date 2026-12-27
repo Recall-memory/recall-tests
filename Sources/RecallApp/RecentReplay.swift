@@ -33,6 +33,22 @@ enum RecentFrameRanges {
         return TimelineFrameSaves.merged(found)
     }
 
+    static func withEveryPicture(
+        _ found: [ClosedRange<Date>],
+        asked: [ClosedRange<Date>],
+        now: Date
+    ) -> [ClosedRange<Date>] {
+        let floor = now.addingTimeInterval(-longest)
+        return TimelineFrameSaves.merged(
+            found
+                + asked.compactMap {
+                    let start = max($0.lowerBound, floor)
+                    let end = min($0.upperBound, now)
+                    return start <= end ? start...end : nil
+                }
+        )
+    }
+
     @concurrent
     static func load(
         _ asked: [ClosedRange<Date>],
@@ -126,6 +142,9 @@ extension AppDelegate {
                 else { return false }
                 return self.canAccess(context)
             }
+            let savesEveryWindow: @MainActor @Sendable () -> Bool = { [weak self] in
+                self?.controller.state.control.visualTrial.saveEveryWindow == true
+            }
             RecentSpeechCut.request(at: Date(), isShowing: isShowing) { cutoff, isWanted in
                 await sources.saveSpeechAtNextPause(heardBy: cutoff, isWanted: isWanted)
             }
@@ -135,11 +154,11 @@ extension AppDelegate {
                 isShowing: isShowing,
                 save: { asked, isWanted in
                     guard await isWanted() else { return }
-                    let wanted = await RecentFrameRanges.load(
-                        asked,
-                        now: Date(),
-                        database: database
-                    )
+                    let now = Date()
+                    var wanted = await RecentFrameRanges.load(asked, now: now, database: database)
+                    if await savesEveryWindow() {
+                        wanted = RecentFrameRanges.withEveryPicture(wanted, asked: asked, now: now)
+                    }
                     guard !wanted.isEmpty else { return }
                     await sources.saveBuffered(capturedIn: wanted, isWanted: isWanted)
                 }

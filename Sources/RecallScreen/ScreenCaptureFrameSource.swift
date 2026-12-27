@@ -50,6 +50,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var observers: [NSObjectProtocol] = []
     private let addresses = BrowserWindowAddresses()
     private var records = WindowRecords()
+    private var family = LeftOutFamily()
     private var refresher: CoalescingRefresh?
     private var flow: FrameFlow? {
         didSet { surveyFailed = false }
@@ -108,6 +109,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         let token = UUID()
         opening = token
         defer { if opening == token { opening = nil } }
+        family.follow(settings.exclusions.effectiveBundleIDs)
         exclusions = settings.exclusions
         unreadAddress = settings.trial.unreadAddress
         recordingEvidence = settings.trial != .off
@@ -144,7 +146,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
             displays: content.displays.count,
             exclusions: exclusions,
             ledger: settings.ledger,
-            missed: settings.missed
+            missed: settings.missed,
+            longestHold: HeldFrames.longestHold(for: settings.trial)
         )
         settings.ledger.surveyTook(ContinuousClock.now - startedAt)
         await beginFlow(
@@ -390,7 +393,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
             recordingEvidence: recordingEvidence,
             detection: detection,
             addresses: addresses,
-            records: records
+            records: records,
+            family: family
         )
     }
 
@@ -446,6 +450,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
         watch.phase("filter update")
         nonisolated(unsafe) let snapshot = content
         let targets = streams.map(DisplayReference.init)
+        let deliver = deliver
         let result = await Self.updateFilters(
             flow: flow,
             startedAt: startedAt,
@@ -464,6 +469,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
                     return false
                 }
                 return await stream.update(filter)
+            },
+            early: { frames in
+                for frame in frames { deliver?(frame) }
             }
         )
         guard self.flow === flow else { return }
@@ -479,7 +487,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             }
         }
         for frame in result.released {
-            deliver?(frame)
+            self.deliver?(frame)
         }
         if flow.gate.ownWindowNeedsPicture {
             for stream in streams { stream.picture(ownWindow: true) }
@@ -492,10 +500,16 @@ public actor ScreenCaptureFrameSource: FrameSource {
         plan: CaptureFilterPlan,
         displays: [UInt32],
         makeFilter: @Sendable (UInt32) -> SCContentFilter?,
-        update: @Sendable (UInt32, SCContentFilter) async -> Bool
+        update: @Sendable (UInt32, SCContentFilter) async -> Bool,
+        early: (@Sendable ([ScreenFrame]) -> Void)? = nil
     ) async -> FrameFlow.Surveyed {
         flow.ledger.countSurvey { $0.displayChecks += displays.count }
-        return await flow.surveyed(startedAt: startedAt, plan: plan, displays: displays) { id in
+        return await flow.surveyed(
+            startedAt: startedAt,
+            plan: plan,
+            displays: displays,
+            early: early
+        ) { id in
             guard let filter = makeFilter(id) else { return false }
             flow.ledger.countSurvey {
                 $0.filtersBuilt += 1

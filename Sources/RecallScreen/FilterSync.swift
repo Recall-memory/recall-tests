@@ -46,6 +46,7 @@ struct FilterSync: Sendable {
 
     private(set) var onDisplay: [UInt32: CaptureFilterPlan] = [:]
     private var unconfirmed: [UInt32: Unconfirmed] = [:]
+    private var applied: [UInt32: Set<Int32>] = [:]
     private(set) var failures = 0
     private(set) var retryAt: ContinuousClock.Instant?
     private(set) var agreed: CaptureFilterPlan?
@@ -57,6 +58,7 @@ struct FilterSync: Sendable {
     mutating func started(on displays: [UInt32], plan: CaptureFilterPlan) {
         onDisplay = Dictionary(uniqueKeysWithValues: displays.map { ($0, plan) })
         unconfirmed = [:]
+        applied = onDisplay.mapValues(\.streamProcessIDs)
         agreed = plan
         failures = 0
         retryAt = nil
@@ -70,10 +72,20 @@ struct FilterSync: Sendable {
         displays.filter { change(to: target, on: $0) != CaptureFilterPlan.StreamChange.none }
     }
 
+    func onlyShowsMore(_ target: CaptureFilterPlan, displays: [UInt32]) -> Bool {
+        target.savesEveryWindow && !isFailing && agreed != nil
+            && displays.allSatisfy { change(to: target, on: $0) != .tightens }
+    }
+
     private func change(to target: CaptureFilterPlan, on display: UInt32)
         -> CaptureFilterPlan.StreamChange
     {
         guard let shown = onDisplay[display] else { return .tightens }
+        if target.savesEveryWindow, let real = applied[display],
+            !target.leftOutProcessIDs.isDisjoint(with: real)
+        {
+            return .tightens
+        }
         let change = target.streamChange(from: shown)
         guard let pending = unconfirmed[display] else { return change }
         if pending.requiresHold(for: target) { return .tightens }
@@ -114,6 +126,7 @@ struct FilterSync: Sendable {
             if await apply(display) {
                 onDisplay[display] = target
                 unconfirmed[display] = nil
+                applied[display] = target.streamProcessIDs
             } else if target.recordingEvidence {
                 unconfirmed[display] = Unconfirmed(
                     target,

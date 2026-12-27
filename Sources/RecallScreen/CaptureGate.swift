@@ -79,6 +79,8 @@ final class CaptureGate: @unchecked Sendable {
 
     var change: Int { lock.withLock { changes } }
 
+    var savesEveryWindow: Bool { lock.withLock { plan?.savesEveryWindow ?? false } }
+
     func filterApplied(
         _ plan: CaptureFilterPlan,
         exclusions: ExclusionList,
@@ -103,6 +105,13 @@ final class CaptureGate: @unchecked Sendable {
             isUpdating = false
             everLocalOnly.formUnion(plan.localOnlyBrowserWindows.keys)
         }
+    }
+
+    func holdsFront(_ front: OnScreenWindow?, on displayFrame: CGRect) -> Bool {
+        let displays = lock.withLock { Array(displayFrames.values) }
+        let middle = front.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+        let isShown = middle.map { point in displays.contains { $0.contains(point) } } ?? false
+        return displayFrame.contains(isShown ? middle ?? .zero : .zero)
     }
 
     func frontWindow() -> OnScreenWindow? {
@@ -255,6 +264,15 @@ final class CaptureGate: @unchecked Sendable {
         case filterChanging
         case ownWindowUnchecked
         case unjudgedWindow
+
+        var refusal: String {
+            switch self {
+            case .allowed: "allowed again a moment later"
+            case .filterChanging: FrameDrop.filterChanging.rawValue
+            case .ownWindowUnchecked: FrameDrop.ownWindowUnchecked.rawValue
+            case .unjudgedWindow: FrameDrop.unjudgedWindow.rawValue
+            }
+        }
     }
 
     struct Admitted: Equatable, Sendable {
@@ -440,6 +458,10 @@ final class CaptureGate: @unchecked Sendable {
             guard plan.includedProcessIDs.contains(window.processID),
                 !plan.exceptedWindowIDs.contains(window.windowID)
             else { continue }
+            if plan.savesEveryWindow {
+                judged.append(window)
+                continue
+            }
             if window.isNormal, plan.unnamedBackgroundProcesses.contains(window.processID) {
                 return .unjudgedWindow
             }
@@ -467,7 +489,9 @@ final class CaptureGate: @unchecked Sendable {
         return .allowed(
             Admitted(
                 filter: FilterInEffect(plan),
-                visibility: localOnly.isEmpty ? .eligible : .localOnly(windowIDs: localOnly),
+                visibility: plan.savesEveryWindow
+                    ? .everyWindow
+                    : localOnly.isEmpty ? .eligible : .localOnly(windowIDs: localOnly),
                 windows: judged,
                 bundleIDs: plan.bundleIDs.filter { processes.contains($0.key) },
                 browserProcessIDs: plan.browserProcessIDs.intersection(processes),

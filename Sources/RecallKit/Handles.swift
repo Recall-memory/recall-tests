@@ -13,7 +13,8 @@ public enum Handles {
         var lastSeen: [String: Date] = [:]
         for moment in moments {
             guard let url = moment.url, let name = name(of: url) else { continue }
-            lastSeen[name] = max(lastSeen[name] ?? .distantPast, moment.timestamp)
+            let seen = max(moment.updatedAt ?? moment.timestamp, moment.timestamp)
+            lastSeen[name] = max(lastSeen[name] ?? .distantPast, seen)
         }
         let newest = lastSeen.sorted { lhs, rhs in
             lhs.value != rhs.value ? lhs.value > rhs.value : lhs.key < rhs.key

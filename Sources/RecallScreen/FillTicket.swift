@@ -26,6 +26,7 @@ public struct FillTicket: Equatable, Sendable {
         guard issuer == self.issuer, change == self.change, displayID == self.displayID,
             admitted.filter == filter, now - requestedAt <= Self.lifetime
         else { return .filterChanging }
+        guard !admitted.visibility.savesEveryWindow else { return nil }
         guard showsSameWindows(as: admitted) else { return .unjudgedWindow }
         guard self.front.isStill(front) else { return .frontChanged }
         return nil

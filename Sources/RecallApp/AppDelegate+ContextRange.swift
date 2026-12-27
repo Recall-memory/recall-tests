@@ -66,6 +66,8 @@ extension AppDelegate {
             input: ContextRangeMacInput(),
             savedMode: defaults?.string(forKey: preference),
             saveMode: { defaults?.set($0, forKey: preference) },
+            savedOn: store.isOn,
+            saveOn: { store.saveOn($0) },
             savedMark: store.start,
             saveMark: { store.save($0) },
             wasDeleted: { [weak self] start in

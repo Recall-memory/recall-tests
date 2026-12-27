@@ -103,6 +103,7 @@ struct SearchResultsList: NSViewRepresentable {
         view.rows.pictures = pictures
         view.rows.loadsPictures = loadsPictures
         view.rows.concealed = concealed
+        view.rows.glass = context.environment.glass
         view.rows.update(
             query: query,
             cursor: cursor,
@@ -176,6 +177,7 @@ final class SearchRowsView: NSView {
     }
     var loadsPictures = true
     var concealed = false
+    var glass: GlassLook?
     static let grace: TimeInterval = 0.25
     private var shifted: (ids: [SearchEntryID?], rest: CGFloat, jump: CGFloat, at: TimeInterval)?
     private var knownIDs: [SearchEntryID?] = []
@@ -282,7 +284,10 @@ final class SearchRowsView: NSView {
         self.query = query
         self.cursor = cursor
         self.completed = completed
-        place(trailer, height: trailerHeight)
+        place(
+            trailer.map { AnyView($0.modifier(ThemeText(look: glass))) },
+            height: trailerHeight
+        )
         trailerHost?.isHidden = !interactive
         arrange()
         if replaced { reachedVisible = nil }
@@ -639,7 +644,8 @@ final class SearchRowsView: NSView {
             marked: marks.selection.contains(marks.rows.ids[index]),
             phrase: completed?.phrase == true,
             picture: pictures?.image(for: marks.rows.items[index]),
-            tidied: excerpt(at: index)
+            tidied: excerpt(at: index),
+            glass: glass
         )
     }
 

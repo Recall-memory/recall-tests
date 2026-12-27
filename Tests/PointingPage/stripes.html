@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Stripes</title>
+<style>
+body{font:16px system-ui;margin:60px;background:#fff;color:#222}
+#row{display:flex;height:220px}
+#row>*{flex:1;display:block}
+#day{margin-top:24px;font-size:18px}
+</style></head><body>
+<h1>One year</h1><div id="row"></div><div id="day">January 1</div>
+<script>
+const kind=new URLSearchParams(location.search).get('kind')||'plain';
+const row=document.getElementById('row'),day=document.getElementById('day');
+for(let i=0;i<365;i++){
+  const name=new Date(2025,0,1+i).toLocaleDateString('en-US',{month:'long',day:'numeric'});
+  const e=document.createElement(kind==='link'?'a':'div');
+  e.style.background=`hsl(${i},60%,${45+i%7*4}%)`;
+  if(kind==='link')e.href='/day/'+(i+1);
+  if(kind==='tooltip')e.title=name;
+  e.onmouseenter=()=>{if(i%10===0)fetch('/seen/'+(i+1)).catch(()=>{});day.textContent=name;if(kind==='title')document.title=name;};
+  row.append(e);
+}
+</script></body></html>

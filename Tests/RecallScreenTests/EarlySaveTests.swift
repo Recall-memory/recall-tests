@@ -225,6 +225,295 @@ private func movingFrame(_ second: Double) -> ScreenFrame {
     #expect(try savedFrames(test).count == 1)
 }
 
+private func everyWindowRecorder(_ test: VisualTestFolder, clock: TestClock, gate: WaitGate)
+    async throws -> FrameRecorder
+{
+    let frames = recorder(test, clock: clock, gate: gate)
+    var state = RecordingState()
+    state.visualTrial = VisualTrial(saveEveryWindow: true)
+    await frames.apply(state)
+    try await frames.start()
+    return frames
+}
+
+private func everyWindowFrame(_ second: Double, x: Int = 0) -> ScreenFrame {
+    var frame = squareFrame(x: x, at: second)
+    frame.visibility = .everyWindow
+    return frame
+}
+
+private func files(of test: VisualTestFolder) throws -> [[Date]] {
+    let reader = CoverageReader(database: test.context.database, files: test.context.mediaFiles)
+    return try reader.localOnlyFrames(from: .distantPast, to: .distantFuture)
+        .map { [$0.capturedAt, $0.movie.startedAt, $0.movie.endedAt] }
+}
+
+@Test(arguments: [-1.0, 30])
+func aStillScreenIsShownUpToTheEarlySaveAndPhotographedAgain(from start: Double) async throws {
+    let test = try VisualTestFolder()
+    let clock = TestClock(60)
+    let gate = WaitGate()
+    let frames = try await everyWindowRecorder(test, clock: clock, gate: gate)
+    let still = everyWindowFrame(0)
+    await frames.handle(still)
+
+    let save = try #require(await frames.saveBuffered(capturedIn: [moment(start)...moment(60)]))
+    await save.value
+    #expect(try files(of: test) == [[moment(0), moment(0), moment(60)]])
+    let missed = try #require(await frames.missed)
+    #expect(missed.isDue(on: still.displayID, at: .now + .seconds(2)))
+
+    clock.set(200)
+    await frames.handle(everyWindowFrame(62))
+    await frames.stop()
+    #expect(
+        try files(of: test) == [
+            [moment(0), moment(0), moment(60)], [moment(62), moment(62), moment(200)],
+        ]
+    )
+}
+
+@Test func replayLeftOpenOnAStillScreenKeepsShowingIt() async throws {
+    let test = try VisualTestFolder()
+    let clock = TestClock(0)
+    let frames = try await everyWindowRecorder(test, clock: clock, gate: WaitGate())
+    for round in 0..<12 {
+        let second = Double(round * 20)
+        clock.set(second)
+        var still = everyWindowFrame(second)
+        still.origin = round == 0 ? .stream : .snapshot
+        await frames.handle(still)
+        clock.set(second + 15)
+        let asked = [moment(second - 15)...moment(second + 15)]
+        let save = try #require(await frames.saveBuffered(capturedIn: asked))
+        await save.value
+        #expect(try files(of: test).last?.last == moment(second + 15))
+    }
+    await frames.stop()
+}
+
+private func renewingRecorder(
+    _ test: VisualTestFolder,
+    clock: TestClock,
+    renewal: WaitGate,
+    locked: Flag = Flag()
+) async throws -> FrameRecorder {
+    let frames = FrameRecorder(
+        context: test.context,
+        source: FakeFrameSource(),
+        frontWindow: FakeFrontWindow(),
+        segmentDuration: 300,
+        now: { clock.now },
+        makeEncoder: makeHEVCEncoder,
+        isAway: { locked.isSet },
+        earlySaveTiming: EarlySaveTiming(wait: { _ in }, waitToRenew: { await renewal.wait($0) })
+    )
+    var state = RecordingState()
+    state.visualTrial = VisualTrial(saveEveryWindow: true)
+    await frames.apply(state)
+    try await frames.start()
+    return frames
+}
+
+@Test func aStillScreenGetsANewFileAndPictureAfterFiveMinutes() async throws {
+    let test = try VisualTestFolder()
+    let clock = TestClock(0)
+    let renewal = WaitGate()
+    let frames = try await renewingRecorder(test, clock: clock, renewal: renewal)
+    await frames.handle(everyWindowFrame(0))
+    clock.set(299)
+    await frames.handle(everyWindowFrame(299, x: 150))
+    try await waitUntil { renewal.asked == [302] }
+
+    clock.set(302)
+    renewal.release()
+    try await waitUntil { renewal.asked == [30] }
+    #expect(await frames.missed?.isDue(on: 1, at: .now + .seconds(2)) == true)
+    #expect(await frames.openSegments.count == 1)
+    #expect(try files(of: test).isEmpty)
+
+    clock.set(312)
+    await frames.handle(everyWindowFrame(312, x: 150))
+    try await waitUntil { renewal.asked == [302] }
+    clock.set(320)
+    await frames.stop()
+    #expect(renewal.asked.isEmpty)
+    #expect(
+        try files(of: test) == [
+            [moment(0), moment(0), moment(312)], [moment(299), moment(0), moment(312)],
+            [moment(312), moment(312), moment(320)],
+        ]
+    )
+}
+
+@Test func aStillScreenKeepsItsOldPictureUntilANewOneComes() async throws {
+    let test = try VisualTestFolder()
+    let clock = TestClock(0)
+    let renewal = WaitGate()
+    let frames = try await renewingRecorder(test, clock: clock, renewal: renewal)
+    await frames.handle(everyWindowFrame(0))
+    try await waitUntil { renewal.asked == [302] }
+    for second in [302.0, 332, 362] {
+        clock.set(second)
+        await frames.missed?.reset()
+        renewal.release()
+        try await waitUntil { renewal.asked == [30] }
+        #expect(await frames.missed?.isDue(on: 1, at: .now + .seconds(2)) == true)
+    }
+    clock.set(400)
+    await frames.stop()
+    #expect(try files(of: test) == [[moment(0), moment(0), moment(400)]])
+}
+
+@Test func aStillScreenIsAskedForAgainAfterAnEarlySave() async throws {
+    let test = try VisualTestFolder()
+    let clock = TestClock(60)
+    let renewal = WaitGate()
+    let frames = try await renewingRecorder(test, clock: clock, renewal: renewal)
+    await frames.handle(everyWindowFrame(0))
+    let save = try #require(await frames.saveBuffered(capturedIn: [moment(30)...moment(60)]))
+    await save.value
+    try await waitUntil { renewal.asked == [30] }
+
+    await frames.missed?.reset()
+    renewal.release()
+    try await waitUntil { renewal.asked == [30] }
+    #expect(await frames.missed?.isDue(on: 1, at: .now + .seconds(2)) == true)
+
+    clock.set(95)
+    await frames.handle(everyWindowFrame(95))
+    try await waitUntil { renewal.asked == [302] }
+    await frames.stop()
+    #expect(renewal.asked.isEmpty)
+}
+
+@Test func aLockedMacIsNotAskedForANewPicture() async throws {
+    let test = try VisualTestFolder()
+    let clock = TestClock(0)
+    let renewal = WaitGate()
+    let locked = Flag()
+    let frames = try await renewingRecorder(test, clock: clock, renewal: renewal, locked: locked)
+    await frames.handle(everyWindowFrame(0))
+    try await waitUntil { renewal.asked == [302] }
+    clock.set(302)
+    locked.set(true)
+    renewal.release()
+    try await waitUntil { renewal.asked == [30] }
+    #expect(await frames.missed?.isDue(on: 1, at: .now + .seconds(2)) == false)
+    #expect(await frames.openSegments.count == 1)
+    await frames.stop()
+}
+
+@Test func aPictureBeingEncodedDuringAnEarlySaveIsTakenAgain() async throws {
+    let test = try VisualTestFolder()
+    let clock = TestClock(60)
+    let gate = WaitGate()
+    let log = EncoderLog()
+    let frames = FrameRecorder(
+        context: test.context,
+        source: FakeFrameSource(),
+        frontWindow: FakeFrontWindow(),
+        segmentDuration: 300,
+        now: { clock.now },
+        makeEncoder: { width, height in SlowAppendEncoder(width: width, height: height, log: log) },
+        earlySaveTiming: EarlySaveTiming(holdChecks: [20, 40], wait: { await gate.wait($0) })
+    )
+    var state = RecordingState()
+    state.visualTrial = VisualTrial(saveEveryWindow: true)
+    await frames.apply(state)
+    try await frames.start()
+    await frames.handle(everyWindowFrame(0))
+    let second = Task { await frames.handle(everyWindowFrame(3, x: 150)) }
+    try await waitUntil { log.isHolding }
+    let save = try #require(await frames.saveBuffered(capturedIn: recent))
+    log.letGo()
+    await second.value
+    await save.value
+
+    clock.set(62)
+    await frames.handle(everyWindowFrame(62, x: 150))
+    #expect(await frames.frameCounts().kept == 3)
+    await frames.stop()
+}
+
+@Test func aLateCheckLeavesTheFileToTheStopWhenTheMacIsLocked() async throws {
+    let test = try VisualTestFolder()
+    let clock = TestClock(2)
+    let gate = WaitGate()
+    let locked = Flag()
+    let frames = recorder(test, clock: clock, gate: gate, isAway: { locked.isSet })
+    var state = RecordingState()
+    state.visualTrial = VisualTrial(saveEveryWindow: true)
+    await frames.apply(state)
+    try await frames.start()
+    await frames.handle(everyWindowFrame(0))
+    let save = try #require(await frames.saveBuffered(capturedIn: recent))
+    try await waitUntil { gate.asked.contains(where: isSettle) }
+    await frames.handle(everyWindowFrame(1, x: 150))
+    gate.release(isSettle)
+    await save.value
+    #expect(await frames.openSegments.count == 1)
+
+    locked.set(true)
+    clock.set(400)
+    for wait in [20.0, 20, 5] {
+        try await waitUntil { gate.asked == [wait] }
+        gate.release()
+    }
+    try await waitUntil { gate.asked.isEmpty }
+    #expect(await frames.openSegments.count == 1)
+    await frames.stop()
+}
+
+@Test func anEarlySaveNeverReachesPastTheMomentItWasAskedFor() async throws {
+    let test = try VisualTestFolder()
+    let clock = TestClock(1)
+    let gate = WaitGate()
+    let frames = try await everyWindowRecorder(test, clock: clock, gate: gate)
+    await frames.handle(everyWindowFrame(0))
+    _ = try #require(await frames.saveBuffered(capturedIn: recent))
+    clock.set(400)
+    await frames.stop()
+    #expect(try files(of: test) == [[moment(0), moment(0), moment(1)]])
+}
+
+@Test func aPictureThatWaitedEndsTheFileSavedBeforeIt() async throws {
+    let test = try VisualTestFolder()
+    let clock = TestClock(2)
+    let gate = WaitGate()
+    let frames = try await everyWindowRecorder(test, clock: clock, gate: gate)
+    await frames.handle(everyWindowFrame(0))
+    let save = try #require(await frames.saveBuffered(capturedIn: recent))
+    try await waitUntil { gate.asked.contains(where: isSettle) }
+    await frames.handle(everyWindowFrame(1, x: 150))
+    clock.set(8)
+    gate.release(isSettle)
+    await save.value
+    await frames.stop()
+    #expect(
+        try files(of: test) == [
+            [moment(0), moment(0), moment(1)], [moment(1), moment(1), moment(8)],
+        ]
+    )
+}
+
+@Test func theRecorderDecidesHowLongASaveMayWaitAndHowManyPicturesDo() async throws {
+    let test = try VisualTestFolder()
+    let frames = try await everyWindowRecorder(test, clock: TestClock(1), gate: WaitGate())
+    let displays = FrameInbox.activeDisplays()
+    #expect(await frames.inbox?.capacity == 46 * displays)
+    let first = await frames.patience.ticket()
+    #expect(first())
+    await frames.discardBuffered()
+    #expect(!first())
+    let second = await frames.patience.ticket()
+    #expect(second())
+    await frames.stop()
+    #expect(!second())
+    let timing = EarlySaveTiming()
+    #expect(timing.checks(for: VisualTrial(saveEveryWindow: true)).last == 45)
+}
+
 @Test func anActiveScreenKeepsRecordingAndTheTwoSegmentsMeet() async throws {
     let test = try VisualTestFolder()
     let clock = TestClock(7)
@@ -393,8 +682,9 @@ private func movingFrame(_ second: Double) -> ScreenFrame {
     let timing = EarlySaveTiming()
     #expect(timing.settle <= 5)
     #expect(timing.holdChecks.contains { $0 <= 5 })
-    #expect(timing.holdWindow == HeldFrames.longestHold)
-    #expect(timing.spacing >= timing.holdWindow)
+    let longest = try #require(timing.checks(for: .off).last)
+    #expect(longest == HeldFrames.longestHold)
+    #expect(timing.spacing >= longest)
 
     let test = try VisualTestFolder()
     let clock = TestClock(0.5)

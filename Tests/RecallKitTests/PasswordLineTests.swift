@@ -1,6 +1,7 @@
 import Foundation
 import RecallKit
-import RecallStorage
+import RecallScreen
+@testable import RecallStorage
 import Testing
 
 private let sample = ["paper", "Moss", "Pebble"].joined()
@@ -139,4 +140,88 @@ func maskShortLinesBeforeDecodingAnAddress(value: String) throws {
     let text = try #require(savedText(try capture.captureOnce()))
     #expect(text.contains("[REDACTED:password]\nfirst\n[REDACTED:password]\nlast\npytest"))
     #expect(!text.contains("generated"))
+}
+
+private final class ScreenThatLocks: ScreenSnapshotProvider, @unchecked Sendable {
+    private let lock = NSLock()
+    private var snapshots: [ScreenSnapshot]
+    private var readsUntilLock: Int
+    private var locked = false
+
+    init(duringRead read: Int, _ snapshots: [ScreenSnapshot]) {
+        readsUntilLock = read
+        self.snapshots = snapshots
+    }
+
+    var isLocked: Bool { lock.withLock { locked } }
+
+    func unlock() { lock.withLock { locked = false } }
+
+    func snapshot() throws -> ScreenSnapshot? {
+        lock.withLock {
+            readsUntilLock -= 1
+            if readsUntilLock == 0 { locked = true }
+            return snapshots.isEmpty ? nil : snapshots.removeFirst()
+        }
+    }
+
+    func forgetLastRead() {}
+}
+
+@Test(arguments: ["lock", "delete"])
+func aPasswordFromAFailedSaveOutlastsALockButNotADelete(scenario: String) async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let keys = InMemoryKeyStore()
+    let db = try RecallDatabase.open(in: folder, keyStore: keys)
+    let other = try RecallDatabase(
+        databaseURL: folder.appendingPathComponent(RecallDatabase.fileName),
+        keyStore: keys
+    )
+    db.database.setBusyTimeout(milliseconds: 0)
+    let screen = ScreenThatLocks(
+        duringRead: 2,
+        [
+            makeSnapshot("Account\npassword: \(sample)\nRegion", title: "Draft"),
+            makeSnapshot(
+                "Account\npassword: \(sample)\nHarbour",
+                title: "Draft",
+                at: 1_800_000_010
+            ),
+            makeSnapshot("\(sample)\nRegion\nSave", title: "Draft", at: 1_800_000_600),
+        ]
+    )
+    let source = ScreenTextSource(
+        pipeline: CapturePipeline(provider: screen, store: db.moments, exclusions: .defaults),
+        interval: 60,
+        isTrusted: { true },
+        isAway: { screen.isLocked }
+    )
+
+    try other.database.execute("BEGIN IMMEDIATE")
+    let failed = await source.tick()
+    try other.database.execute("COMMIT")
+    guard case .failed = failed else {
+        Issue.record("The first save should fail")
+        return
+    }
+
+    guard case .captured(.nothingOnScreen, _) = await source.tick() else {
+        Issue.record("A read during the lock should save nothing")
+        return
+    }
+    #expect(screen.isLocked)
+    #expect(try db.moments.count() == 0)
+    if scenario == "delete" { await source.discardBuffered() }
+
+    screen.unlock()
+    guard case .captured(let outcome, _) = await source.tick() else {
+        Issue.record("The read after the unlock should be saved")
+        return
+    }
+    let text = try #require(savedText(outcome))
+    #expect(text.contains(sample) == (scenario == "delete"))
+    #expect(text.contains("[REDACTED:password]") == (scenario == "lock"))
+    #expect(try db.moments.search("harbour").isEmpty)
+    #expect(try db.moments.search("region").count == 1)
 }

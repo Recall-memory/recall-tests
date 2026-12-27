@@ -9,18 +9,20 @@ enum MCPCompactActivity {
         var output = [String(header), "MM-DD then HHMM-HHMM. #N repeats the label defined by #N=."]
         var labels: [Data: Int] = [:]
         var day: Substring?
+        let row =
+            /([0-9]{2}-[0-9]{2}) ([0-9]{2}):([0-9]{2}) to ([0-9]{2}-[0-9]{2} )?([0-9]{2}):([0-9]{2}) (.+)/
         for line in lines.dropFirst() {
             guard
-                let match = line.wholeMatch(
-                    of: /([0-9]{2}-[0-9]{2}) ([0-9]{2}):([0-9]{2}) to ([0-9]{2}):([0-9]{2}) (.+)/
-                )
+                let match = line.wholeMatch(of: row)
             else { return masked }
-            let (_, date, startHour, startMinute, endHour, endMinute, label) = match.output
+            let (_, date, startHour, startMinute, endDate, endHour, endMinute, label) =
+                match.output
             if day != date {
                 output.append(String(date))
                 day = date
             }
-            let time = "\(startHour)\(startMinute)-\(endHour)\(endMinute)"
+            let end = endDate.map { " to \($0)" } ?? "-"
+            let time = "\(startHour)\(startMinute)\(end)\(endHour)\(endMinute)"
             let key = Data(label.utf8)
             if let id = labels[key] {
                 output.append("\(time) #\(id)")

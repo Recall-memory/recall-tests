@@ -54,6 +54,8 @@ struct LocalPlayRig {
         at offset: TimeInterval,
         display: UInt32 = 1,
         restriction: FrameRestriction = local,
+        windows: [UInt32] = [],
+        lasting: TimeInterval = 1.5,
         apps: VisibleApps? = nil,
         runs: [CoverageSlot] = [],
         evidence: Bool = true
@@ -64,6 +66,8 @@ struct LocalPlayRig {
             display: display,
             session: session,
             restriction: restriction,
+            windows: windows,
+            lasting: lasting,
             apps: apps,
             runs: runs,
             evidence: evidence
@@ -77,6 +81,8 @@ struct LocalPlayRig {
         display: UInt32 = 1,
         session: CaptureSessionID = CaptureSessionID(),
         restriction: FrameRestriction = .localOnly(.addressUnknown),
+        windows: [UInt32] = [],
+        lasting: TimeInterval = 1.5,
         apps: VisibleApps? = nil,
         runs: [CoverageSlot] = [],
         evidence: Bool = true
@@ -85,7 +91,7 @@ struct LocalPlayRig {
         let one = try await encoder.append(try solid(red), at: 0)
         let two = try await encoder.append(try solid(blue), at: 0.75)
         try #require(one && two)
-        let movie = try await encoder.finish(at: 1.5)
+        let movie = try await encoder.finish(at: lasting)
         let frames = [
             KeptFrame(capturedAt: began, offsetMilliseconds: 0),
             KeptFrame(capturedAt: began.addingTimeInterval(0.75), offsetMilliseconds: 750),
@@ -93,7 +99,7 @@ struct LocalPlayRig {
         let segment = ClosedSegment(
             displayID: display,
             startedAt: began,
-            endedAt: began.addingTimeInterval(1.5),
+            endedAt: began.addingTimeInterval(lasting),
             width: 320,
             height: 192,
             movie: movie,
@@ -104,7 +110,12 @@ struct LocalPlayRig {
         let points = SegmentEvidence.kept(
             session: session,
             frames: frames.map {
-                SegmentEvidence.Kept(frame: $0, restriction: restriction, apps: apps)
+                SegmentEvidence.Kept(
+                    frame: $0,
+                    restriction: restriction,
+                    affectedWindows: windows,
+                    apps: apps
+                )
             }
         )
         let slots = (points.slots + runs).sorted { $0.start < $1.start }
@@ -357,6 +368,102 @@ private struct PendingSpans: LiveCoverage {
     #expect(Set(try lookup.views(at: rig.at(10), among: displays).keys) == [1, 2])
     let chosen = try picture(try lookup.view(at: rig.at(10), among: displays, preferring: 2))
     #expect(chosen.displayID == 2)
+}
+
+@Test func theDisplayWithTheFrontWindowIsShownWhenEveryWindowIsSaved() async throws {
+    let rig = try LocalPlayRig()
+    defer { rig.clean() }
+    try await rig.save(at: 10, display: 1, windows: [0])
+    try await rig.save(at: 10, display: 2, windows: [0, 7])
+    try await rig.save(at: 20, display: 1, windows: [0, 7])
+    try await rig.save(at: 20, display: 2, windows: [0])
+    try await rig.save(at: 30, display: 1, windows: [0])
+    try await rig.save(at: 30, display: 2, windows: [0])
+    try await rig.save(at: 40, display: 1, windows: [7])
+    try await rig.save(at: 40, display: 2, windows: [0, 7])
+    let lookup = rig.lookup()
+    func view(_ time: TimeInterval, preferring display: UInt32? = nil) throws -> LocalPlayView {
+        try lookup.view(at: rig.at(time), among: [1, 2], preferring: display)
+    }
+
+    #expect(try picture(try view(10)).displayID == 2)
+    #expect(try picture(try view(20)).displayID == 1)
+    #expect(try picture(try view(10, preferring: 1)).displayID == 2)
+    #expect(try picture(try view(30)).displayID == 1)
+    #expect(try picture(try view(40, preferring: 1)).displayID == 1)
+    #expect(try view(40) == .withheld(.ambiguous))
+}
+
+@Test(arguments: [([0, 7], true), ([7], false)] as [([UInt32], Bool)])
+func replayFindsAStillScreenFromBeforeItsWindow(windows: [UInt32], isShown: Bool) async throws {
+    let rig = try LocalPlayRig()
+    defer { rig.clean() }
+    try await rig.save(at: 10, display: 1, windows: windows, lasting: 300)
+    func shows(_ start: TimeInterval, _ end: TimeInterval) async -> Bool {
+        await TimelineLocalScreen.shows(
+            in: RecentReplayWindow(start: rig.at(start), end: rig.at(end)),
+            context: rig.context
+        )
+    }
+
+    #expect(await shows(5, 40))
+    #expect(await shows(50, 80) == isShown)
+    #expect(await !shows(400, 430))
+}
+
+@Test func replayAsksForEveryPictureOnlyInTheLastHour() {
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    func ago(_ from: TimeInterval, _ to: TimeInterval) -> ClosedRange<Date> {
+        now.addingTimeInterval(-from)...now.addingTimeInterval(-to)
+    }
+    func ranges(_ asked: ClosedRange<Date>, found: [ClosedRange<Date>] = [])
+        -> [ClosedRange<Date>]
+    {
+        RecentFrameRanges.withEveryPicture(found, asked: [asked], now: now)
+    }
+
+    #expect(ranges(ago(30, 0)) == [ago(30, 0)])
+    #expect(ranges(ago(30, -5), found: [ago(60, 20)]) == [ago(60, 0)])
+    #expect(ranges(ago(7_200, 10)) == [ago(3_600, 10)])
+    #expect(ranges(ago(9_000, 7_200)).isEmpty)
+}
+
+@Test func aShortGapBetweenTwoFilesOfOneRecordingIsBridged() async throws {
+    let rig = try LocalPlayRig()
+    defer { rig.clean() }
+    try await rig.save(at: 10, windows: [0], lasting: 5)
+    try await rig.save(at: 17, windows: [0])
+    try await rig.save(at: 30, windows: [0])
+    try await rig.save(at: 10, display: 2, windows: [7], lasting: 1)
+    try await rig.save(at: 11.5, display: 2, windows: [7])
+    try await rig.save(at: 10, display: 3, windows: [0], lasting: 5)
+    try await LocalPlayRig.save(into: rig.context, at: rig.at(17), display: 3, windows: [0])
+    let lookup = rig.lookup()
+    let nothing = LocalPlayView.withheld(.unknown(.noRecord))
+
+    let shown = try picture(try lookup.view(at: rig.at(16), displayID: 1))
+    #expect(shown.capturedAt == rig.at(10.75))
+    #expect(shown.until == rig.at(17))
+    #expect(try picture(try lookup.view(at: rig.at(17), displayID: 1)).capturedAt == rig.at(17))
+    #expect(try lookup.view(at: rig.at(20), displayID: 1) == nothing)
+    #expect(try lookup.view(at: rig.at(11.2), displayID: 2) == nothing)
+    #expect(try lookup.view(at: rig.at(16), displayID: 3) == nothing)
+}
+
+@Test func aStillScreenStaysShownWhenEveryWindowIsSaved() async throws {
+    let rig = try LocalPlayRig()
+    defer { rig.clean() }
+    try await rig.save(at: 10, display: 1, windows: [0, 7], lasting: 300)
+    try await rig.save(at: 10, display: 2, windows: [7], lasting: 300)
+    let lookup = rig.lookup()
+
+    for time in [10.8, 13, 60, 309] {
+        let shown = try picture(try lookup.view(at: rig.at(time), displayID: 1))
+        #expect(shown.capturedAt == rig.at(10.75))
+        #expect(shown.covers(rig.at(time)))
+    }
+    #expect(try lookup.view(at: rig.at(311), displayID: 1) == .withheld(.unknown(.noRecord)))
+    #expect(try lookup.view(at: rig.at(60), displayID: 2) == .withheld(.unknown(.noRecord)))
 }
 
 @Test func shareableAndDefaultCapturesStayWithTheExistingPlayer() async throws {

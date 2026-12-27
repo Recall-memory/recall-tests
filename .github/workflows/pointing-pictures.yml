@@ -1,0 +1,44 @@
+name: Pointing pictures
+
+on:
+  push:
+    branches: [test/every-window]
+
+concurrency:
+  group: pointing-every-window
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  every:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mac: xcode-27, part: every }
+          - { mac: xcode-27, part: every-chrome }
+          - { mac: macos-26, part: every }
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 62
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Count lost pictures
+        timeout-minutes: 60
+        run: scripts/pointing-pictures.sh ${{ matrix.part }}
+
+  long:
+    runs-on: xcode-27
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Record for over two hours
+        timeout-minutes: 195
+        run: scripts/pointing-pictures.sh every-long

@@ -13,7 +13,7 @@ struct SettingsMore: View {
                 HStack(spacing: 6) {
                     Image(systemName: isOpen ? "chevron.down" : "chevron.right")
                         .imageScale(.small)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.quiet)
                         .frame(width: 12)
                     Text(title)
                     Spacer(minLength: 0)
@@ -27,7 +27,7 @@ struct SettingsMore: View {
             if isOpen {
                 ForEach(Self.lines(in: entries), id: \.self) { line in
                     Text(verbatim: line)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.quiet)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)

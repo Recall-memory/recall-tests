@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import RecallCore
 
 actor FrameFlow {
@@ -28,7 +29,8 @@ actor FrameFlow {
         listWindows: @escaping @Sendable () -> [OnScreenWindow] = OnScreenWindow.all,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
         ownWindows: OwnWindows = .shared,
-        missed: MissedPictures? = MissedPictures()
+        missed: MissedPictures? = MissedPictures(),
+        longestHold: TimeInterval = HeldFrames.longestHold
     ) {
         gate = CaptureGate(
             exclusions: exclusions,
@@ -39,7 +41,8 @@ actor FrameFlow {
         held = HeldFrames(
             maxFramesPerSecond: maxFramesPerSecond,
             displays: displays,
-            ledger: ledger
+            ledger: ledger,
+            longestHold: longestHold
         )
         self.ledger = ledger
         self.missed = missed
@@ -75,7 +78,11 @@ actor FrameFlow {
     }
 
     nonisolated func fillTicket(onDisplay displayID: UInt32, at frame: CGRect) -> FillTicket? {
-        gate.ticket(onDisplay: displayID, at: frame, requestedAt: now())
+        let ticket = gate.ticket(onDisplay: displayID, at: frame, requestedAt: now())
+        if ticket == nil {
+            LossDiary.shared.note(.refused, gate.verdict(onDisplayAt: frame).refusal)
+        }
+        return ticket
     }
 
     nonisolated func takeMissedPicture(on displayID: UInt32) -> Bool {
@@ -151,6 +158,11 @@ actor FrameFlow {
                 front,
                 ordinary: admitted.ordinaryProcessIDs
             )
+            if let front, gate.savesEveryWindow, gate.holdsFront(front, on: displayFrame) {
+                stamped.visibility = stamped.visibility.merged(
+                    with: .localOnly(windowIDs: [front.windowID])
+                )
+            }
             stamped.ownWindow = admitted.ownWindow
             stamped.sight = admitted.sight
             stamped.front =
@@ -185,6 +197,7 @@ actor FrameFlow {
     }
 
     nonisolated func windowAppeared(at time: ContinuousClock.Instant) {
+        guard !gate.savesEveryWindow else { return }
         held.windowAppeared(at: time)
     }
 
@@ -198,9 +211,15 @@ actor FrameFlow {
         startedAt: ContinuousClock.Instant,
         plan: CaptureFilterPlan,
         displays: [UInt32],
+        early: (@Sendable ([ScreenFrame]) -> Void)? = nil,
         apply: @Sendable (UInt32) async -> Bool
     ) async -> Surveyed {
         let current = session
+        if let early, sync.onlyShowsMore(plan, displays: displays),
+            !sync.behind(plan, displays: displays).isEmpty
+        {
+            early(releaseBeforeUpdate(startedAt: startedAt))
+        }
         var result = await judged(
             startedAt: startedAt,
             plan: plan,
@@ -216,6 +235,16 @@ actor FrameFlow {
         return result
     }
 
+    private func releaseBeforeUpdate(startedAt: ContinuousClock.Instant) -> [ScreenFrame] {
+        let ready = held.surveyFinished(startedAt: startedAt, appliedAt: nil, tightened: false)
+        gate.released(ready)
+        missed?.released(ready)
+        let own = ownPictures.take(upTo: startedAt)
+        ledger.released(own.count)
+        if !own.isEmpty { gate.owePicture(on: Set(own.map(\.displayID))) }
+        return (ready + own).sorted { $0.capturedAt < $1.capturedAt }
+    }
+
     private func judged(
         startedAt: ContinuousClock.Instant,
         plan target: CaptureFilterPlan,
@@ -224,6 +253,7 @@ actor FrameFlow {
     ) async -> Surveyed {
         let current = session
         ledger.surveyTook(now() - startedAt)
+        FilterChangeNote.note(from: displays.first.flatMap { sync.onDisplay[$0] }, to: target)
         var state = sync
         let witness = witness
         let filters = gate.filters

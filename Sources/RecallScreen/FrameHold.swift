@@ -40,14 +40,18 @@ struct FrameHold<Item> {
         let tooEarly = dropBefore.map { earliest < $0 } ?? false
         let unaccounted = unaccountedSince.map { capturedAt >= $0 } ?? false
         guard !tooEarly, !unaccounted else {
-            drops[unaccounted ? .windowAppeared : dropBeforeReason, default: 0] += 1
+            let reason = unaccounted ? FrameDrop.windowAppeared : dropBeforeReason
+            drops[reason, default: 0] += 1
+            LossDiary.shared.note(.dropped, reason.rawValue, at: capturedAt)
             return false
         }
         items.append((item, capturedAt, earliest, bytes))
         var total = items.reduce(0) { $0 + $1.bytes }
         while items.count > maxItems || (total > maxBytes && items.count > 1) {
-            total -= items.remove(at: thinningIndex()).bytes
+            let thinned = items.remove(at: thinningIndex())
+            total -= thinned.bytes
             drops[.holdFull, default: 0] += 1
+            LossDiary.shared.note(.dropped, FrameDrop.holdFull.rawValue, at: thinned.at)
         }
         return true
     }
@@ -91,6 +95,7 @@ struct FrameHold<Item> {
     mutating func dropAll(because reason: FrameDrop) {
         guard !items.isEmpty else { return }
         drops[reason, default: 0] += items.count
+        for held in items { LossDiary.shared.note(.dropped, reason.rawValue, at: held.at) }
         items.removeAll()
     }
 
@@ -113,6 +118,9 @@ struct FrameHold<Item> {
         where test: ((item: Item, at: Instant, earliest: Instant, bytes: Int)) -> Bool
     ) {
         let before = items.count
+        for held in items where test(held) {
+            LossDiary.shared.note(.dropped, reason.rawValue, at: held.at)
+        }
         items.removeAll { test($0) }
         guard items.count < before else { return }
         drops[reason, default: 0] += before - items.count

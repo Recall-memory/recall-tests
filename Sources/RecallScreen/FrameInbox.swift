@@ -8,7 +8,7 @@ final class FrameInbox: @unchecked Sendable {
 
     private typealias Reader = CheckedContinuation<CheckedFrame?, Never>
 
-    private let capacity: Int
+    let capacity: Int
     private let maxBytes: Int
     private let ledger: FrameLedger?
     private let lock = NSLock()
@@ -24,10 +24,18 @@ final class FrameInbox: @unchecked Sendable {
         self.ledger = ledger
     }
 
-    static func capacity(maxFramesPerSecond: Double, displays: Int) -> Int {
+    static func capacity(
+        maxFramesPerSecond: Double,
+        displays: Int,
+        longestHold: TimeInterval = HeldFrames.longestHold
+    ) -> Int {
         max(
             fewestFrames,
-            HeldFrames.capacity(maxFramesPerSecond: maxFramesPerSecond, displays: displays)
+            HeldFrames.capacity(
+                maxFramesPerSecond: maxFramesPerSecond,
+                displays: displays,
+                longestHold: longestHold
+            )
         )
     }
 
