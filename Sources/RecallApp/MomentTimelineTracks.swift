@@ -8,6 +8,19 @@ extension TimelineTrack {
         case .system: .teal
         }
     }
+
+    func color(on glass: GlassLook?) -> Color {
+        guard let glass else { return color }
+        return GlassLook.color(ink(isDark: glass.isDark))
+    }
+
+    func ink(isDark: Bool) -> UInt32 {
+        switch self {
+        case .screen: isDark ? 0xbfdcff : 0x0f4a9c
+        case .microphone: isDark ? 0xe2c8ff : 0x5b2fb0
+        case .system: isDark ? 0xa4f5e4 : 0x0b5f66
+        }
+    }
 }
 
 enum TimelineClock {
@@ -27,6 +40,7 @@ enum TimelineClock {
 
 @MainActor
 struct MomentTimelineTracks: View {
+    @Environment(\.glass) private var glass
     let evidence: TimelineEvidence
     let offset: TimeInterval
     let silent: Set<TimelineSource>
@@ -83,7 +97,7 @@ struct MomentTimelineTracks: View {
                     ForEach(TimelineTrack.allCases, id: \.self) { track in
                         Label(track.name, systemImage: track.symbol)
                             .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(glass.quiet)
                             .lineLimit(1)
                             .frame(height: Self.lane)
                     }
@@ -222,7 +236,7 @@ struct MomentTimelineTracks: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(glass.quiet)
                 .help("Fit the whole selection")
                 .accessibilityLabel("Fit timeline")
                 .accessibilityValue(Self.factor(shown.zoom.scale))
@@ -246,7 +260,7 @@ struct MomentTimelineTracks: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(glass.quiet)
         .disabled(!enabled)
         .help("\(title) (\(name == "in" ? "+" : "−"))")
         .accessibilityLabel(title)
@@ -314,7 +328,7 @@ struct MomentTimelineTracks: View {
                         ? .dateTime.hour().minute().second() : .dateTime.hour().minute()
                 )
                 .font(.system(size: 9).monospacedDigit())
-                .foregroundStyle(.secondary)
+                .foregroundStyle(glass.quiet)
             )
             let size = label.measure(in: CGSize(width: 200, height: Self.ruler))
             guard tick.x + 6 + size.width <= tick.end else { continue }
@@ -352,7 +366,8 @@ struct MomentTimelineTracks: View {
                     )
                 } else {
                     let spoken = track == .screen && evidence.spoken[index] != nil
-                    let tint = spoken ? track.color.opacity(0.22) : .primary.opacity(0.06)
+                    let lit = glass?.selection(marked: false) ?? track.color.opacity(0.22)
+                    let tint = spoken ? lit : .primary.opacity(0.06)
                     context.fill(path, with: .color(tint))
                 }
             }
@@ -365,11 +380,15 @@ struct MomentTimelineTracks: View {
                 let x = min(span.lowerBound - shift, origin + width - 1)
                 guard visible.contains(x) else { continue }
                 let tick = CGRect(x: x, y: Self.top(.screen) + Self.lane - 2, width: 1, height: 2)
-                context.fill(Path(tick), with: .color(TimelineTrack.screen.color.opacity(0.7)))
+                context.fill(
+                    Path(tick),
+                    with: .color(TimelineTrack.screen.color(on: glass).opacity(0.7))
+                )
             }
             let unpictured = Self.unpictured(in: evidence, index)
             for period in stretch.periods {
                 let track = period.source.track
+                let color = track.color(on: glass)
                 let span = layout.span(from: period.start, to: period.end, in: index)
                 let lower = span.lowerBound - shift
                 let upper = max(lower + 3, span.upperBound - shift)
@@ -388,24 +407,25 @@ struct MomentTimelineTracks: View {
                     silent: silent
                 ) {
                     let anchor = track == .screen ? origin : lower
-                    hatch(rect, from: anchor, color: track.color.opacity(0.6), in: &context)
+                    hatch(rect, from: anchor, color: color.opacity(0.6), in: &context)
                     context.stroke(
                         path,
-                        with: .color(track.color),
+                        with: .color(color),
                         style: StrokeStyle(lineWidth: 1, dash: [3, 3])
                     )
                 } else if track == .screen {
-                    context.fill(path, with: .color(track.color.opacity(0.26)))
+                    let fill = glass?.selection(marked: false) ?? color.opacity(0.26)
+                    context.fill(path, with: .color(fill))
                     let edge = CGRect(x: from, y: rect.minY, width: 3, height: rect.height)
                     if from == lower {
                         context.fill(
                             Path(roundedRect: edge, cornerRadius: 1.5),
-                            with: .color(track.color)
+                            with: .color(color)
                         )
                     }
                     name(period, in: rect, context: &context)
                 } else {
-                    context.fill(path, with: .color(track.color.opacity(0.85)))
+                    context.fill(path, with: .color(color.opacity(0.85)))
                 }
             }
         }
@@ -418,7 +438,7 @@ struct MomentTimelineTracks: View {
     ) {
         guard rect.width >= 28, let app = Self.app(period) else { return }
         let label = context.resolve(
-            Text(app).font(.system(size: 9.5, weight: .medium)).foregroundStyle(.primary)
+            Text(app).font(.system(size: 9.5, weight: .medium)).foregroundStyle(glass.words)
         )
         let size = label.measure(in: CGSize(width: 400, height: rect.height))
         let start = max(rect.minX, 0) + 6
@@ -445,7 +465,7 @@ struct MomentTimelineTracks: View {
         context.draw(
             Text(TimelineClock.skipped(skipped))
                 .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(.secondary),
+                .foregroundStyle(glass.quiet),
             at: CGPoint(x: rect.midX, y: Self.ruler / 2)
         )
     }

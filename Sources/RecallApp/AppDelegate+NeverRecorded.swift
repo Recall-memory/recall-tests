@@ -23,7 +23,11 @@ extension AppDelegate {
             ProblemAlert.show(
                 "Recall could not save that change",
                 message: (error as? ConfigFileError)?.isMissing == true
-                    ? NeverRecordedSection.missing
+                    ? NeverRecordedSection.unreadable(
+                        isMissing: true,
+                        isRunning: list != nil,
+                        state: controller.state
+                    )
                     : "The list is the same as before. " + ProblemAlert.advice(for: error),
                 details: "\(error)"
             )

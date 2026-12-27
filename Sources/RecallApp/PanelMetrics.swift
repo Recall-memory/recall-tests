@@ -37,6 +37,7 @@ private struct PanelIconLabel: View {
     let target: CGFloat
     let reach: EdgeInsets
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.glass) private var glass
     @State private var hovered = false
 
     private var fill: Double {
@@ -47,13 +48,13 @@ private struct PanelIconLabel: View {
     var body: some View {
         configuration.label
             .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.quiet)
             .frame(width: PanelMetrics.control, height: PanelMetrics.control)
             .background(
                 .primary.opacity(fill),
                 in: RoundedRectangle(cornerRadius: 7, style: .continuous)
             )
-            .opacity(enabled ? 1 : 0.4)
+            .opacity(enabled ? 1 : glass == nil ? 0.4 : 0.65)
             .frame(width: target, height: target)
             .padding(reach)
             .contentShape(Rectangle())
@@ -66,10 +67,15 @@ struct SettingsNote: View {
 
     init(_ text: String) { self.text = text }
 
+    @Environment(\.glass) private var glass
+
     var body: some View {
         Text(verbatim: text)
             .font(.subheadline)
-            .foregroundStyle(.primary.opacity(0.72))
+            .foregroundStyle(
+                glass.map { AnyShapeStyle(GlassLook.color($0.smallText)) }
+                    ?? AnyShapeStyle(.primary.opacity(0.72))
+            )
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)

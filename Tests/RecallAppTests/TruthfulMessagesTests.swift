@@ -88,7 +88,10 @@ func callNotesNeverClaimSoundThatIsNotSaved(_ system: String) {
 @Test(arguments: [
     ("Audio: mic recording, system off", ["Recording"]),
     ("Audio: mic not connected, system off", ["Recording • No Microphone"]),
-    ("Visual record: stopped (low disk space)", ["Recording Limited"]),
+    (
+        "Visual record: stopped (low disk space, video resumes at 6 GB free)",
+        ["Video Paused • Low Disk Space"]
+    ),
     ("Audio: mic needs Microphone permission, system off", ["Microphone Access Needed"]),
 ])
 func theStatusPageStartsLikeTheMenu(_ line: String, _ expected: [String]) {
@@ -150,7 +153,7 @@ func theStatusPageStartsLikeTheMenu(_ line: String, _ expected: [String]) {
     let noMicrophone = recording("Audio: mic not connected, system off")
     #expect(words(noMicrophone) == "Recall is recording. No microphone is connected.")
     let skipped = recording(
-        "Visual record: stopped (low disk space)",
+        "Visual record: stopped (low disk space, video resumes at 6 GB free)",
         "Audio: mic needs Microphone permission, system off"
     )
     #expect(words(skipped) == "Microphone Access Needed. Recall recording is limited.")
