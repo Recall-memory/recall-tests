@@ -82,18 +82,25 @@ struct AudioSegmentSaver: Sendable {
                 }
             }
         } catch {
-            if let pending, BusyRetry.isBusy(error) {
+            database.noteFailedSave(error)
+            if case .audio(let whole) = pending, database.keepsFile(after: error) {
                 guard permission.allows() else {
                     try? store.delete(file)
                     throw CancellationError()
                 }
-                let kept = PendingMediaRows.keepOrRecordLoss(pending, in: store)
-                if case .audio(let clip) = pending { recentClips.add(clip) }
+                guard let clip = partOfSavedPages(whole, of: chunk, after: error, in: store)
+                else {
+                    MediaLossLog(dataDirectory: store.folder.dataDirectory).record(1, at: Date())
+                    throw error
+                }
+                defer { recentClips.endedSaving(clip.file) }
+                let kept = PendingMediaRows.keepOrRecordLoss(.audio(clip), in: store)
+                recentClips.add(clip)
                 guard permission.allows() else {
-                    try PendingMediaRows.discard(file, in: store)
+                    try PendingMediaRows.discard(clip.file, in: store)
                     throw CancellationError()
                 }
-                if kept { onKept() }
+                if kept, clip.file == file { onKept() }
             } else {
                 try? store.delete(file)
             }
@@ -106,6 +113,45 @@ struct AudioSegmentSaver: Sendable {
         }
         if saved.stream == .mic { micEnd.withLock { $0 = saved.endedAt } }
         return saved
+    }
+
+    private func partOfSavedPages(
+        _ clip: AudioSegment,
+        of chunk: AudioChunk,
+        after error: any Error,
+        in store: EncryptedFileStore
+    ) -> AudioSegment? {
+        guard !BusyRetry.isBusy(error),
+            let end = database.moments.savedPages.end(for: clip.startedAt),
+            end < clip.endedAt
+        else { return clip }
+        defer { try? store.delete(clip.file) }
+        let length = end.timeIntervalSince(chunk.startedAt)
+        guard length >= Self.shortestPart else { return nil }
+        let samples = Array(chunk.samples.prefix(Int(length * Double(chunk.sampleRate))))
+        let part = AudioChunk(
+            stream: chunk.stream,
+            startedAt: chunk.startedAt,
+            samples: samples,
+            sampleRate: chunk.sampleRate
+        )
+        guard let encoded = try? AACFile.encode(samples),
+            let file = try? store.write(
+                encoded,
+                kind: .audio,
+                startedAt: part.startedAt,
+                fileExtension: "m4a"
+            )
+        else { return nil }
+        let segment = AudioSegment(
+            stream: part.stream,
+            file: file,
+            startedAt: part.startedAt,
+            endedAt: part.endedAt,
+            bytes: (try? Self.size(of: file, in: store)) ?? 0
+        )
+        recentClips.isSaving(segment)
+        return segment
     }
 
     func part(of clip: AudioSegment, before end: Date) -> AudioChunk? {

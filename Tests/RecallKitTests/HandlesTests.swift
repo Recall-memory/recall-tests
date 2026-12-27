@@ -27,6 +27,13 @@ private func visit(_ url: String?, at seconds: Double) -> Moment {
     #expect(Handles.name(of: "https://example.com/posts/hello-world") == nil)
 }
 
+@Test func handlesShowWhenAPageWasLastSeen() {
+    var open = visit("https://github.com/acme/app/pull/1", at: 100)
+    open.updatedAt = Date(timeIntervalSince1970: 2_500)
+    let handles = Handles.find(in: [open, visit("https://github.com/acme/app/pull/2", at: 50)])
+    #expect(handles.map(\.lastSeen.timeIntervalSince1970) == [2_500, 50])
+}
+
 @Test func handlesListEachOnceNewestFirstUpToTheLimit() {
     let moments = [
         visit("https://github.com/acme/app/pull/1", at: 100),

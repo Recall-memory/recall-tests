@@ -44,7 +44,7 @@ struct SearchSelectionBar: View {
                     .accessibilityIdentifier("recall.search.selection.count")
             }
             if let notice = Self.notice(rejected: marks.rejected) ?? notice {
-                Text(notice).foregroundStyle(.secondary).lineLimit(1)
+                Text(notice).foregroundStyle(.quiet).lineLimit(1)
                     .accessibilityIdentifier("recall.search.selection.notice")
             }
             Spacer(minLength: 6)
@@ -72,7 +72,7 @@ struct SearchSelectionBar: View {
                 }
                 .controlSize(.small)
                 Button(action: marks.clear) {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.quiet)
                 }
                 .buttonStyle(.plain)
                 .help("Clear the selection")
@@ -83,7 +83,7 @@ struct SearchSelectionBar: View {
         .font(.system(size: 12))
         .padding(.horizontal, 20)
         .frame(height: 36)
-        .background(RecallPalette.selection.opacity(0.08))
+        .background(ThemeFill(plain: 0.08))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("recall.search.selection")
     }

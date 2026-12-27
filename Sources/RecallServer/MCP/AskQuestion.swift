@@ -119,23 +119,33 @@ struct AskQuestion: Equatable, Sendable {
             )
         }
 
-        var words: [(raw: String, key: String, first: Bool)] = []
+        var words: [(raw: String, key: String, first: Bool, parted: Bool)] = []
         var sentenceStart = true
+        var ending: Character?
         let plain = String(rest).replacingOccurrences(of: "\u{2019}", with: "'")
         for chunk in plain.split(whereSeparator: \.isWhitespace) {
             let starts = sentenceStart
+            let shortened = ending == "." && ["a m", "p m"].contains(words.last?.key)
+            let parted = ending.map { ".?!".contains($0) && !shortened } ?? false
+            ending = chunk.last
             sentenceStart = chunk.last.map { ".?!:;".contains($0) } ?? false
             var raw = String(chunk).trimmingCharacters(in: Self.edges)
             if raw.lowercased().hasSuffix("'s") { raw = String(raw.dropLast(2)) }
             let key = Self.fold(raw).joined(separator: " ")
             guard !key.isEmpty else { continue }
-            words.append((raw, key, starts))
+            words.append((raw, key, starts, parted))
         }
 
         let keys = words.map(\.key)
         var used = Set<Int>()
         var timed = Set<Int>()
-        if let found = Self.time(in: keys, raws: words.map(\.raw), now: now, zone: zone) {
+        if let found = Self.time(
+            in: keys,
+            raws: words.map(\.raw),
+            parted: words.map(\.parted),
+            now: now,
+            zone: zone
+        ) {
             time = found.time
             timed = found.used
             used.formUnion(found.used)
@@ -612,9 +622,13 @@ struct AskQuestion: Equatable, Sendable {
         "seven": 7, "eight": 8, "nine": 9, "ten": 10, "couple": 2, "few": 3,
     ]
 
-    private static func time(in keys: [String], raws: [String], now: Date, zone: TimeZone)
-        -> Found?
-    {
+    private static func time(
+        in keys: [String],
+        raws: [String],
+        parted: [Bool],
+        now: Date,
+        zone: TimeZone
+    ) -> Found? {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
         let today = calendar.startOfDay(for: now)
@@ -643,6 +657,14 @@ struct AskQuestion: Equatable, Sendable {
         }
         var window: (said: [Int], since: Date, until: Date)?
         var dayLevel = false
+        var dayPart = false
+        var goesBack = false
+        let hourNamed = keys.indices.contains { clock(keys, raws, at: $0) != nil }
+        let early = now < hour(hourNamed ? 6 : 4, of: today)
+        let evening =
+            early
+            ? (since: hour(17, of: day(-1)), until: hour(6, of: today))
+            : (since: hour(17, of: today), until: day(1))
         var coarse = false
         var weekdayAsked: Int?
         var dayAsked: Time.Day?
@@ -663,15 +685,23 @@ struct AskQuestion: Equatable, Sendable {
                 window = ([index], day(-1), today)
                 dayLevel = true
             case ("tonight", _):
-                window = ([index], hour(17, of: today), day(1))
+                window = ([index], evening.since, evening.until)
+                dayPart = true
             case ("last", "night"):
                 window = ([index, index + 1], hour(17, of: day(-1)), hour(6, of: today))
+                dayPart = true
+                goesBack = true
             case ("this", "morning"), ("earlier", "morning"):
                 window = ([index, index + 1], today, hour(12, of: today))
+                dayPart = true
+                goesBack = early
             case ("this", "afternoon"):
-                window = ([index, index + 1], hour(12, of: today), hour(17, of: today))
+                let named = early ? day(-1) : today
+                window = ([index, index + 1], hour(12, of: named), hour(17, of: named))
+                dayPart = true
             case ("this", "evening"):
-                window = ([index, index + 1], hour(17, of: today), day(1))
+                window = ([index, index + 1], evening.since, evening.until)
+                dayPart = true
             case ("earlier", "today"):
                 window = ([index, index + 1], today, now)
             case ("this", "week"):
@@ -772,10 +802,91 @@ struct AskQuestion: Equatable, Sendable {
         for index in keys.indices where clockAt == nil && !(window?.said.contains(index) ?? false) {
             clockAt = clock(keys, raws, at: index)
         }
+        var part = dayPart ? window : nil
+        if dayLevel, let named = window, let last = named.said.max(),
+            keys.indices.contains(last + 1)
+        {
+            let hours: (Int, Int)? =
+                switch keys[last + 1] {
+                case "morning": (0, 12)
+                case "afternoon": (12, 17)
+                case "evening": (17, 24)
+                case "night": (17, 30)
+                default: nil
+                }
+            if let hours {
+                let after = day(1, from: named.since)
+                part = (
+                    named.said + [last + 1],
+                    hour(hours.0, of: named.since),
+                    hours.1 < 24
+                        ? hour(hours.1, of: named.since) : hour(hours.1 - 24, of: after)
+                )
+            }
+        }
+        func beside(
+            _ given: (hour: Int, minute: Int, half: Bool, used: [Int]),
+            _ part: (said: [Int], since: Date, until: Date),
+            goesBack: Bool
+        ) -> (said: [Int], since: Date, until: Date)? {
+            var clock = given
+            if let end = clock.used.max(), keys.indices.contains(end + 1), !clock.half,
+                (1...12).contains(clock.hour), ["a m", "p m"].contains(keys[end + 1])
+            {
+                clock.hour = clock.hour % 12 + (keys[end + 1] == "p m" ? 12 : 0)
+                clock.half = true
+                clock.used.append(end + 1)
+            }
+            guard let first = clock.used.min(), let last = clock.used.max(),
+                let start = part.said.min(), let end = part.said.max()
+            else { return nil }
+            let between =
+                first > end ? Array(end + 1..<first) : Array(last + 1..<max(start, last + 1))
+            let joining: Set<String> =
+                first > end ? ["at", "around", "about"] : dayPart ? [] : ["on"]
+            let next = keys.indices.contains(last + 1) ? keys[last + 1] : ""
+            let follows = first > end ? end + 1...first : last + 1...max(start, last + 1)
+            guard !follows.contains(where: { parted[$0] }),
+                between.allSatisfy({ joining.contains(keys[$0]) }),
+                first < start || !["this", "today", "yesterday", "tomorrow"].contains(next)
+            else { return nil }
+            func distance(_ moment: Date) -> TimeInterval {
+                moment < part.until
+                    ? max(part.since.timeIntervalSince(moment), 0)
+                    : moment.timeIntervalSince(part.until) + 1
+            }
+            let settled = clock.half || !(1...12).contains(clock.hour)
+            let hours = settled ? [clock.hour] : [clock.hour % 12, clock.hour % 12 + 12]
+            let midnight = calendar.startOfDay(for: part.since)
+            let moments = [0, 1].flatMap { offset in
+                hours.compactMap {
+                    calendar.date(
+                        bySettingHour: $0,
+                        minute: clock.minute,
+                        second: 0,
+                        of: day(offset, from: midnight)
+                    )
+                }
+            }.sorted { distance($0) < distance($1) }
+            let around = keys.indices.contains(first - 1) && keys[first - 1] == "around"
+            let said = part.said + clock.used + (around ? [first - 1] : [])
+            let whole = (said, part.since, part.until)
+            guard var moment = moments.first else { return nil }
+            let nearest: TimeInterval = moment < part.until ? 3_600 : 7_201
+            guard distance(moment) <= nearest else { return settled ? nil : whole }
+            if distance(moment) == distance(moments[1]) { return whole }
+            while moment > now, goesBack { moment = day(-1, from: moment) }
+            guard moment <= now else { return whole }
+            return (said, moment.addingTimeInterval(-3_600), moment.addingTimeInterval(3_600))
+        }
         var extra: [Int] = []
         var clockAsked: Time.Clock?
         if let found = clockAt, coarse {
             extra = found.used
+        } else if let near = clockAt.flatMap({ found in
+            part.flatMap { beside(found, $0, goesBack: goesBack) }
+        }) {
+            window = near
         } else if let clockAt {
             if window == nil {
                 clockAsked = Time.Clock(

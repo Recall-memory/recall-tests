@@ -124,10 +124,16 @@ public struct MediaSweep: Sendable {
     private func discardCutShortRows(now: Date, into report: inout MediaSweepReport) {
         let from = now.addingTimeInterval(-Self.cutShortLookBack)
         let to = now.addingTimeInterval(Self.cutShortLookBack)
+        let mayBeBackedUp = database.database.locked { database.mayHaveBackupLine }
         var lost: [String] = []
+        var damaged: [String: Int] = [:]
         do {
             for segment in try database.audioSegments.segments(from: from, to: to)
             where isCutShort(segment.file, expected: segment.bytes) {
+                guard !mayBeBackedUp else {
+                    damaged[segment.file] = segment.bytes
+                    continue
+                }
                 guard let id = segment.id,
                     try database.audioSegments.delete(id: id, matchingFile: segment.file) != nil
                 else { continue }
@@ -135,6 +141,10 @@ public struct MediaSweep: Sendable {
             }
             for segment in try database.video.segments(from: from, to: to)
             where isCutShort(segment.file, expected: segment.bytes) {
+                guard !mayBeBackedUp else {
+                    damaged[segment.file] = segment.bytes
+                    continue
+                }
                 guard let id = segment.id,
                     try database.video.deleteSegment(id: id, matchingFile: segment.file) != nil
                 else { continue }
@@ -143,6 +153,7 @@ public struct MediaSweep: Sendable {
         } catch {
             report.errors.append("cut-short check: \(error)")
         }
+        var count = lost.count
         for file in lost {
             do {
                 try mediaFolder.delete(file)
@@ -150,9 +161,16 @@ public struct MediaSweep: Sendable {
                 report.errors.append("\(file): \(error)")
             }
         }
-        guard !lost.isEmpty else { return }
-        report.lost += lost.count
-        MediaLossLog(dataDirectory: mediaFolder.dataDirectory).record(lost.count, at: now)
+        for (file, bytes) in damaged where isCutShort(file, expected: bytes) {
+            do {
+                if try mediaFolder.delete(file) { count += 1 }
+            } catch {
+                report.errors.append("\(file): \(error)")
+            }
+        }
+        guard count > 0 else { return }
+        report.lost += count
+        MediaLossLog(dataDirectory: mediaFolder.dataDirectory).record(count, at: now)
     }
 
     private func isCutShort(_ relativePath: String, expected: Int) -> Bool {

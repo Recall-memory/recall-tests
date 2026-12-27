@@ -1,4 +1,7 @@
 import Foundation
+import RecallCore
+import RecallKit
+import RecallServer
 import RecallStorage
 import Testing
 
@@ -24,7 +27,9 @@ private func hit(_ index: Int, text: String = "connection refused by the server"
         endedAt: afternoon.addingTimeInterval(Double(-index * 600 + 120)),
         app: "Safari",
         title: "Deploy log \(index)",
-        snippet: "…the **connection refused** by the server at port 5432 " + text
+        snippet: "…the **connection refused** by the server at port 5432 " + text,
+        text: "Now the connection refused by the server at port 5432 " + text,
+        url: nil
     )
 }
 
@@ -39,7 +44,8 @@ private func answer(
         search: search,
         now: afternoon,
         timeZone: london,
-        deadline: deadline
+        deadline: deadline,
+        lastLookLimit: .seconds(60)
     )
 }
 
@@ -78,7 +84,7 @@ private let cue = #"find "connection refused by the server" I saw"#
 @Test func aClearCueSearchesTheTermsAndPrintsAtMostThreeShortLines() throws {
     let terms = TermsSeen()
     let long = String(repeating: "word ", count: 200)
-    let text = try answer(input(cue)) { words in
+    let text = try answer(input(cue), deadline: .seconds(60)) { words in
         terms.set(words)
         return (0..<6).map { hit($0, text: long) }
     }
@@ -180,6 +186,185 @@ private let cue = #"find "connection refused by the server" I saw"#
 
     #expect(text.isEmpty)
     #expect(Date().timeIntervalSince(started) < 2)
+}
+
+private let made = "notReal4Tests7Only2Zq9Wm5"
+
+private func oldPage(_ index: Int) -> PromptHit {
+    var old = hit(index)
+    old.text = "Harbor board\nSERVICE_API_KEY:\n\n\(made)\nconnection refused by the server"
+    old.snippet = "…\(made)\n**connection refused** by the server"
+    return old
+}
+
+@Test func aHintHidesAKeyFromAnOlderPage() throws {
+    #expect(OutgoingText.snippet(oldPage(0).snippet).contains(made))
+    let text = try answer(input(cue), deadline: .seconds(60)) { _ in [oldPage(0), hit(1)] }
+
+    #expect(!text.contains(made.prefix(8)) && !text.contains(made.suffix(8)), "\(text)")
+    let lines = text.split(separator: "\n").dropFirst()
+    #expect(lines.count == 2, "\(text)")
+    #expect(lines.allSatisfy { $0.contains("connection refused") }, "\(text)")
+}
+
+@Test func aHintKeepsHiddenWhatItsOldExcerptHid() throws {
+    var old = hit(0)
+    old.text =
+        "Password:\nhunter2-Zebra connection refused by the garden club on Tuesday\ntoken: \(made)"
+    old.snippet = "Password: hunter2-Zebra **connection refused** by the garden club…"
+    #expect(!OutgoingText.snippet(old.snippet).contains("hunter2"))
+    let text = try answer(input(cue), deadline: .seconds(60)) { [old] _ in [old] }
+
+    #expect(!text.contains("hunter2") && !text.contains(made), "\(text)")
+    #expect(text.contains("Deploy log 0"), "\(text)")
+}
+
+@Test func theSearchHandsOverThePageBehindAHint() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let keys = InMemoryKeyStore()
+    let database = try RecallDatabase.open(in: folder, keyStore: keys)
+    try database.moments.insert(
+        Moment(
+            timestamp: afternoon,
+            appName: "Safari",
+            bundleID: "com.apple.Safari",
+            windowTitle: "Deploy log",
+            url: "https://build.test/log",
+            text: oldPage(0).text,
+            source: .accessibility
+        )
+    )
+    let hits = try PromptSubmitHookCommand.keywordHits(
+        ["connection", "refused"],
+        dataDirectory: folder,
+        keyStore: keys
+    )
+    #expect(hits.map(\.text) == [oldPage(0).text])
+    #expect(hits.map(\.url) == ["https://build.test/log"])
+}
+
+@Test func whenTimeRunsOutOnlyUnfinishedExcerptsAreMissing() throws {
+    let gate = DispatchSemaphore(value: 0)
+    defer { gate.signal() }
+    let london = try #require(TimeZone(identifier: "Europe/London"))
+    let first = DispatchSemaphore(value: 0)
+    let text = PromptSubmitHookCommand.answer(
+        readInput: { input(cue) },
+        search: { _ in [hit(0), hit(1), hit(2)] },
+        now: afternoon,
+        timeZone: london,
+        excerpt: { hit, terms in
+            if hit.title.hasSuffix("1") {
+                first.signal()
+                gate.wait()
+            }
+            return PromptSubmitHookCommand.excerpt(hit, terms)
+        },
+        waiting: { _ in _ = first.wait(timeout: .now() + 60) },
+        lastLookLimit: .seconds(60)
+    )
+
+    let lines = text.split(separator: "\n")
+    #expect(lines.count == 4, "\(text)")
+    #expect(lines.filter { $0.contains("connection refused") }.count == 1, "\(text)")
+    #expect(lines.last?.hasSuffix("Deploy log 2") == true, "\(text)")
+}
+
+enum MeanwhileChange: CaseIterable { case nothing, rule, deletion }
+
+@Test(arguments: MeanwhileChange.allCases, [false, true])
+func aChangeDuringTheExcerptsPrintsNothing(
+    change: MeanwhileChange,
+    timeRunsOut: Bool
+) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    nonisolated(unsafe) let keys = InMemoryKeyStore()
+    let database = try RecallDatabase.open(in: folder, keyStore: keys)
+    for index in 0..<3 {
+        try database.moments.insert(
+            Moment(
+                timestamp: afternoon.addingTimeInterval(Double(-index * 600)),
+                appName: "Safari",
+                bundleID: "com.apple.Safari",
+                windowTitle: "Deploy log \(index)",
+                text: "connection refused by the server, try \(index)",
+                source: .accessibility
+            )
+        )
+    }
+    let gate = DispatchSemaphore(value: 0)
+    defer { gate.signal() }
+    let second = DispatchSemaphore(value: 0)
+    let last = LastLook()
+    let count = SearchCount()
+    let london = try #require(TimeZone(identifier: "Europe/London"))
+    let text = PromptSubmitHookCommand.answer(
+        readInput: { input(cue) },
+        search: {
+            try PromptSubmitHookCommand.keywordHits(
+                $0,
+                dataDirectory: folder,
+                keyStore: keys,
+                last: last
+            )
+        },
+        now: afternoon,
+        timeZone: london,
+        excerpt: { hit, terms in
+            count.add()
+            if count.value == 2 {
+                switch change {
+                case .nothing: break
+                case .deletion:
+                    _ = try? database.moments.delete(
+                        from: afternoon.addingTimeInterval(-1_300),
+                        to: afternoon.addingTimeInterval(-1_100)
+                    )
+                case .rule:
+                    try? Data(#"{"claudeHiddenBundleIDs":["com.apple.Safari"]}"#.utf8)
+                        .write(to: folder.appendingPathComponent(UserSettings.fileName))
+                }
+                second.signal()
+                if timeRunsOut { gate.wait() }
+            }
+            return PromptSubmitHookCommand.excerpt(hit, terms)
+        },
+        waiting: { done in
+            _ = second.wait(timeout: .now() + 60)
+            if !timeRunsOut { _ = done.wait(timeout: .now() + 60) }
+        },
+        lastLookLimit: .seconds(60),
+        stillAllowed: { last.allows }
+    )
+
+    #expect(count.value == (timeRunsOut ? 2 : 3))
+    #expect(text.contains("Deploy log") == (change == .nothing), "\(text)")
+    #expect(text.isEmpty == (change != .nothing), "\(text)")
+}
+
+@Test func aLastLookThatHangsPrintsNothing() throws {
+    let gate = DispatchSemaphore(value: 0)
+    defer { gate.signal() }
+    let london = try #require(TimeZone(identifier: "Europe/London"))
+    let text = PromptSubmitHookCommand.answer(
+        readInput: { input(cue) },
+        search: { _ in [hit(0)] },
+        now: afternoon,
+        timeZone: london,
+        deadline: .seconds(60),
+        stillAllowed: {
+            gate.wait()
+            return true
+        }
+    )
+
+    #expect(text.isEmpty)
+}
+
+@Test func withoutALastLookNothingIsAllowed() {
+    #expect(!LastLook().allows)
 }
 
 private final class SearchCount: @unchecked Sendable {

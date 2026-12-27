@@ -256,3 +256,160 @@ func urlSecretsAreMaskedNextToBrokenOrDoubledEscapes(url: String) {
 func masksAPasswordThatStartsInsideAnEarlierPassword(line: String) {
     #expect(!redactor.redact(line).contains("3cretValue"))
 }
+
+@Test(arguments: [63, 64, 65, 257, 4097])
+func masksTheWholeUnquotedPassword(length: Int) {
+    let value = String(repeating: "x", count: length - 1) + "Z"
+    let result = redactor.redactCollectingSecrets("password=\(value), next")
+    #expect(result.text == "password=[REDACTED:password], next")
+    #expect(result.secrets.map(\.text) == [value])
+    #expect(redactor.redact(value, carrying: result.secrets) == "[REDACTED:password]")
+}
+
+@Test(arguments: [", next", "; next", "\r\nnext", "\nnext", ",", ";"])
+func keepsSeparatorsAfterLongPasswords(separator: String) {
+    let value = String(repeating: "東京,α;β", count: 12) + "end"
+    let input = "DB_PASS：\(value)\(separator)"
+    #expect(redactor.redact(input) == "DB_PASS：[REDACTED:password]\(separator)")
+}
+
+@Test func masksLongPasswordsWithManyInternalSeparators() {
+    let value = String(repeating: "x,", count: 65_536) + "end"
+    let rule = Redactor(rules: [.passwordAssignment])
+    #expect(rule.redact("pwd=\(value); next") == "pwd=[REDACTED:password]; next")
+}
+
+@Test(arguments: ["\"", "'"], [255, 256, 257, 4097])
+func masksTheWholeQuotedAssignment(quote: String, length: Int) {
+    let value = quote + String(repeating: "x", count: length - 1) + "Z" + quote
+    let result = redactor.redactCollectingSecrets("password=\(value), next")
+    #expect(result.text == "password=[REDACTED:password], next")
+    #expect(result.secrets.map(\.text) == [value])
+}
+
+@Test(arguments: ["\"", "'"], [1, 2, 3, 4])
+func onlyAnEvenNumberOfBackslashesLetsTheQuoteClose(quote: String, count: Int) {
+    let prefix = quote + longPassword + String(repeating: "\\", count: count) + quote
+    let value = count.isMultiple(of: 2) ? prefix : prefix + ", still; secret" + quote
+    let result = redactor.redactCollectingSecrets("pwd=\(value); next")
+    #expect(result.text == "pwd=[REDACTED:password]; next")
+    #expect(result.secrets.map(\.text) == [value])
+}
+
+@Test(arguments: ["\"", "'"], ["", "\nnext", "\r\nnext"])
+func anUnclosedQuotedAssignmentEndsAtTheLineBoundary(quote: String, boundary: String) {
+    let value = quote + String(repeating: "x, y; \\" + quote, count: 65_536) + "end\\"
+    let rule = Redactor(rules: [.passwordAssignment])
+    #expect(rule.redact("pwd=\(value)\(boundary)") == "pwd=[REDACTED:password]\(boundary)")
+}
+
+@Test(arguments: ["\"", "'"], [64, 1024, 4096])
+func masksANestedQuotedPasswordAcrossAnInternalSeparator(quote: String, length: Int) {
+    let inner = quote + String(repeating: "x", count: length) + "\\" + quote + ", inner" + quote
+    let value = "outer pwd=" + inner
+    let result = redactor.redactCollectingSecrets("password=\(value); next")
+    #expect(result.text == "password=[REDACTED:password]; next")
+    #expect(result.secrets.map(\.text) == [value])
+}
+
+@Test func aNestedClosingQuoteBeforeTheSeparatorKeepsTheQuotedValueMasked() {
+    let value = "outer pwd=\"" + String(repeating: "x", count: 4096) + "\""
+    #expect(redactor.redact("password=\(value), next") == "password=[REDACTED:password], next")
+    #expect(
+        redactor.redact("password=\(value) tail, next") == "password=[REDACTED:password] tail, next"
+    )
+}
+
+private let olderPasswordRule = RedactionRule(
+    name: "Password assignment that ended after 64 characters",
+    label: "password",
+    regex: #"\b[A-Za-z0-9_]{0,30}(?:password|passwd|pwd|passphrase)["']?[\t ]{0,40}[:=][\t ]{0,40}"#
+        + #"("(?:(?:[^"\\\r\n]|\\.){0,256}"|[^\r\n]{1,256})"#
+        + #"|'(?:(?:[^'\\\r\n]|\\.){0,256}'|[^\r\n]{1,256})"#
+        + #"|[^\s"',;\[](?:[^\r\n,;]|[,;](?=\S)){0,63})"#,
+    caseInsensitive: true,
+    secretGroup: 1
+)
+
+@Test(arguments: [64, 65, 100, 4_096])
+func anUnquotedPasswordEndsAtTheFirstSpaceAfter64Characters(length: Int) {
+    let value = String(repeating: "x", count: length)
+    let ordinary = "Remember me and call support by Monday about order 4411"
+    #expect(
+        redactor.redact("password=\(value) \(ordinary)")
+            == "password=[REDACTED:password] \(ordinary)"
+    )
+}
+
+@Test func aLongLineAfterAPasswordLabelKeepsItsEnd() {
+    let line =
+        "Password: must be at least 8 characters long and contain a number and a letter and "
+        + "it cannot be one of your last five passwords so contact support by Monday"
+    let result = redactor.redact(line)
+    #expect(result.hasPrefix("Password: [REDACTED:password] "))
+    #expect(result.hasSuffix(" one of your last five passwords so contact support by Monday"))
+}
+
+@Test func aShorterPasswordWithSpacesStillEndsWithItsField() {
+    let phrase = "correct horse battery staple and one more pony"
+    #expect(redactor.redact("password: \(phrase), next") == "password: [REDACTED:password], next")
+}
+
+@Test(arguments: [10, 1_000])
+func aLineOfCodeWithoutSpacesKeepsWhatFollowsThePassword(repeats: Int) {
+    let filler = String(repeating: "if(a.b){c(d)}", count: repeats)
+    let line = "var a=1;password=t.value;\(filler);n.user=bob;last()"
+    let rule = Redactor(rules: [.passwordAssignment])
+    let start = ContinuousClock.now
+    let result = rule.redact(line)
+    let elapsed = ContinuousClock.now - start
+    #expect(!result.contains("t.value"))
+    #expect(result.hasSuffix(";n.user=bob;last()"))
+    #expect(elapsed < .seconds(2))
+}
+
+@Test func aLineOfJSONKeepsWhatFollowsAPasswordName() {
+    let items = String(repeating: #"{"name":"walnut","size":3},"#, count: 80)
+    let line = #"{"id":7,"hasPassword":true,"email":"bo@example.test","items":["# + items + "]}"
+    let result = redactor.redact(line)
+    #expect(result.hasPrefix(#"{"id":7,"hasPassword":[REDACTED:password]"#))
+    #expect(result.hasSuffix(items.suffix(400) + "]}"))
+}
+
+@Test func theLongerMaskHidesEverythingTheOlderOneHid() {
+    let older = Redactor(rules: [olderPasswordRule])
+    let newer = Redactor(rules: [.passwordAssignment])
+    let pieces = [
+        "password=", "pwd: ", "\"", "'", "\\", " ", ", ", "; ", ",", ";", "&b=", "){c(", "\n",
+        "[", "é", "abc", String(repeating: "x", count: 30), String(repeating: "y", count: 70),
+        String(repeating: "z", count: 260),
+    ]
+    var seed: UInt64 = 954
+    for round in 0..<4_000 {
+        var text = "password="
+        for _ in 0..<12 {
+            seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            text += pieces[Int((seed >> 33) % UInt64(pieces.count))]
+        }
+        let marked = String(text.enumerated().map { index, character in
+            character == "x" || character == "y" || character == "z"
+                ? Character(UnicodeScalar(0x4E00 + UInt32(index))!) : character
+        })
+        let left = Set(newer.redact(marked).unicodeScalars.filter { $0.value >= 0x4E00 })
+        let before = Set(older.redact(marked).unicodeScalars.filter { $0.value >= 0x4E00 })
+        #expect(left.isSubset(of: before), "round \(round)")
+    }
+}
+
+@Test(arguments: [
+    "password=", "password=abc def ", "password=\"abc ", "\"password\":\"abc\",\"user\":\"bob\",",
+    "password=a pwd=\"b c, ", "password=a;b=c;", "pwd='x\\' ", "password=xxxxxxxxxxxxxxxxxxxxxxxx",
+])
+func longLinesOfPasswordsStayFast(unit: String) {
+    let text = String(repeating: unit, count: 50_000 / unit.count)
+    let start = ContinuousClock.now
+    _ = Redactor(rules: [.passwordAssignment]).redact(text)
+    let elapsed = ContinuousClock.now - start
+    print("50,000 characters of \(unit.debugDescription) took \(elapsed)")
+    #expect(elapsed < .seconds(2))
+}
