@@ -44,7 +44,7 @@ package enum ExclusionEntry: Hashable, Sendable {
 
     package func isCovered(by list: ExclusionList) -> Bool {
         switch self {
-        case .app(let id): list.excludesApp(bundleID: id)
+        case .app(let id): list.coversApp(bundleID: id)
         case .site(let entry):
             list.blockedHost(for: "https://\(ExclusionList.normalizedEntry(entry))/") != nil
         }

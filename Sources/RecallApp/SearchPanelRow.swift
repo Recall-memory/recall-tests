@@ -1,5 +1,6 @@
 import AppKit
 import RecallKit
+import RecallStorage
 import SwiftUI
 
 @MainActor
@@ -253,6 +254,8 @@ struct SearchPanelRow: View {
             }
             return result
         }
+        let words = SearchQuery.tellingWords(query.split(whereSeparator: \.isWhitespace))
+            .flatMap { word in word.split { !$0.isLetter && !$0.isNumber } }
         var result = AttributedString()
         let pieces = flat.components(separatedBy: "**")
         var closing = false
@@ -260,7 +263,7 @@ struct SearchPanelRow: View {
             var piece = AttributedString(text)
             if index > 0, !closing, index + 1 < pieces.count,
                 text.last?.isWhitespace == false,
-                terms.prefix(12).contains(where: {
+                words.contains(where: {
                     text.range(of: $0, options: options.union(.anchored)) != nil
                 })
             {

@@ -274,6 +274,27 @@ func picturesStayWithTheTimerTheyWereTakenUnder(savedLater: Bool) throws {
     #expect(try history.filter.intervals == timers)
 }
 
+@Test func anEndedTimerStillHidesItsTimeAfterASecondOne() throws {
+    let history = try History()
+    try history.save("before", at: -500, to: -400)
+    try history.save("around the first", at: -300, to: 1_200)
+    try history.save("in the first", at: 100, to: 200)
+    try history.save("between", at: 2_000, to: 2_100)
+    try history.save("around the second", at: 4_900, to: 5_950)
+    try history.save("in the second", at: 5_100, to: 5_200)
+    try history.save("after", at: 6_000, to: 6_100)
+
+    try history.hide(.fifteenMinutes, at: 0)
+    #expect(
+        try history.shared() == [
+            "before", "between", "around the second", "in the second", "after",
+        ]
+    )
+
+    try history.hide(.fifteenMinutes, at: 5_000)
+    #expect(try history.shared() == ["before", "between", "after"])
+}
+
 @Test func pinsAndOtherWindowsKeepTheTimerToo() throws {
     var pins = try History()
     try pins.hide(.oneHour, at: 0)
@@ -302,7 +323,7 @@ func picturesStayWithTheTimerTheyWereTakenUnder(savedLater: Bool) throws {
 
     #expect(
         try history.filter.intervals
-            == [AppHideInterval(bundleID: vault, start: start, end: start + 310)]
+            == [AppHideInterval(bundleID: vault, start: start - 3, end: start + 310)]
     )
     #expect(try history.filter.activeAppHides(now: start + 310).isEmpty)
 }

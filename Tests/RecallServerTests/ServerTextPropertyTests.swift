@@ -1,3 +1,4 @@
+import RecallTestSupport
 import Testing
 
 @testable import RecallServer

@@ -119,7 +119,14 @@ extension RecallDatabase {
                 attributes: [.posixPermissions: 0o600]
             )
         }
-        guard written else { throw CocoaError(.fileWriteUnknown) }
+        guard written else {
+            do {
+                try Data(UUID().uuidString.utf8).write(to: purgeMarker, options: .atomic)
+            } catch CocoaError.fileWriteOutOfSpace {
+                throw CocoaError(.fileWriteOutOfSpace)
+            } catch {}
+            throw CocoaError(.fileWriteUnknown)
+        }
         if !isOnDisk {
             try Self.flush(purgeMarker, O_RDONLY)
             try Self.flush(directory, O_EXEC | O_DIRECTORY)

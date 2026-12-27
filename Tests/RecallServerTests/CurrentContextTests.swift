@@ -165,7 +165,7 @@ private func spanOnScreen(_ visits: [WindowVisit]) -> [DayRecap.WindowKey: TimeI
     )
 }
 
-@Test func currentContextWithNothingRecordedSaysSo() {
+@Test func currentContextWithNothingToListSaysSo() {
     let note = RecallQueries.currentContext(
         minutes: 30,
         visits: [],
@@ -173,7 +173,34 @@ private func spanOnScreen(_ visits: [WindowVisit]) -> [DayRecap.WindowKey: TimeI
         timeZone: utc
     )
 
-    #expect(note == "Nothing was recorded in the last 30 minutes.")
+    #expect(note == "Nothing to list from the last 30 minutes.")
+}
+
+@Test func currentContextSaysTheSameWhenAWindowWasOnlyLeftOutOfTheList() {
+    func note(_ title: String, bytes: Int) -> String {
+        RecallQueries.currentContext(
+            minutes: 30,
+            visits: [
+                WindowVisit(
+                    app: "TextEdit",
+                    windowTitle: title,
+                    url: nil,
+                    firstSeen: at(10, 0),
+                    lastSeen: at(10, 5)
+                )
+            ],
+            searches: [],
+            nowLine: "Now: TextEdit: " + String(repeating: title, count: bytes == 200 ? 40 : 1),
+            byteLimit: bytes,
+            timeZone: utc
+        )
+    }
+    for bytes in [RecallQueries.currentByteLimit, 200] {
+        let empty = note("Untitled", bytes: bytes)
+        #expect(empty.contains("Nothing to list from the last 30 minutes."))
+        #expect(!empty.contains("recorded"))
+    }
+    #expect(note("Budget", bytes: RecallQueries.currentByteLimit).contains("TextEdit: Budget ("))
 }
 
 @Test func currentContextLeavesOutASingleEntryWithoutAPlural() {
@@ -365,7 +392,7 @@ private func openQueries(in folder: URL) throws -> (RecallDatabase, RecallQuerie
     let researching = try #require(lines.firstIndex { $0.hasPrefix("Researching") })
     #expect(lines[researching + 1].hasPrefix("- swift actors: 2 searches"))
     #expect(lines[researching + 2].hasPrefix("- kayak paddle: 1 search"))
-    #expect(lines.last == "Nothing was recorded in the last 30 minutes.")
+    #expect(lines.last == "Nothing to list from the last 30 minutes.")
 }
 
 @Test func currentContextShowsThePagesReadAfterEachTopic() {
@@ -399,7 +426,7 @@ private func openQueries(in folder: URL) throws -> (RecallDatabase, RecallQuerie
             Researching in the last 3 days, top topics first:
             - swift actors: 1 search, last Fri Nov 28
               read after: Actors | Swift docs
-            Nothing was recorded in the last 30 minutes.
+            Nothing to list from the last 30 minutes.
             """
     )
 }
@@ -1274,7 +1301,7 @@ func denseContextKeepsTheWarningAndRecentWindows(withResearch: Bool) throws {
     #expect(note.contains("09:00 to 09:40: topic"))
     #expect(note.contains("Last call: Zoom, 09:00 to 09:30, 30 min\n"))
     #expect(note.contains("left out"))
-    #expect(note.contains("Nothing was recorded in the last 30 minutes."))
+    #expect(note.contains("Nothing to list from the last 30 minutes."))
     #expect(note.utf8.count < 600)
 }
 

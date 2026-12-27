@@ -225,7 +225,12 @@ enum SettingsSection: String, CaseIterable, Identifiable {
                     .info(
                         state.isHistoryBusy
                             ? "Recall is deleting or cleaning up, which can cause this. Wait until it’s done before you quit Recall."
-                            : "If this stays, quit Recall and open it again."
+                                + (state.settingsWentMissing
+                                    ? " Before you quit, also choose “Settings File Missing…” in its menu."
+                                    : "")
+                            : state.settingsWentMissing
+                                ? LostSettings.reopening
+                                : "If this stays, quit Recall and open it again."
                     )
                 )
             }
@@ -261,12 +266,20 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             }
             if let earlier = state.earlierRecordings {
                 entries.append(.info(earlier.text))
-                entries.append(.info(earlier.advice))
+                let advice = earlier.advice(settingsAreMissing: state.leavesOutLimitAdvice)
+                entries.append(.info(advice))
             }
-            if !state.videoNote.isEmpty {
-                entries.append(.info(state.videoNote.joined(separator: " ")))
+            let videoNote = state.videoNote.filter {
+                state.shownQuietStop == nil
+                    || ![LostSettings.reopening, LostSettings.reopeningLater].contains($0)
             }
-            entries += state.sourceLines.map(MenuEntry.info)
+            if !videoNote.isEmpty { entries.append(.info(videoNote.joined(separator: " "))) }
+            entries += state.sourceLines.map { line in
+                .info(
+                    state.settingsWentMissing
+                        ? line.replacingOccurrences(of: ", reopen Recall", with: "") : line
+                )
+            }
         }
         return entries
     }

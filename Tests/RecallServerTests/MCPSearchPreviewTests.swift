@@ -105,7 +105,12 @@ func speechPreviewKeepsFilteredOrEscapedTailsOutOfTheAnswer(_ tail: String) asyn
     let snippet = try #require(plain.results.first?.snippet)
     #expect(snippet.hasSuffix("…"))
     #expect(text.utf8.count <= snippet.utf8.count)
-    #expect(try await search(tools, query).results == plain.results)
+    let shown = try await search(tools, query).results
+    if tail.allSatisfy(\.isNumber) {
+        #expect(shown.map(\.snippet) == [MCPTools.outgoing(text)])
+    } else {
+        #expect(shown == plain.results)
+    }
 }
 
 @Test(arguments: [

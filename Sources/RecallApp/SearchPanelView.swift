@@ -130,6 +130,10 @@ struct SearchPanelView: View {
             guard !model.listCovered, let search = model.search else { return }
             await model.watchRows(using: search) { canAccess(search.context) }
         }
+        .task(id: model.newWordsWatch) {
+            guard model.newWordsWatch != nil, let search = model.search else { return }
+            await model.watchNewWords(using: search) { canAccess(search.context) }
+        }
         .task(id: model.pageDemand) {
             guard model.pageDemand != nil, let search = model.search else { return }
             await model.loadMore(using: search) { canAccess(search.context) }
@@ -161,8 +165,8 @@ struct SearchPanelView: View {
             }
             .frame(width: PanelMetrics.control, height: PanelMetrics.control)
             .allowsHitTesting(false)
-            .task(id: model.loading) {
-                guard model.loading, model.search != nil else {
+            .task(id: model.showsProgress) {
+                guard model.showsProgress, model.search != nil else {
                     slow = false
                     return
                 }
