@@ -694,10 +694,13 @@ func themedWindowsDrawInMemory() async throws {
         _ theme: WindowTheme,
         _ look: NSAppearance.Name,
         _ view: some View,
-        at size: NSSize = NSSize(width: 720, height: 490)
+        at size: NSSize = NSSize(width: 720, height: 490),
+        when isReady: () -> Bool = { true }
     ) async throws {
         guard !isGlass || isOnScreen || theme == .clear else { return }
-        guard !isOnScreen || ["search", "settings", "timeline"].contains(name) else { return }
+        guard !isOnScreen || ["search", "settings", "timeline", "replay"].contains(name) else {
+            return
+        }
         defaults.set(theme.rawValue, forKey: WindowTheme.key)
         let host = NSHostingView(
             rootView: view.frame(width: size.width, height: size.height)
@@ -718,7 +721,9 @@ func themedWindowsDrawInMemory() async throws {
         window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
-        window.appearance = theme.appearance ?? NSAppearance(named: look)
+        window.appearance =
+            look == .darkAqua
+            ? NSAppearance(named: look) : theme.appearance ?? NSAppearance(named: look)
         window.contentView = host
         defer {
             window.contentView = nil
@@ -727,7 +732,7 @@ func themedWindowsDrawInMemory() async throws {
         var bitmap = try sharpBitmap(of: host)
         var settled = 0
         var drawn = false
-        for _ in 0..<120 where settled < 12 {
+        for _ in 0..<240 where settled < 12 {
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(for: .milliseconds(50))
             if !drawn {
@@ -735,9 +740,10 @@ func themedWindowsDrawInMemory() async throws {
                 host.cacheDisplay(in: host.bounds, to: bitmap)
                 drawn = theme.look == nil || glassColors(in: bitmap) > 8
             }
-            if drawn { settled += 1 }
+            if drawn, isReady() { settled += 1 }
         }
         #expect(drawn, "No glass in \(theme.rawValue) \(name)")
+        #expect(isReady(), "\(theme.rawValue) \(name) never finished loading")
         #expect(!window.isVisible)
         let mode = look == .aqua ? "light" : "dark"
         let file = folder.appendingPathComponent("\(theme.rawValue)-\(name)-\(mode).png")
@@ -783,6 +789,46 @@ func themedWindowsDrawInMemory() async throws {
         usage: { nil },
         handle: { _ in }
     )
+
+    func replay(_ theme: WindowTheme, _ look: NSAppearance.Name, _ window: some ViewModifier)
+        async throws
+    {
+        guard theme == .clear || !isGlass || isOnScreen else { return }
+        let live = try TimelineFixture()
+        defer { live.clean() }
+        let present = Date().timeIntervalSince(live.start)
+        _ = try live.moment(present - 240, updated: present - 200, app: "Safari", text: words[0].1)
+        _ = try live.moment(present - 150, updated: present - 100, app: "Mail", text: words[2].1)
+        _ = try live.speech(
+            present - 90,
+            length: 8,
+            segment: try live.recording(present - 92, seconds: 12),
+            text: "Synthetic speech about a room."
+        )
+        _ = try live.moment(present - 60, updated: present - 10, app: "Notes", text: words[1].1)
+        for ago in [230.0, 140, 50] {
+            try await live.movie(present - ago, first: 0xff4a_90d9, second: 0xff4a_90d9)
+        }
+        let player = TimelinePlayerModel()
+        player.configureRecent(seconds: 300)
+        player.capture = { .recording }
+        defer { player.stop() }
+        try await draw(
+            "replay",
+            theme,
+            look,
+            MomentTimeline(
+                items: [],
+                context: live.context,
+                canAccess: { true },
+                onBack: {},
+                player: player
+            )
+            .modifier(window),
+            when: { player.canShow && player.image != nil }
+        )
+    }
+
     for look in [NSAppearance.Name.aqua, .darkAqua] {
         for theme in WindowTheme.allCases where theme.look == nil || look == .aqua {
             let model = SearchPanelModel()
@@ -873,7 +919,45 @@ func themedWindowsDrawInMemory() async throws {
                 .modifier(ThemedWindow(theme: theme))
             )
             player.stop()
+            try await replay(theme, look, ThemedWindow(theme: theme))
         }
+    }
+    for theme in WindowTheme.allCases where theme.look != nil && !isOnScreen && !isGlass {
+        let model = SearchPanelModel()
+        model.accept(SearchResponse(items: items, mode: .keyword), for: model.request)
+        try await draw(
+            "search",
+            theme,
+            .darkAqua,
+            SearchPanelView(
+                model: model,
+                marks: model.marks,
+                canAccess: { _ in true },
+                dismiss: {}
+            )
+        )
+        try await draw(
+            "settings",
+            theme,
+            .darkAqua,
+            SettingsView(model: settings, back: {}).modifier(ThemedPanel())
+        )
+        let player = TimelinePlayerModel()
+        try await draw(
+            "timeline",
+            theme,
+            .darkAqua,
+            MomentTimeline(
+                items: items,
+                context: fixture.context,
+                canAccess: { true },
+                onBack: {},
+                player: player
+            )
+            .modifier(ThemedPanel())
+        )
+        player.stop()
+        try await replay(theme, .darkAqua, ThemedPanel())
     }
     let data = fixture.context.dataDirectory
     for app in ["com.apple.TextEdit", "com.example.synthetic"] {

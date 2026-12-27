@@ -1,0 +1,72 @@
+name: Window pictures on macOS 15
+
+on:
+  push:
+    branches: [test/window-pictures-15]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: window-pictures-15
+  cancel-in-progress: false
+
+jobs:
+  pictures:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        timeout-minutes: 45
+        run: scripts/ci.sh build
+      - name: Draw the pictures
+        timeout-minutes: 40
+        shell: bash
+        run: |
+          set -uo pipefail
+          wanted=180
+          folder="$RUNNER_TEMP/theme-pictures"
+          rm -rf "$folder"
+          mkdir -p "$folder"
+          sw_vers
+          failed=0
+          RECALL_THEME_PICTURES="$folder" swift test --skip-build --no-parallel --filter '[./]themedWindowsDrawInMemory[(/]' || failed=1
+          count="$(find "$folder" -name '*.png' | wc -l | tr -d ' ')"
+          [[ ! -f "$folder/times.txt" ]] || cat "$folder/times.txt"
+          echo
+          if [[ "$count" != "$wanted" ]]; then
+            echo "Made $count pictures instead of $wanted."
+            failed=1
+          fi
+
+          for part in glass; do
+            RECALL_THEME_GLASS=1 RECALL_THEME_PICTURES="$folder/$part" swift test --skip-build --no-parallel --filter '[./]themedWindowsDrawInMemory[(/]' || failed=1
+            drawn="$(find "$folder/$part" -name '*.png' | wc -l | tr -d ' ')"
+            echo "$part: $drawn pictures"
+            [[ "$drawn" == 34 ]] || failed=1
+          done
+
+          area=com.apple.universalaccess
+          old="$(defaults read "$area" reduceTransparency 2> /dev/null || echo 0)"
+          defaults write "$area" reduceTransparency -bool false || sudo -n defaults write "$HOME/Library/Preferences/$area" reduceTransparency -bool false || echo "Reduce Transparency can't be switched off here."
+          echo "Reduce Transparency was $old, is now $(defaults read "$area" reduceTransparency 2> /dev/null || echo unknown)"
+          RECALL_THEME_SCREEN=1 RECALL_THEME_GLASS=1 RECALL_THEME_PICTURES="$folder/on-screen" swift test --skip-build --no-parallel --filter '[./]themedWindowsDrawInMemory[(/]' || echo "The pictures from the screen failed. That doesn't count as a failed check."
+          [[ ! -f "$folder/on-screen/times.txt" ]] || cat "$folder/on-screen/times.txt"
+          [[ "$old" != 1 ]] || defaults write "$area" reduceTransparency -bool true || true
+          echo "CHECKS: $count ran, $failed failed"
+          exit "$failed"
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: window-pictures-macos-15
+          path: ${{ runner.temp }}/theme-pictures
+          if-no-files-found: warn
+          retention-days: 7
