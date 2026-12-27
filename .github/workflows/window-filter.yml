@@ -1,0 +1,28 @@
+name: Window filter
+
+on:
+  push:
+    branches: [test/window-filter]
+
+concurrency:
+  group: window-filter
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [xcode-27, macos-26]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Count windows
+        run: scripts/window-filter.sh
