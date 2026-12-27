@@ -1,0 +1,81 @@
+name: Clear against itself
+
+on:
+  push:
+    branches: ['test/whole-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  clear:
+    if: github.repository == 'Recall-memory/recall-tests'
+    name: clear (${{ matrix.part }})
+    runs-on: macos-26
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [one, two, three, four, five, whole]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        timeout-minutes: 45
+        run: scripts/ci.sh build
+      - name: Twenty rounds
+        if: matrix.part != 'whole'
+        timeout-minutes: 50
+        run: |
+          cat > "$RUNNER_TEMP/clear-repeat.sh" <<'END_OF_SCRIPT'
+          #!/bin/bash
+          set -uo pipefail
+          rounds="${1:-20}"
+          folder="$RUNNER_TEMP/clear-repeat"
+          rm -rf "$folder"
+          mkdir -p "$folder"
+          sw_vers
+          finished=0
+          for round in $(seq 1 "$rounds"); do
+            part="$folder/round-$round"
+            RECALL_CLEAR_REPEAT="$part" swift test --skip-build --no-parallel --filter '[./]clearRepeatedWithPictures[(/]' > "$folder/round-$round.log" 2>&1
+            if [[ "$(grep -cE 'TEST|SELF|ALSO' "$part/notes.txt" 2> /dev/null)" == 6 ]]; then
+              finished=$((finished + 1))
+            else
+              echo "Round $round didn't finish:"
+              tail -20 "$folder/round-$round.log"
+            fi
+            grep -H DIFFERENT "$part/notes.txt" 2> /dev/null | sed "s|^$folder/||"
+          done
+          different=0
+          for kind in TEST SELF ALSO; do
+            all="$(cat "$folder"/round-*/notes.txt 2> /dev/null | grep -c " $kind ")"
+            red="$(cat "$folder"/round-*/notes.txt 2> /dev/null | grep " $kind " | grep -c DIFFERENT)"
+            echo "$kind: $all compared, $red different"
+            different=$((different + red))
+          done
+          echo "CHECKS: $finished of $rounds rounds finished, $different different"
+          [[ "$finished" == "$rounds" && "$different" == 0 ]]
+          END_OF_SCRIPT
+          bash "$RUNNER_TEMP/clear-repeat.sh" 20
+      - name: In its old place
+        if: matrix.part == 'whole'
+        timeout-minutes: 50
+        env:
+          RECALL_CLEAR_REPEAT: ${{ runner.temp }}/clear-repeat/whole
+        run: |
+          mkdir -p "$RECALL_CLEAR_REPEAT"
+          scripts/ci.sh app
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: clear-repeat-${{ matrix.part }}
+          path: ${{ runner.temp }}/clear-repeat
+          if-no-files-found: warn
+          retention-days: 3

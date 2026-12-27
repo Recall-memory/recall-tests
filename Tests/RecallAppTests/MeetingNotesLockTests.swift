@@ -91,16 +91,17 @@ private final class LockStage {
 
     var isAway: Bool { asleep || gate.isAway || gate.stopsAudio || !coordinator.confirmedSession }
 
-    private func access() throws -> @MainActor () -> Bool {
-        let context = fixture.context
-        let original = try TimelineLocalScreen.hidden(in: context)
-        return { [unowned self] in
-            !isAway && (try? TimelineLocalScreen.hidden(in: context)) == original
-        }
+    private func access(reopening: Bool = false) throws -> @MainActor () -> Bool {
+        let allows = try #require(
+            TimelineLocalScreen.notesAccess(to: fixture.context, reopening: reopening)
+        )
+        return { [unowned self] in !isAway && allows() }
     }
 
     func reopen(atOnce: Bool = false) {
-        guard let access = try? access() else { return }
+        guard TimelineLocalScreen.notesAccess(to: fixture.context, reopening: true) != nil,
+            let access = try? access(reopening: true)
+        else { return }
         notes.reopen(
             context: fixture.context,
             atOnce: atOnce,
@@ -212,6 +213,31 @@ private let isVirtualMac: Bool = {
     .enabled(if: isVirtualMac, "These tests open windows, so they run only in a virtual Mac")
 )
 struct MeetingNotesLockTests {
+    @Test func typedNotesComeBackAndAreAskedAboutWhileTheSettingsFileIsMissing() async throws {
+        let stage = try await LockStage()
+        defer { stage.clean() }
+        let settings = ConfigFile.url(in: stage.fixture.context.dataDirectory)
+        try Data("{}".utf8).write(to: settings)
+        try stage.edit(try await stage.open())
+        try FileManager.default.removeItem(at: settings)
+        stage.leave(.lock)
+        try await stage.wait("the page to close") { stage.notes.window == nil }
+        stage.comeBack(from: .lock)
+        let model = try await stage.page()
+        #expect(model.draft.title == "Lantern review" && model.draft.notes == "Ninety held.")
+        var quit = false
+        stage.notes.askBeforeDiscarding(.quitting) { quit = true }
+        let question = try #require(stage.notes.question)
+        try await stage.wait("the question to appear") {
+            stage.notes.window?.attachedSheet === question.window
+        }
+        question.buttons[0].performClick(nil)
+        try await stage.wait("the question to close") { stage.notes.question == nil }
+        #expect(stage.board.string(forType: .string)?.contains("Ninety held.") == true)
+        #expect(!quit && stage.notes.window != nil && stage.notes.holdsUncopiedEdits)
+        #expect(model.feedback == MeetingNotesModel.copiedWithoutQuotesNote)
+    }
+
     @Test(arguments: MeetingNotesAway.allCases)
     func editsComeBackAfterBeingAway(_ away: MeetingNotesAway) async throws {
         let stage = try await LockStage()
@@ -629,7 +655,7 @@ struct HeldMeetingNotesTests {
         #expect(!back.copy(notes: true))
         #expect(back.feedback.contains("Refresh"))
         #expect(board.string(forType: .string) == nil)
-        try FileManager.default.removeItem(at: settings)
+        try Data("{}".utf8).write(to: settings)
         back.refresh()
         while back.loading { try await Task.sleep(for: .milliseconds(10)) }
         #expect(back.copy(notes: true))

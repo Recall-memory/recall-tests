@@ -61,7 +61,7 @@ private func temporaryDataFolder() throws -> URL {
 
     #expect(lines.count == 2)
     #expect(lines.first?.hasPrefix("Media waiting: 1 recording saved to disk") == true)
-    #expect(lines.last?.hasPrefix("Media lost:    2 recordings could not be added") == true)
+    #expect(lines.last?.hasPrefix("Media lost:    2 recordings cut short or never saved") == true)
 }
 
 @Test func statusSaysADiscardedVideoIsStillBeingRemoved() throws {

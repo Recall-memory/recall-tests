@@ -7,18 +7,30 @@ extension RecallQueries {
     static let recentActivitySpan: TimeInterval = 7_200
 
     public func apps(_ parameters: QueryParameters) throws -> NameList {
+        try underCurrentRules { try $0.builtApps(parameters) }
+    }
+
+    private func builtApps(_ parameters: QueryParameters) throws -> NameList {
         try parameters.requireOnly(["limit"])
         let limit = try parameters.limit(default: 100, max: 500)
         return NameList(names: try database.moments.appNames(limit: limit))
     }
 
     public func speakers(_ parameters: QueryParameters) throws -> NameList {
+        try underCurrentRules { try $0.builtSpeakers(parameters) }
+    }
+
+    private func builtSpeakers(_ parameters: QueryParameters) throws -> NameList {
         try parameters.requireOnly(["limit"])
         let limit = try parameters.limit(default: 100, max: 500)
         return NameList(names: try database.transcripts.speakerNames(limit: limit))
     }
 
     public func webSearches(_ parameters: QueryParameters) throws -> WebSearchList {
+        try underCurrentRules { try $0.builtWebSearches(parameters) }
+    }
+
+    private func builtWebSearches(_ parameters: QueryParameters) throws -> WebSearchList {
         try parameters.requireOnly(["since", "until", "limit"])
         let range = try parameters.timeRange(defaultSpan: 86_400)
         let limit = try parameters.limit(default: 20, max: 100)
@@ -57,6 +69,10 @@ extension RecallQueries {
     }
 
     public func recentActivity(_ parameters: QueryParameters) throws -> ActivityList {
+        try underCurrentRules { try $0.builtRecentActivity(parameters) }
+    }
+
+    func builtRecentActivity(_ parameters: QueryParameters) throws -> ActivityList {
         try parameters.requireOnly(["since", "until", "limit", "cwd"])
         let range = try parameters.timeRange(defaultSpan: Self.recentActivitySpan)
         let limit = try parameters.limit(default: 20, max: 100)
