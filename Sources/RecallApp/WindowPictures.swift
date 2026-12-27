@@ -84,6 +84,19 @@ enum WindowPictures {
                     try await picture(folder.appendingPathComponent("\(label)-\(name)"))
                 }
 
+                let fresh = Date().addingTimeInterval(-6)
+                try context.database.moments.insert(
+                    Moment(
+                        timestamp: fresh,
+                        appName: "Notes",
+                        bundleID: "test.Notes",
+                        windowTitle: "Synthetic",
+                        text: "Synthetic list for the garden",
+                        source: .accessibility,
+                        updatedAt: fresh.addingTimeInterval(5)
+                    )
+                )
+                try await movie(context, fresh.addingTimeInterval(1))
                 panel.showRecent(search: search, state: state) { _ in true }
                 await wait("\(label) live page") {
                     panel.model?.timeline?.player.canShow == true
