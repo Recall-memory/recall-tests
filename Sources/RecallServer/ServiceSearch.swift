@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import RecallEmbeddings
 import RecallKit
 import RecallStorage
@@ -9,6 +10,12 @@ public struct ServiceSearch: SearchProviding {
     private let isReady: @Sendable () -> Bool
     private let unavailableReason: @Sendable () -> String
     private let repeatedLines = RepeatedLines()
+    var hasExcerptTime: @Sendable (ContinuousClock.Instant) -> Bool = {
+        $0.duration(to: .now) < .seconds(2)
+    }
+    var readLines: @Sendable (Moment, SearchRequest, String) -> String? = {
+        AnswerLines.excerpt(of: $0.text, for: $1.query, preserving: $2)
+    }
 
     public init(
         database: RecallDatabase,
@@ -23,12 +30,15 @@ public struct ServiceSearch: SearchProviding {
     }
 
     public func reading(_ database: RecallDatabase) -> any SearchProviding {
-        ServiceSearch(
+        var search = ServiceSearch(
             database: database,
             engine: engine,
             isReady: isReady,
             unavailableReason: unavailableReason
         )
+        search.hasExcerptTime = hasExcerptTime
+        search.readLines = readLines
+        return search
     }
 
     private var readyEngine: (any EmbeddingEngine)? { isReady() ? engine : nil }
@@ -48,18 +58,32 @@ public struct ServiceSearch: SearchProviding {
         } catch let error as SearchError {
             throw APIError.badRequest(error.description)
         }
+        let started = ContinuousClock.now
         var reply = SearchReply(
             mode: answer.mode,
-            results: answer.items.map { item in
+            results: try answer.items.map { item in
                 var result = Self.result(item)
+                if request.excerptLength != nil {
+                    try Task.checkCancellation()
+                    guard hasExcerptTime(started) else {
+                        result.snippet = MCPTools.withheldSnippet
+                        return result
+                    }
+                }
                 if request.answerLines, case .screen(let moment) = item.source,
-                    let lines = AnswerLines.excerpt(
-                        of: moment.text,
-                        for: request.query,
-                        preserving: item.snippet
-                    )
+                    let lines = readLines(moment, request, item.snippet)
                 {
                     result.snippet = lines
+                }
+                if let length = request.excerptLength,
+                    let safe = Self.replacement(
+                        for: item,
+                        shownSoFar: result.snippet,
+                        request,
+                        length: length
+                    )
+                {
+                    result.snippet = safe
                 }
                 return result
             },
@@ -71,7 +95,34 @@ public struct ServiceSearch: SearchProviding {
         {
             reply.results[0].snippet = record.text
         }
+        if request.excerptLength != nil {
+            let present = try database.present(answer.items.map(\.source))
+            reply.results = zip(answer.items, reply.results)
+                .filter { present.has($0.0.source) }.map(\.1)
+        }
         return reply
+    }
+
+    private static func replacement(
+        for item: SearchItem,
+        shownSoFar: String,
+        _ request: SearchRequest,
+        length: Int
+    ) -> String? {
+        var excerpt = PageExcerpt(query: request.query, phrase: request.phrase, length: length)
+        switch item.source {
+        case .screen(let moment):
+            excerpt.answerLines = request.answerLines
+            return excerpt.replacement(
+                for: item.snippet,
+                shownSoFar: shownSoFar,
+                text: moment.text,
+                title: moment.windowTitle,
+                url: moment.url
+            )
+        case .audio(let record):
+            return excerpt.replacement(for: item.snippet, text: record.text)
+        }
     }
 
     private static func fitsSpeech(_ text: String, in reply: SearchReply) -> Bool {

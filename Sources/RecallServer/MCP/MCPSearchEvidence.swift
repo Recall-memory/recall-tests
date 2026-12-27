@@ -49,15 +49,17 @@ enum MCPSearchEvidence {
         if let since, since > min(end, parameters.now) {
             probe = .ahead
         } else if let since, !scoped, end.timeIntervalSince(since) <= probeSpan {
-            let database = queries.database
-            let screen = try database.moments.recentMoments(from: since, to: end, limit: 1)
-            let speech = try database.transcripts.segments(
-                startedFrom: since,
-                to: end,
-                limit: 1,
-                withTextOnly: true
-            )
-            probe = screen.isEmpty && speech.isEmpty ? .missing : .found
+            probe = try queries.underCurrentRules {
+                let database = $0.database
+                let screen = try database.moments.recentMoments(from: since, to: end, limit: 1)
+                let speech = try database.transcripts.segments(
+                    startedFrom: since,
+                    to: end,
+                    limit: 1,
+                    withTextOnly: true
+                )
+                return screen.isEmpty && speech.isEmpty ? .missing : .found
+            }
         }
         return empty((since, until, probe), note: reply.note)
     }

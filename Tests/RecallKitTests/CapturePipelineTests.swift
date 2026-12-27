@@ -408,3 +408,26 @@ func carriedKeyStartDoesNotHideTheRestOfTheKey(joiner: String) throws {
     #expect(try store.search("orchard").count == 1)
     #expect(try store.search("marigold").isEmpty)
 }
+
+@Test func anIdenticalWindowIsSkippedOnlyWhileItsSaveIsRemembered() throws {
+    let (pipeline, store) = try makePipeline([
+        makeSnapshot("same text", title: "A", url: "https://a.test/1", at: 0),
+        makeSnapshot("same text", title: "A", url: "https://a.test/1", at: 2),
+        makeSnapshot("same  text", title: "A", url: "https://a.test/1", at: 4),
+        makeSnapshot("same text", title: "B", url: "https://a.test/1", at: 6),
+        makeSnapshot("same text", title: "B", url: "https://a.test/2", at: 8),
+        makeSnapshot("same text", title: "B", url: "https://a.test/2", at: 10),
+        makeSnapshot("same text", title: "B", url: "https://a.test/2", at: 12),
+    ])
+    try pipeline.captureOnce()
+    #expect(try pipeline.captureOnce() == .unchanged)
+    #expect(try pipeline.captureOnce() == .unchanged)
+    try pipeline.captureOnce()
+    #expect(try store.count() == 2)
+    try pipeline.captureOnce()
+    #expect(try store.count() == 3)
+    #expect(try pipeline.captureOnce() == .unchanged)
+    pipeline.forgetLastSaved()
+    try pipeline.captureOnce()
+    #expect(try store.count() == 4)
+}

@@ -7,6 +7,10 @@ extension RecallQueries {
     package static let nearestFrameWindow: TimeInterval = 600
 
     public func frames(_ parameters: QueryParameters) throws -> FrameList {
+        try underCurrentRules { try $0.builtFrames(parameters) }
+    }
+
+    private func builtFrames(_ parameters: QueryParameters) throws -> FrameList {
         try parameters.requireOnly(["since", "until", "display", "limit"])
         let range = try parameters.timeRange(defaultSpan: Self.defaultSpan)
         let display = try displayID(parameters)

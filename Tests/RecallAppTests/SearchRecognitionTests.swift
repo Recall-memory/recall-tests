@@ -200,6 +200,11 @@ func quickSearchKeepsDifferentDecisionsAndVisits(mode: SearchMode) async throws 
     let unmatched = SearchPanelRow(item: literal, query: "control", selected: false)
     #expect(marked(unmatched) == ["control"])
     #expect(unmatched.summary.hasSuffix("cost ** 2 then control"))
+    let long = "one two three four five six seven eight nine ten eleven twelve cafe-control"
+    literal.snippet = "cost ** 2 for a **café** then **control**"
+    let later = SearchPanelRow(item: literal, query: long, selected: false)
+    #expect(marked(later) == ["café", "control"])
+    #expect(later.summary.hasSuffix("cost ** 2 for a café then control"))
     var request = SearchRequest(query: "cafe control")
     request.phrase = true
     let matches = try await fixture.search.results(request)

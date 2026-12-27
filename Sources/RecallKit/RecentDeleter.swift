@@ -30,18 +30,22 @@ public struct RecentDeleter: Sendable {
     }
 
     @discardableResult
-    public func delete(_ period: DeletionPeriod) throws -> DeletionReport {
-        try delete(from: period.start, to: .distantFuture)
+    public func delete(
+        _ period: DeletionPeriod,
+        onlyScrubLeft: (DeletionReport) -> Void = { _ in }
+    ) throws -> DeletionReport {
+        try delete(from: period.start, to: .distantFuture, onlyScrubLeft: onlyScrubLeft)
     }
 
     @discardableResult
     public func retry(
         _ period: DeletionPeriod,
         now: Date = Date(),
-        instant: ContinuousClock.Instant = .now
+        instant: ContinuousClock.Instant = .now,
+        onlyScrubLeft: (DeletionReport) -> Void = { _ in }
     ) throws -> DeletionReport {
         guard !period.clockWasSetBack(now: now, instant: instant) else { throw ClockSetBack() }
-        var report = try delete(from: period.start, to: period.end)
+        var report = try delete(from: period.start, to: period.end, onlyScrubLeft: onlyScrubLeft)
         report.keptAfter = period.end
         return report
     }
@@ -49,12 +53,15 @@ public struct RecentDeleter: Sendable {
     package func onOwnThread(
         _ period: DeletionPeriod,
         isRetry: Bool,
-        ifStillThere isStillThere: @escaping @Sendable () -> Bool
+        ifStillThere isStillThere: @escaping @Sendable () -> Bool,
+        onlyScrubLeft: @escaping @Sendable (DeletionReport) -> Void = { _ in }
     ) async -> Result<DeletionReport?, any Error> {
         do {
             let report = try await OwnThread.run { _ -> DeletionReport? in
                 guard isStillThere() else { return nil }
-                return try isRetry ? retry(period) : delete(period)
+                return try isRetry
+                    ? retry(period, onlyScrubLeft: onlyScrubLeft)
+                    : delete(period, onlyScrubLeft: onlyScrubLeft)
             }
             return .success(report)
         } catch {
@@ -63,18 +70,44 @@ public struct RecentDeleter: Sendable {
     }
 
     @discardableResult
-    public func delete(from start: Date, to end: Date) throws -> DeletionReport {
+    public func delete(
+        from start: Date,
+        to end: Date,
+        onlyScrubLeft: (DeletionReport) -> Void = { _ in }
+    ) throws -> DeletionReport {
+        let directory = mediaFolder.dataDirectory
+        var note: DriveForgetList.Note?
         var report = DeletionReport(records: DeletedRecords())
-        report.records = try database.deleteRecords(
-            from: start,
-            to: end,
-            discardPendingIn: mediaFolder,
-            beforeScrub: {
-                removeFiles(of: $0, into: &report)
-                deleteEarlier(from: start, to: end, into: &report)
-            },
-            readingPendingWith: mediaFiles.map { files in { try files.store() } }
-        )
+        do {
+            report.records = try database.deleteRecordsNotingMedia(
+                from: start,
+                to: end,
+                discardPendingIn: mediaFolder,
+                beforeCommit: { note = try? DriveForgetList.prepare($0.mediaFiles, in: directory) },
+                beforeScrub: {
+                    removeFiles(of: $0, noted: note, into: &report)
+                    deleteEarlier(from: start, to: end, into: &report)
+                },
+                onlyScrubLeft: {
+                    var soFar = report
+                    soFar.records = $0
+                    checkBackups(from: start, into: &soFar)
+                    onlyScrubLeft(soFar)
+                },
+                readingPendingWith: mediaFiles.map { files in { try files.store() } }
+            )
+        } catch {
+            if let note { DriveForgetList.discard(note, unlessGoneFrom: database) }
+            if RecallDatabase.isCorrupt(error) || database.isBroken {
+                PendingMediaRows.discardEach(
+                    in: mediaFolder,
+                    from: start,
+                    to: end,
+                    readingWith: mediaFiles.map { files in { try files.store() } }
+                )
+            }
+            throw error
+        }
         checkBackups(from: start, into: &report)
         return report
     }
@@ -91,15 +124,19 @@ public struct RecentDeleter: Sendable {
         }
     }
 
-    private func removeFiles(of records: DeletedRecords, into report: inout DeletionReport) {
+    private func removeFiles(
+        of records: DeletedRecords,
+        noted note: DriveForgetList.Note?,
+        into report: inout DeletionReport
+    ) {
         report.filesDeleted = records.pendingFilesDeleted
         report.fileErrors += records.pendingFilesUnread.map {
             "\($0): kept, because Recall could not read when it was recorded"
         }
-        let files = records.audioSegments.map(\.file) + records.videoSegments.map(\.file)
+        let files = records.mediaFiles
         let started =
             records.audioSegments.map(\.startedAt) + records.videoSegments.map(\.startedAt)
-        forgetOnDrive(files, started: started, into: &report)
+        forgetOnDrive(files, started: started, noted: note, into: &report)
         for file in files {
             do {
                 try mediaFolder.delete(file)
@@ -114,17 +151,17 @@ public struct RecentDeleter: Sendable {
     private func forgetOnDrive(
         _ files: [String],
         started: [Date],
+        noted note: DriveForgetList.Note?,
         into report: inout DeletionReport
     ) {
-        do {
-            let isQueued = try DriveForgetList.addIfEnabled(files, in: mediaFolder.dataDirectory)
-            report.driveRemovalQueued = report.driveRemovalQueued || isQueued
-            if !isQueued, DriveCopiesLeft.mayHold(started, in: mediaFolder.dataDirectory) {
-                report.driveCopiesStay = true
-            }
-        } catch {
-            report.fileErrors.append("copies on Google Drive: \(error)")
-            report.driveCopiesMayRemain = true
+        let directory = mediaFolder.dataDirectory
+        let drive = DriveForgetList.queue(files, noted: note, in: directory)
+        report.driveRemovalQueued = report.driveRemovalQueued || drive.isQueued
+        report.driveCopiesMayRemain = report.driveCopiesMayRemain || !drive.errors.isEmpty
+        let known = report.fileErrors
+        report.fileErrors += drive.errors.filter { !known.contains($0) }
+        if !drive.isQueued, drive.errors.isEmpty, DriveCopiesLeft.mayHold(started, in: directory) {
+            report.driveCopiesStay = true
         }
     }
 
@@ -135,6 +172,7 @@ public struct RecentDeleter: Sendable {
             forgetOnDrive(
                 chosen.compactMap(\.mediaFile),
                 started: chosen.filter { $0.mediaFile != nil }.map(\.started),
+                noted: nil,
                 into: &report
             )
             for recording in chosen {
@@ -172,8 +210,12 @@ public struct DeletionReport: Equatable, Sendable {
     }
 
     package var isClean: Bool {
-        !hasFailures && records.purged && !records.mayHaveKeptOpenPage
-            && !records.backupCannotBeReached && !driveCopiesStay && backupStays == nil
+        isComplete && records.purged
+    }
+
+    package var isComplete: Bool {
+        !hasFailures && !records.mayHaveKeptOpenPage && !records.backupCannotBeReached
+            && !driveCopiesStay && backupStays == nil
     }
 
     public var summary: String { summary(listingErrors: true) }
@@ -181,6 +223,31 @@ public struct DeletionReport: Equatable, Sendable {
     public var plainSummary: String { summary(listingErrors: false) }
 
     public var errorDetails: [String] { records.backupErrors + fileErrors }
+
+    package var stays: [String] {
+        [
+            driveCopiesStay ? DriveCopiesLeft.deleteNote : nil,
+            driveCopiesMayRemain ? Self.driveNotAskedNote : nil,
+            records.backupCannotBeReached ? Self.backupMayHoldNote : nil,
+            backupStays,
+            records.mayHaveKeptOpenPage ? Self.openPageNote : nil,
+            records.backupErrors.isEmpty ? nil : Self.oldCopyNote,
+        ]
+        .compactMap { $0 }
+    }
+
+    package static let driveNotAskedNote =
+        "Recall could not ask Google Drive to remove its copies, so they may still be there."
+
+    private static let oldCopyNote =
+        "A backup may still hold what you deleted. Check the backup files in Recall’s data folder."
+
+    private static let backupMayHoldNote =
+        "What you deleted may still be in your backup on Google Drive. See Settings → Storage."
+
+    private static let openPageNote =
+        "Recall could not tell whether the last page from before that time was still open, so it "
+        + "was kept. To be sure it goes, delete back to when Recall first saved it."
 
     private func summary(listingErrors: Bool) -> String {
         func count(_ value: Int, _ unit: String) -> String {
@@ -204,9 +271,7 @@ public struct DeletionReport: Equatable, Sendable {
         }
         if driveCopiesStay { notes += " " + DriveCopiesLeft.deleteNote }
         if records.backupCannotBeReached {
-            notes +=
-                " What you deleted may still be in your backup on Google Drive. See Settings → "
-                + "Storage."
+            notes += " " + Self.backupMayHoldNote
         } else if records.backupRemovalPending {
             notes += " Removal from your full backup is pending."
         }
@@ -218,11 +283,7 @@ public struct DeletionReport: Equatable, Sendable {
                 + "those videos."
         }
         notes += " Copies shared outside Recall are unaffected."
-        if records.mayHaveKeptOpenPage {
-            notes +=
-                " Recall could not tell whether the last page from before that time was still "
-                + "open, so it was kept. To remove it, delete a longer period."
-        }
+        if records.mayHaveKeptOpenPage { notes += " " + Self.openPageNote }
         guard records.purged else {
             return "Removed \(counts). The text is gone from search, but scrubbing it from "
                 + "the database file did not finish. Recall will finish it later." + notes
@@ -242,9 +303,7 @@ public struct DeletionReport: Equatable, Sendable {
             if listingErrors {
                 note += " " + records.backupErrors.joined(separator: "; ") + "."
             }
-            note +=
-                " A backup may still hold what you deleted. "
-                + "Check the backup files in Recall’s data folder."
+            note += " " + Self.oldCopyNote
         }
         return note
     }

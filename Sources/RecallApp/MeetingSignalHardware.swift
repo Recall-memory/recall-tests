@@ -35,24 +35,42 @@ nonisolated enum MeetingSignalHardware {
         return !running.isTerminated && running.bundleIdentifier == bundle
     }
 
-    static func sample(enabled: Set<MeetingApp>, access: () -> MeetingAccess?)
-        -> MeetingSignalSnapshot?
-    {
+    static func sample(
+        enabled: Set<MeetingApp>,
+        access: () -> MeetingAccess?,
+        note: MeetingSignalReader.Note
+    ) -> MeetingSignalSnapshot? {
         guard #available(macOS 14.2, *) else { return nil }
-        return sample(enabled: enabled, access: access, users: soundUsers, held: heldAssertions)
+        return sample(
+            enabled: enabled,
+            access: access,
+            users: soundUsers,
+            held: heldAssertions,
+            note: note
+        )
     }
 
     static func sample(
         enabled: Set<MeetingApp>,
         access: () -> MeetingAccess?,
         users: () -> [SoundUser]?,
-        held: () -> [NSNumber: [[String: Any]]]?
+        held: () -> [NSNumber: [[String: Any]]]?,
+        note: MeetingSignalReader.Note = { _ in }
     ) -> MeetingSignalSnapshot? {
         let meet = enabled.contains(.meet)
-        guard let users = users() ?? users(), let activity = activity(of: users, meet: meet),
-            let held = held(),
-            let assertions = assertions(in: held)
-        else { return nil }
+        guard let users = users() ?? users() else {
+            note(.soundList)
+            return nil
+        }
+        guard let activity = activity(of: users, meet: meet, note: note) else { return nil }
+        guard let held = held() else {
+            note(.powerList)
+            return nil
+        }
+        guard let assertions = assertions(in: held) else {
+            note(.powerEntry)
+            return nil
+        }
         var snapshot = MeetingSignalSnapshot(
             processes: activity.processes,
             assertions: assertions,
@@ -121,20 +139,28 @@ nonisolated enum MeetingSignalHardware {
         meet: Bool,
         path: (Int32) -> String? = MeetingSignalHardware.path,
         runs: (Int32, String) -> Bool = { MeetingSignalHardware.runs($0, as: $1) },
-        browser: (Int32, String) -> MeetSource? = { MeetSource(audio: $0, bundle: $1) }
+        browser: (Int32, String) -> MeetSource? = { MeetSource(audio: $0, bundle: $1) },
+        note: MeetingSignalReader.Note = { _ in }
     ) -> Activity? {
         var result = Activity()
         for user in users {
             if user.pid == ProcessInfo.processInfo.processIdentifier { continue }
             if path(user.pid) == capturePath { continue }
-            guard let bundle = user.bundle else { return nil }
+            guard let bundle = user.bundle else {
+                note(.namelessProgram)
+                return nil
+            }
             guard let app = MeetingApp.allCases.first(where: { $0.bundleID == bundle }) else {
                 let source = meet ? browser(user.pid, bundle) : nil
                 guard user.input else {
                     if let source { result.playing.insert(source.pid) }
                     continue
                 }
-                guard let source else { return nil }
+                guard let source else {
+                    let isBrowser = meet && MeetBrowser(audioBundle: bundle) != nil
+                    note(isBrowser ? .callAppLookup : .otherMicrophone)
+                    return nil
+                }
                 result.meets.append(source)
                 result.processes.append(
                     MeetingSignalProcess(
@@ -145,7 +171,10 @@ nonisolated enum MeetingSignalHardware {
                 )
                 continue
             }
-            guard runs(user.pid, bundle) else { return nil }
+            guard runs(user.pid, bundle) else {
+                note(.callAppLookup)
+                return nil
+            }
             result.processes.append(
                 MeetingSignalProcess(
                     endpoint: MeetingEndpoint(app: app, pid: user.pid),
