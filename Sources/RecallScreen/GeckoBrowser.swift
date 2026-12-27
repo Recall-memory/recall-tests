@@ -81,7 +81,7 @@ public enum GeckoBrowser {
         return URL(filePath: String(cString: path))
     }
 
-    private static func started(_ processID: Int32) -> UInt64? {
+    static func started(_ processID: Int32) -> UInt64? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(processID, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }

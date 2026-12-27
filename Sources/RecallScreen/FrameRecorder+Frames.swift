@@ -86,6 +86,10 @@ extension FrameRecorder {
                 requested: requested
             )
             ownWindowDisplays[frame.displayID] = frame.ownWindow
+            if openSegments[frame.displayID] == nil, OpenSegment.savesEveryWindow(frame.visibility)
+            {
+                keeper.forgetThumbnail(displayID: frame.displayID)
+            }
             if localOnly {
                 localOnlyDisplays.insert(frame.displayID)
                 recentFrames?.forget(displayID: frame.displayID)
@@ -124,11 +128,13 @@ extension FrameRecorder {
             ?? OpenSegment(
                 startingWith: frame,
                 localOnly: localOnly,
-                session: session,
+                session: localOnly || trialInEffect.keepsEvidenceOfUnmarkedPictures
+                    ? session : nil,
                 coverage: liveCoverage,
                 makeEncoder: makeEncoder
                     ?? (keeper.steady ? makeSteadyHEVCEncoder : makeHEVCEncoder)
             )
+        if openSegments[frame.displayID] == nil { renewLater(segment) }
         openSegments[frame.displayID] = segment
         appending.insert(ObjectIdentifier(segment))
         defer { appending.remove(ObjectIdentifier(segment)) }
@@ -184,6 +190,14 @@ extension FrameRecorder {
     }
 
     private var isSavedPaused: Bool { savedControl?().paused == true }
+
+    static let deleteReach: TimeInterval = 5
+
+    private func isDeletionWaiting(forVideoFrom start: Date) -> Bool {
+        guard let request = savedControl?().discardBuffersRequestedAt, request != answeredDelete
+        else { return false }
+        return request.addingTimeInterval(Self.deleteReach) > start
+    }
 
     func save(_ segment: OpenSegment, endingAt end: Date, holdsQueue: Bool = true) async {
         guard !isSavedPaused else {
@@ -247,11 +261,13 @@ extension FrameRecorder {
         let deletesBefore = deletes
         let discardsBefore = bufferDiscards
         let isRetractable = evidence != nil || videoGap.hold != nil
+        let mayWait = patience.ticket()
         saving = Task {
             await previous?.value
             defer { segment.releasePending() }
             let isDiscarded = { [self] in
                 deletes != deletesBefore || isRetractable && bufferDiscards != discardsBefore
+                    || isDeletionWaiting(forVideoFrom: closed.startedAt)
             }
             if isDiscarded() { return }
             let report: (Result<SavedSegment, any Error>, VideoSpace.Hold?, VideoSegment?) =
@@ -271,7 +287,11 @@ extension FrameRecorder {
                                     attested: true
                                 )
                             }
-                            return try saver.save(closed, evidence: evidence) { deferred = $0 }
+                            return try saver.save(
+                                closed,
+                                evidence: evidence,
+                                mayWaitLonger: mayWait
+                            ) { deferred = $0 }
                         }
                         continuation.resume(returning: (result, hold, deferred))
                     }

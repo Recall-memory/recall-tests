@@ -614,6 +614,8 @@ func whatGoogleDriveHeldBackIsNotDeletedAllAtOnceLater(signsInAgain: Bool) throw
     for piece in 0..<4 { try history.addVideo(at: Double(5 - piece)) }
     let low = try history.clean(&schedule, at: 6, free: gigabyte)
     #expect(try note(low) == expected(low, "free up space, or ", above: 37))
+    let short = try #require(note(low).map(RetentionReport.withoutAdvice))
+    #expect(short.hasSuffix(" and earlier.") && short.contains("deleted video from January"))
 
     #expect(schedule.limitNote?.contains("To keep more, free up space, or set") == true)
     var failed = low

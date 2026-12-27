@@ -99,6 +99,7 @@ public struct ScreenFrame: @unchecked Sendable {
     var front: FrameFront?
     var ownWindow: UUID?
     var sight = Sight.something
+    var shownProcessIDs: Set<Int32> = []
     var hasDrawnTime = true
     var drawnAt: ContinuousClock.Instant?
     public var fillTicket: FillTicket?

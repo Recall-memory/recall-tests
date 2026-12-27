@@ -1,23 +1,42 @@
 import CoreVideo
 import Foundation
+import RecallCore
 
 final class HeldFrames: @unchecked Sendable {
     static let longestHold: TimeInterval = 10
+    static let longestHoldForEveryWindow: TimeInterval = 45
     static let maxBytes = 256 * 1_024 * 1_024
 
     private let lock = NSLock()
     private var hold: FrameHold<ScreenFrame>
     private let ledger: FrameLedger
 
-    init(maxFramesPerSecond: Double, displays: Int = 1, ledger: FrameLedger = FrameLedger()) {
+    init(
+        maxFramesPerSecond: Double,
+        displays: Int = 1,
+        ledger: FrameLedger = FrameLedger(),
+        longestHold: TimeInterval = HeldFrames.longestHold
+    ) {
         hold = FrameHold(
-            maxItems: Self.capacity(maxFramesPerSecond: maxFramesPerSecond, displays: displays),
+            maxItems: Self.capacity(
+                maxFramesPerSecond: maxFramesPerSecond,
+                displays: displays,
+                longestHold: longestHold
+            ),
             maxBytes: Self.maxBytes
         )
         self.ledger = ledger
     }
 
-    static func capacity(maxFramesPerSecond: Double, displays: Int) -> Int {
+    static func longestHold(for trial: VisualTrial) -> TimeInterval {
+        trial.saveEveryWindow ? longestHoldForEveryWindow : longestHold
+    }
+
+    static func capacity(
+        maxFramesPerSecond: Double,
+        displays: Int,
+        longestHold: TimeInterval = HeldFrames.longestHold
+    ) -> Int {
         let perDisplay = Int((longestHold * maxFramesPerSecond).rounded(.up)) + 1
         return perDisplay * max(1, displays)
     }
@@ -56,10 +75,18 @@ final class HeldFrames: @unchecked Sendable {
     func surveyFinished(
         startedAt: ContinuousClock.Instant,
         appliedAt: ContinuousClock.Instant?,
-        tightened: Bool
+        tightened: Bool,
+        unless mayNotShow: ((ScreenFrame) -> Bool)? = nil
     ) -> [ScreenFrame] {
         let released = tracking {
-            $0.surveyFinished(startedAt: startedAt, appliedAt: appliedAt, tightened: tightened)
+            if let mayNotShow {
+                $0.drop(because: .filterChanging) { $0.heldAt <= startedAt && mayNotShow($0) }
+            }
+            return $0.surveyFinished(
+                startedAt: startedAt,
+                appliedAt: appliedAt,
+                tightened: tightened
+            )
         }
         ledger.released(released.count)
         return released

@@ -53,8 +53,10 @@ actor DriveBackupStore: BackupStore {
 
     func put(_ file: URL, as name: String) async throws { _ = try await save(file, as: name) }
 
-    func save(_ file: URL, as name: String) async throws -> DriveFile {
-        try await save(as: name) { [drive] in try await drive.upload(file, name: name) }
+    func save(_ file: URL, as name: String, holding bytes: Int64 = 0) async throws -> DriveFile {
+        try await save(as: name) { [drive] in
+            try await drive.upload(file, name: name, holding: bytes)
+        }
     }
 
     func save(copyOf file: DriveFile, as name: String) async throws -> DriveFile {
@@ -84,10 +86,11 @@ actor DriveBackupStore: BackupStore {
 
     func keepNewest(_ name: String) async throws {
         try mayContinue()
-        for copy in known[name]?.dropFirst() ?? [] {
+        guard let copies = known[name], let kept = copies.first else { return }
+        for copy in copies where copy.id != kept.id {
             try await retrying { [drive] in try await drive.delete(id: copy.id) }
         }
-        known[name] = known[name]?.first.map { [$0] }
+        known[name] = [kept]
     }
 
     func download(_ file: DriveFile, to destination: URL) async throws {

@@ -47,9 +47,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var arrival = ArrivalBlock()
     private var refreshTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
+    private var returnTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private let addresses = BrowserWindowAddresses()
     private var records = WindowRecords()
+    private var family = LeftOutFamily()
+    private var leftOutNames = LeftOutNames()
     private var refresher: CoalescingRefresh?
     private var flow: FrameFlow? {
         didSet { surveyFailed = false }
@@ -108,6 +111,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
         let token = UUID()
         opening = token
         defer { if opening == token { opening = nil } }
+        family.follow(settings.exclusions.effectiveBundleIDs)
+        leftOutNames = LeftOutNames()
         exclusions = settings.exclusions
         unreadAddress = settings.trial.unreadAddress
         recordingEvidence = settings.trial != .off
@@ -144,7 +149,10 @@ public actor ScreenCaptureFrameSource: FrameSource {
             displays: content.displays.count,
             exclusions: exclusions,
             ledger: settings.ledger,
-            missed: settings.missed
+            missed: settings.missed,
+            longestHold: HeldFrames.longestHold(for: settings.trial),
+            leftOut: unreadAddress == .saveEveryWindow
+                ? LeftOutWatch(names: leftOutNames) : nil
         )
         settings.ledger.surveyTook(ContinuousClock.now - startedAt)
         await beginFlow(
@@ -240,6 +248,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
         refreshTask = nil
         retryTask?.cancel()
         retryTask = nil
+        returnTask?.cancel()
+        returnTask = nil
         refresher = nil
         for observer in observers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
@@ -317,6 +327,11 @@ public actor ScreenCaptureFrameSource: FrameSource {
         await refresher?.request()
     }
 
+    private func lookAgain(for flow: FrameFlow) async {
+        returnTask = nil
+        await refresh(for: flow)
+    }
+
     func periodicRefresh(for flow: FrameFlow, resting: Bool) async {
         guard self.flow === flow, !Task.isCancelled else { return }
         await restStreams(resting)
@@ -390,7 +405,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
             recordingEvidence: recordingEvidence,
             detection: detection,
             addresses: addresses,
-            records: records
+            records: records,
+            family: family,
+            names: leftOutNames
         )
     }
 
@@ -446,6 +463,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
         watch.phase("filter update")
         nonisolated(unsafe) let snapshot = content
         let targets = streams.map(DisplayReference.init)
+        let deliver = deliver
+        let looking = captureSurvey().keepLooking()
+        defer { looking?.cancel() }
         let result = await Self.updateFilters(
             flow: flow,
             startedAt: startedAt,
@@ -464,6 +484,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
                     return false
                 }
                 return await stream.update(filter)
+            },
+            early: { frames in
+                for frame in frames { deliver?(frame) }
             }
         )
         guard self.flow === flow else { return }
@@ -478,8 +501,15 @@ public actor ScreenCaptureFrameSource: FrameSource {
                 await self?.refresh(for: flow)
             }
         }
+        returnTask?.cancel()
+        returnTask = leftOutNames.untilBack.map { wait in
+            Task { [weak self] in
+                guard (try? await Task.sleep(for: wait)) != nil else { return }
+                await self?.lookAgain(for: flow)
+            }
+        }
         for frame in result.released {
-            deliver?(frame)
+            self.deliver?(frame)
         }
         if flow.gate.ownWindowNeedsPicture {
             for stream in streams { stream.picture(ownWindow: true) }
@@ -492,10 +522,16 @@ public actor ScreenCaptureFrameSource: FrameSource {
         plan: CaptureFilterPlan,
         displays: [UInt32],
         makeFilter: @Sendable (UInt32) -> SCContentFilter?,
-        update: @Sendable (UInt32, SCContentFilter) async -> Bool
+        update: @Sendable (UInt32, SCContentFilter) async -> Bool,
+        early: (@Sendable ([ScreenFrame]) -> Void)? = nil
     ) async -> FrameFlow.Surveyed {
         flow.ledger.countSurvey { $0.displayChecks += displays.count }
-        return await flow.surveyed(startedAt: startedAt, plan: plan, displays: displays) { id in
+        return await flow.surveyed(
+            startedAt: startedAt,
+            plan: plan,
+            displays: displays,
+            early: early
+        ) { id in
             guard let filter = makeFilter(id) else { return false }
             flow.ledger.countSurvey {
                 $0.filtersBuilt += 1
@@ -558,12 +594,17 @@ public actor ScreenCaptureFrameSource: FrameSource {
             Task { await self?.refresh(for: flow) }
         }
         let center = NSWorkspace.shared.notificationCenter
+        let survey = captureSurvey()
+        let looks =
+            unreadAddress == .saveEveryWindow
+            ? CoalescingRefresh { survey.rememberStartedPrograms() } : nil
         for name in [
             NSWorkspace.didLaunchApplicationNotification,
             NSWorkspace.didTerminateApplicationNotification,
         ] {
             observers.append(
                 center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                    if let looks { Task(priority: .userInitiated) { await looks.request() } }
                     Task { await self?.refresh(for: flow) }
                 }
             )

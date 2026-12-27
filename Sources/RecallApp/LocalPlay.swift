@@ -83,7 +83,10 @@ struct LocalPicture: Equatable, Sendable {
     let from: Date
     let until: Date
     let confirmed: Bool
+    var windows: [UInt32] = []
 
+    var savesEveryWindow: Bool { windows.contains(CaptureVisibility.noWindow) }
+    var holdsFront: Bool { savesEveryWindow && windows.count > 1 }
     var capturedAt: Date { frame.capturedAt }
     var displayID: UInt32 { frame.displayID }
 
@@ -123,6 +126,7 @@ struct LocalPlayLookup: Sendable {
     static let lookback: TimeInterval = 600
     static let horizon: TimeInterval = 1
     static let hold: TimeInterval = 2
+    static let bridge: TimeInterval = 10
 
     private let database: RecallDatabase
     private let coverage: CoverageReader
@@ -194,8 +198,9 @@ struct LocalPlayLookup: Sendable {
         preferring display: UInt32?
     ) -> LocalPlayView {
         let nothing = LocalPlayView.withheld(.unknown(.noRecord))
-        if let display, let chosen = views[display], chosen != nothing { return chosen }
         let shown = views.values.filter { if case .withheld = $0 { false } else { true } }
+        if shown.count > 1, let inFront = front(of: Array(shown)) { return inFront }
+        if let display, let chosen = views[display], chosen != nothing { return chosen }
         if shown.count > 1 { return .withheld(.ambiguous) }
         if let only = shown.first { return only }
         var reasons: [LocalPlayView] = []
@@ -204,6 +209,20 @@ struct LocalPlayLookup: Sendable {
         }
         guard let only = reasons.first else { return nothing }
         return reasons.count == 1 ? only : .withheld(.displaysDiffer)
+    }
+
+    private static func front(of views: [LocalPlayView]) -> LocalPlayView? {
+        let pictures = views.compactMap { view -> LocalPicture? in
+            guard case .local(let picture) = view, picture.savesEveryWindow else { return nil }
+            return picture
+        }
+        guard pictures.count == views.count else { return nil }
+        return pictures.max { one, other in
+            if one.holdsFront != other.holdsFront { return other.holdsFront }
+            if one.capturedAt != other.capturedAt { return one.capturedAt < other.capturedAt }
+            return one.displayID > other.displayID
+        }
+        .map(LocalPlayView.local)
     }
 
     func view(at time: Date, displayID: UInt32) throws -> LocalPlayView {
@@ -249,13 +268,8 @@ struct LocalPlayLookup: Sendable {
         guard span.answer == .unknown(.noRecord) else {
             return .withheld(Self.status(span.answer))
         }
-        let earlier = try coverage.localOnlyFrames(
-            from: time.addingTimeInterval(-Self.hold),
-            to: time.addingTimeInterval(Self.tick),
-            displayID: displayID
-        )
-        guard let last = earlier.last,
-            time < min(last.capturedAt.addingTimeInterval(Self.hold), last.movie.endedAt)
+        guard let last = try lastLocal(before: time, displayID: displayID),
+            time < last.movie.endedAt.addingTimeInterval(Self.bridge)
         else { return .withheld(.unknown(.noRecord)) }
         let at = try coverage.coverage(
             from: last.capturedAt,
@@ -263,9 +277,40 @@ struct LocalPlayLookup: Sendable {
             displayID: displayID
         )
         guard case .kept(let kept)? = at.first?.answer, kept.isFresh,
-            kept.capturedAt == last.capturedAt
+            kept.capturedAt == last.capturedAt,
+            time < last.capturedAt.addingTimeInterval(Self.reach(of: kept)),
+            try time < shownUntil(last, kept: kept)
         else { return .withheld(.unknown(.noRecord)) }
         return try picture(of: kept, at: time, displayID: displayID)
+    }
+
+    private func shownUntil(_ frame: LocalOnlyFrame, kept: KeptEvidence) throws -> Date {
+        let end = frame.movie.endedAt
+        guard kept.affectedWindows.contains(CaptureVisibility.noWindow) else { return end }
+        let next = try coverage.localOnlyFrames(
+            from: end,
+            to: end.addingTimeInterval(Self.bridge),
+            displayID: frame.displayID
+        )
+        .first { $0.capturedAt >= end }
+        guard let next, next.session == frame.session else { return end }
+        return next.capturedAt
+    }
+
+    private static func reach(of kept: KeptEvidence) -> TimeInterval {
+        kept.affectedWindows.contains(CaptureVisibility.noWindow) ? lookback : hold
+    }
+
+    private func lastLocal(before time: Date, displayID: UInt32) throws -> LocalOnlyFrame? {
+        for reach in [Self.hold, Self.lookback] {
+            let found = try coverage.localOnlyFrames(
+                from: time.addingTimeInterval(-reach),
+                to: time.addingTimeInterval(Self.tick),
+                displayID: displayID
+            )
+            if let last = found.last { return last }
+        }
+        return nil
     }
 
     private func picture(of kept: KeptEvidence, at time: Date, displayID: UInt32) throws
@@ -315,7 +360,10 @@ struct LocalPlayLookup: Sendable {
             return other.capturedAt == kept.capturedAt && other.session == kept.session
                 && other.restriction == kept.restriction && link.displayID == display
         }
-        let held = min(frame.capturedAt.addingTimeInterval(Self.hold), frame.movie.endedAt)
+        let held = min(
+            frame.capturedAt.addingTimeInterval(Self.reach(of: kept)),
+            try shownUntil(frame, kept: kept)
+        )
         func open(_ link: CoverageSpan) -> Bool {
             link.answer == .unknown(.noRecord) && link.start < held
         }
@@ -349,7 +397,8 @@ struct LocalPlayLookup: Sendable {
                 frame: frame,
                 from: from,
                 until: until,
-                confirmed: confirmed
+                confirmed: confirmed,
+                windows: kept.affectedWindows
             )
         )
     }

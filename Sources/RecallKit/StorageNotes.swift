@@ -49,9 +49,8 @@ public enum StorageNotes {
         let lost = MediaLossLog(dataDirectory: dataDirectory).entries()
         if let last = lost.max() {
             lines.append(
-                "Media lost:    \(recordings(lost.count)) could not be added to the database "
-                    + "and will be removed, the last on "
-                    + "\(last.formatted(date: .abbreviated, time: .shortened))."
+                "Media lost:    \(recordings(lost.count)) cut short or never saved, "
+                    + "the last on \(last.formatted(date: .abbreviated, time: .shortened))."
             )
         }
         let earlier = database.flatMap {

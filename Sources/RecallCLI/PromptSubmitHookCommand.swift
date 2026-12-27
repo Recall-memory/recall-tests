@@ -12,6 +12,18 @@ struct PromptHit: Equatable, Sendable {
     var app: String
     var title: String
     var snippet: String
+    var text: String
+    let url: String?
+}
+
+final class LastLook: Sendable {
+    private let look = OSAllocatedUnfairLock<(@Sendable () -> Bool)?>(initialState: nil)
+
+    func set(_ stillAllowed: @escaping @Sendable () -> Bool) {
+        look.withLock { $0 = stillAllowed }
+    }
+
+    var allows: Bool { look.withLock { $0 }?() ?? false }
 }
 
 struct PromptSubmitHookCommand: ParsableCommand {
@@ -21,6 +33,7 @@ struct PromptSubmitHookCommand: ParsableCommand {
     )
 
     static let deadline = DispatchTimeInterval.milliseconds(300)
+    static let lastLookLimit = DispatchTimeInterval.milliseconds(100)
     static let maximumHits = 3
     static let maximumBytes = 600
     static let snippetLength = 80
@@ -37,11 +50,13 @@ struct PromptSubmitHookCommand: ParsableCommand {
 
     func run() {
         let directory = data.directory
+        let last = LastLook()
         let output = Self.answer(
             readInput: { FileHandle.standardInput.readDataToEndOfFile() },
-            search: { try Self.keywordHits($0, dataDirectory: directory) },
+            search: { try Self.keywordHits($0, dataDirectory: directory, last: last) },
             now: Date(),
-            timeZone: .current
+            timeZone: .current,
+            stillAllowed: { last.allows }
         )
         if !output.isEmpty {
             FileHandle.standardOutput.write(Data((output + "\n").utf8))
@@ -55,7 +70,11 @@ struct PromptSubmitHookCommand: ParsableCommand {
         search: @escaping @Sendable ([String]) throws -> [PromptHit],
         now: Date,
         timeZone: TimeZone,
-        deadline: DispatchTimeInterval = PromptSubmitHookCommand.deadline
+        deadline: DispatchTimeInterval = PromptSubmitHookCommand.deadline,
+        excerpt: @escaping @Sendable (PromptHit, [String]) -> String = Self.excerpt,
+        waiting: ((DispatchSemaphore) -> Void)? = nil,
+        lastLookLimit: DispatchTimeInterval = PromptSubmitHookCommand.lastLookLimit,
+        stillAllowed: @escaping @Sendable () -> Bool = { true }
     ) -> String {
         let result = OSAllocatedUnfairLock<String?>(initialState: nil)
         let done = DispatchSemaphore(value: 0)
@@ -64,26 +83,63 @@ struct PromptSubmitHookCommand: ParsableCommand {
                 input: readInput(),
                 search: search,
                 now: now,
-                timeZone: timeZone
+                timeZone: timeZone,
+                excerpt: excerpt,
+                sofar: { text in result.withLock { $0 = text } }
             )
             result.withLock { $0 = text }
             done.signal()
         }
-        guard done.wait(timeout: .now() + deadline) == .success else { return "" }
-        return result.withLock { $0 } ?? ""
+        if let waiting {
+            waiting(done)
+        } else {
+            _ = done.wait(timeout: .now() + deadline)
+        }
+        guard let text = result.withLock({ $0 }), !text.isEmpty else { return "" }
+        let allowed = OSAllocatedUnfairLock(initialState: false)
+        let looked = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let allows = stillAllowed()
+            allowed.withLock { $0 = allows }
+            looked.signal()
+        }
+        _ = looked.wait(timeout: .now() + lastLookLimit)
+        return allowed.withLock { $0 } ? text : ""
     }
 
     static func output(
         input: Data,
         search: ([String]) throws -> [PromptHit],
         now: Date,
-        timeZone: TimeZone
+        timeZone: TimeZone,
+        excerpt: (PromptHit, [String]) -> String = Self.excerpt,
+        sofar: (String) -> Void = { _ in }
     ) -> String {
         guard let prompt = promptText(in: input), let terms = RecallCue.terms(in: prompt) else {
             return ""
         }
-        guard let hits = try? search(terms) else { return "" }
-        return format(hits, now: now, timeZone: timeZone)
+        guard let hits = try? search(terms).prefix(maximumHits) else { return "" }
+        var shown = hits.map { hit in
+            var hit = hit
+            hit.snippet = ""
+            return hit
+        }
+        for (index, hit) in hits.enumerated() {
+            sofar(format(shown, now: now, timeZone: timeZone))
+            shown[index].snippet = excerpt(hit, terms)
+        }
+        return format(shown, now: now, timeZone: timeZone)
+    }
+
+    static func excerpt(_ hit: PromptHit, _ terms: [String]) -> String {
+        OutgoingText.excerpt(
+            replacing: hit.snippet,
+            of: hit.text,
+            title: hit.title,
+            url: hit.url,
+            for: terms.joined(separator: " "),
+            length: snippetLength - 2
+        ) ?? hit.snippet
     }
 
     static func promptText(in input: Data) -> String? {
@@ -154,7 +210,9 @@ struct PromptSubmitHookCommand: ParsableCommand {
     static func keywordHits(
         _ terms: [String],
         dataDirectory: URL,
-        keyStore: KeyStore = KeychainKeyStore(allowsInteraction: false)
+        keyStore: KeyStore = KeychainKeyStore(allowsInteraction: false),
+        last: LastLook = LastLook(),
+        beforeAnswering: () throws -> Void = {}
     ) throws -> [PromptHit] {
         guard
             let database = try RecallDatabase.openForClaude(
@@ -165,17 +223,30 @@ struct PromptSubmitHookCommand: ParsableCommand {
         else {
             return []
         }
-        return try database.moments.search(
+        let found = try database.moments.search(
             terms.joined(separator: " "),
             limit: maximumHits
-        ).map { hit in
+        )
+        let hits = found.map { hit in
             PromptHit(
                 startedAt: hit.moment.timestamp,
                 endedAt: hit.moment.updatedAt,
                 app: hit.moment.appName,
                 title: hit.moment.windowTitle,
-                snippet: hit.snippet
+                snippet: hit.snippet,
+                text: hit.moment.text,
+                url: hit.moment.url
             )
         }
+        last.set {
+            guard let hidden = try? ConfigFile.load(dataDirectory: dataDirectory).claudeHidden
+            else { return false }
+            let sources = found.map { SearchItem.Source.screen($0.moment) }
+            guard let present = try? database.present(sources) else { return false }
+            return database.sharingRules.stillHolds(under: hidden) && database.isInPlace
+                && sources.allSatisfy(present.has)
+        }
+        try beforeAnswering()
+        return last.allows ? hits : []
     }
 }

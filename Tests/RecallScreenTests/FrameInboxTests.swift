@@ -1,5 +1,6 @@
 import CoreVideo
 import Foundation
+import RecallCore
 import Testing
 
 @testable import RecallScreen
@@ -67,6 +68,25 @@ import Testing
     #expect(kept.map(\.displayID) == [1, 2])
     #expect(inbox.dropped == 2)
     #expect(ledger.snapshot.drops == [.savingBehind: 2])
+}
+
+@Test(arguments: [1, 2, 3])
+func everyPictureHeldThroughASlowUpdateFitsAnEmptyInbox(displays: Int) {
+    let trial = VisualTrial(saveEveryWindow: true)
+    let longest = HeldFrames.longestHold(for: trial)
+    let room = HeldFrames.capacity(maxFramesPerSecond: 1, displays: displays, longestHold: longest)
+    let inbox = FrameInbox(
+        capacity: FrameInbox.capacity(
+            maxFramesPerSecond: 1,
+            displays: displays,
+            longestHold: longest
+        )
+    )
+    let frame = squareFrame(x: 0, at: 0)
+    for _ in 0..<room { inbox.put(CheckedFrame(frame: frame)) }
+    #expect(room == 46 * displays)
+    #expect(inbox.dropped == 0)
+    #expect(HeldFrames.longestHold(for: .off) == HeldFrames.longestHold)
 }
 
 @Test func aFullBatchReleasedFromTheHoldFitsAnEmptyInbox() async throws {

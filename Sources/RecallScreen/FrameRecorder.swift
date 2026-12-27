@@ -45,9 +45,10 @@ public actor FrameRecorder: CaptureSource {
     var lastFailure: String?
     var discardedUntil: ContinuousClock.Instant?
     var discardCount = 0
-    var bufferDiscards = 0
+    var bufferDiscards = 0 { didSet { patience.discarded() } }
     var closingDiscards = 0
     var deletes = 0
+    var answeredDelete: Date?
     var privacySkip = PrivacySkip()
     var session: CaptureSessionID?
     var localOnlyDisplays: Set<UInt32> = []
@@ -58,7 +59,7 @@ public actor FrameRecorder: CaptureSource {
     var trialInEffect = VisualTrial.off
     var listInEffect = 0
     var started = false
-    var capturing = false
+    var capturing = false { didSet { patience.capture(capturing) } }
     var inbox: FrameInbox?
     let ledger: FrameLedger
     var consumer: Task<Void, Never>?
@@ -74,9 +75,11 @@ public actor FrameRecorder: CaptureSource {
     var earlyCutEnd: Task<Void, Never>?
     var earlySaves: [UUID: Task<Void, Never>] = [:]
     var lastEarlySave: Date?
+    var renewals: [UInt32: Task<Void, Never>] = [:]
     var lastEarlySaveTask: Task<Void, Never>?
     let earlySaveTiming: EarlySaveTiming
     let saveQueue = DispatchQueue(label: "recall.frame-recorder.save")
+    let patience = SavePatience()
     let restartTiming: RestartTiming
     let displaysAwake: @Sendable () -> Bool
 
@@ -151,6 +154,9 @@ public actor FrameRecorder: CaptureSource {
         self.videoSpace = videoSpace
         self.removalInterval = removalInterval
         self.savedControl = savedControl
+        answeredDelete = (savedControl?().discardBuffersRequestedAt).flatMap { request in
+            abs(now().timeIntervalSince(request)) < FrameRecorder.deleteReach ? nil : request
+        }
         self.recentFrames = recentFrames
         self.liveCoverage = liveCoverage
         self.earlySaveTiming = earlySaveTiming
@@ -283,6 +289,7 @@ public actor FrameRecorder: CaptureSource {
 
     public func discardBuffered() async {
         liveCoverage?.forgetStops()
+        if let request = savedControl?().discardBuffersRequestedAt { answeredDelete = request }
         bufferDiscards += 1
         deletes += 1
         discardedUntil = .now

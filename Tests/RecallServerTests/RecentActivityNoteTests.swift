@@ -40,6 +40,24 @@ private let utc = TimeZone(identifier: "UTC") ?? .current
     #expect(RecallQueries.activityNote([], timeZone: utc).hasPrefix("No windows"))
 }
 
+@Test func recentActivityNamesTheLastDayWhenAWindowWasSeenOnSeveral() {
+    let start = Date(timeIntervalSince1970: 1_764_324_000)
+    func note(lasting seconds: TimeInterval) -> String? {
+        let visit = WindowVisit(
+            app: "Xcode",
+            windowTitle: "Main.swift",
+            url: nil,
+            firstSeen: start,
+            lastSeen: start.addingTimeInterval(seconds)
+        )
+        return RecallQueries.activityNote([visit], timeZone: utc)
+            .split(separator: "\n").last.map(String.init)
+    }
+    #expect(note(lasting: 49 * 3_600) == "11-28 10:00 to 11-30 11:00 Xcode: Main.swift")
+    #expect(note(lasting: 14 * 3_600) == "11-28 10:00 to 11-29 00:00 Xcode: Main.swift")
+    #expect(note(lasting: 14 * 3_600 - 60) == "11-28 10:00 to 23:59 Xcode: Main.swift")
+}
+
 @Test func recentActivityKeepsTheNewestTemporaryWindowForThreeMinutes() {
     let visits = [
         visit("Loading… - Safari", secondsAgo: 0),
@@ -193,7 +211,8 @@ func recentActivityShowsMinutesOnScreenForADayOrLess(since: String, expected: [S
 
     let lines = note.split(separator: "\n").map(String.init)
     #expect(lines.first?.hasPrefix(expected[0]) == true)
-    #expect(lines.dropFirst().map { String($0.dropFirst(21)) } == Array(expected.dropFirst()))
+    let windows = lines.dropFirst().map { $0.replacing(/^[-0-9: to]+/, with: "") }
+    #expect(windows == Array(expected.dropFirst()))
 }
 
 @Test func recentActivityCountsOnlyTimeInsideTheRequestedRange() throws {

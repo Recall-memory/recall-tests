@@ -16,12 +16,14 @@ import Testing
 @MainActor @Test func returnNeverAnswersWithTheButtonThatDeletes() throws {
     let alerts = [
         DeleteDialogs.confirmationAlert(minutes: 5), DeleteDialogs.retryAlert("Made up"),
+        DeleteDialogs.stillDeletingAlert(),
     ]
-    for (alert, word) in zip(alerts, ["Delete", "Try Again"]) {
+    for (alert, word) in zip(alerts, ["Delete", "Try Again", "Quit Anyway"]) {
         alert.layout()
         let button = try #require(alert.buttons.last)
         #expect(button.title == word)
         #expect(button.keyEquivalent.isEmpty)
+        #expect(button.hasDestructiveAction == NSButton.showsDestructiveInRed)
         #expect(alert.window.defaultButtonCell !== button.cell)
         #expect(!alert.window.isVisible)
     }

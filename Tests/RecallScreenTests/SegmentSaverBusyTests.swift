@@ -127,3 +127,87 @@ private struct BusyRig {
     #expect(rig.mediaFileCount() == 1)
     #expect(PendingMediaRows.count(in: MediaFolder(dataDirectory: rig.folder)) == 0)
 }
+
+private final class Tries: @unchecked Sendable {
+    private let lock = NSLock()
+    private var made = 0
+
+    func next() -> Int {
+        lock.withLock {
+            made += 1
+            return made
+        }
+    }
+}
+
+private func localOnlyEvidence(for segment: ClosedSegment) -> SegmentEvidence {
+    SegmentEvidence.kept(
+        session: CaptureSessionID(),
+        frames: segment.frames.map {
+            SegmentEvidence.Kept(frame: $0, restriction: .localOnly(.addressUnknown))
+        },
+        endingAt: segment.endedAt
+    )
+}
+
+@Test(arguments: [3, 99])
+func aVideoKeptOnThisMacWaitsLongerForABusyDatabase(freeAfter: Int) throws {
+    let rig = try BusyRig()
+    defer { rig.cleanUp() }
+    try rig.writer.database.execute("BEGIN IMMEDIATE")
+    let writer = rig.writer
+    let tries = Tries()
+    let retry = BusyRetry(attempts: 2) {
+        if tries.next() == freeAfter { try? writer.database.execute("COMMIT") }
+    }
+    let saver = SegmentSaver(database: rig.saver, mediaFiles: rig.mediaFiles, busyRetry: retry)
+    let evidence = localOnlyEvidence(for: rig.segment)
+    let losses = rig.folder.appendingPathComponent("media-lost.log")
+    let isFreed = freeAfter < 99
+    if isFreed {
+        guard case .localOnly = try saver.save(rig.segment, evidence: evidence) else {
+            Issue.record("The video was not kept on this Mac")
+            return
+        }
+    } else {
+        #expect(throws: StorageError.self) { try saver.save(rig.segment, evidence: evidence) }
+        try writer.database.execute("COMMIT")
+    }
+
+    let reader = CoverageReader(database: rig.writer, files: rig.mediaFiles)
+    let kept = try reader.localOnlyFrames(from: .distantPast, to: .distantFuture)
+    #expect(kept.count == (isFreed ? 1 : 0))
+    let lines = (try? String(contentsOf: losses, encoding: .utf8))?.split(separator: "\n").count
+    #expect((lines ?? 0) == (isFreed ? 0 : 1))
+}
+
+@Test func aStopOrADeleteEndsTheLongerWait() throws {
+    let rig = try BusyRig()
+    defer { rig.cleanUp() }
+    try rig.writer.database.execute("BEGIN IMMEDIATE")
+    let patience = SavePatience()
+    patience.capture(true)
+    let mayWait = patience.ticket()
+    #expect(mayWait())
+    let tries = Tries()
+    let retry = BusyRetry(attempts: 2) { if tries.next() == 2 { patience.capture(false) } }
+    let saver = SegmentSaver(database: rig.saver, mediaFiles: rig.mediaFiles, busyRetry: retry)
+    #expect(throws: StorageError.self) {
+        try saver.save(
+            rig.segment,
+            evidence: localOnlyEvidence(for: rig.segment),
+            mayWaitLonger: mayWait
+        )
+    }
+    try rig.writer.database.execute("COMMIT")
+    #expect(tries.next() == 3)
+    let losses = rig.folder.appendingPathComponent("media-lost.log")
+    let lines = try String(contentsOf: losses, encoding: .utf8).split(separator: "\n")
+    #expect(lines.count == 1)
+
+    patience.capture(true)
+    #expect(mayWait())
+    patience.discarded()
+    #expect(!mayWait())
+    #expect(patience.ticket()())
+}

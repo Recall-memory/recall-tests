@@ -104,7 +104,9 @@ extension FrontWindowCheck {
             checked.blockedApp = front.failSafeBlock?.app
             return checked
         }
+        let isMarked = unreadAddress == .saveEveryWindow && frame.ownWindow == nil
         let merged = frame.visibility.merged(with: visibility)
+            .merged(with: isMarked ? .everyWindow : .eligible)
         if merged.isLocalOnly, unreadAddress == .leaveOut {
             checked.blockedBy = .browserURLUnavailable
         } else {
@@ -137,6 +139,7 @@ struct FrontApp: Equatable, Sendable {
     var bundleID: String
     var name: String?
     var isBrowser: Bool
+    var mayBeGecko = false
 }
 
 struct FrontWindowStamp: Equatable, Sendable {
@@ -208,7 +211,7 @@ enum FrontWindowJudge {
         arrived: FrontWindowStamp? = nil
     ) -> FrontWindowVerdict {
         let front = frontWindow(in: windows, ownProcessID: ownProcessID)
-        if let arrived {
+        if let arrived, unreadAddress != .saveEveryWindow {
             let owner = front.flatMap { app($0.processID) }
             let ordinary = owner.flatMap { $0.isBrowser ? nil : $0.processID }
             let now = FrontWindowStamp(front, ordinary: ordinary.map { [$0] } ?? [])
@@ -220,6 +223,7 @@ enum FrontWindowJudge {
             filter?.hides(windowID: front.windowID, processID: front.processID) != true
         else { return .eligible }
         guard let owner = app(front.processID) else {
+            if unreadAddress == .saveEveryWindow { return .eligible }
             return .excluded(FrontWindowBlock(reason: .unidentifiedApp, app: nil))
         }
         let block = { (reason: ExclusionReason) in
@@ -231,6 +235,9 @@ enum FrontWindowJudge {
             url: nil
         ) {
             return block(reason)
+        }
+        if unreadAddress == .saveEveryWindow {
+            return owner.mayBeGecko ? block(.browserURLUnavailable) : .eligible
         }
         let seen = read(owner, front)
         guard
@@ -298,12 +305,25 @@ public struct AccessibilityFrontWindowCheck: FrontWindowCheck {
         guard let running = NSRunningApplication(processIdentifier: processID),
             let bundleID = running.bundleIdentifier
         else { return nil }
-        return FrontApp(
+        let app = ScreenApp(
             processID: processID,
             bundleID: bundleID,
+            kind: detection.screenKind(processID: processID, bundleID: bundleID)
+        )
+        return front(
+            app,
             name: running.localizedName,
-            isBrowser: detection.screenKind(processID: processID, bundleID: bundleID)
-                == .browser
+            isGecko: CaptureSurvey.isGecko(app, detection: detection)
+        )
+    }
+
+    static func front(_ app: ScreenApp, name: String?, isGecko: Bool?) -> FrontApp {
+        FrontApp(
+            processID: app.processID,
+            bundleID: app.bundleID,
+            name: name,
+            isBrowser: app.isBrowser,
+            mayBeGecko: isGecko != false
         )
     }
 
