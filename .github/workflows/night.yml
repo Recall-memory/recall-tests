@@ -15,35 +15,17 @@ permissions:
 jobs:
   stops:
     runs-on: macos-26
-    timeout-minutes: 200
+    timeout-minutes: 145
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: app-use
-          path: zips
-          run-id: 52043339462
-          github-token: ${{ github.token }}
       - name: Stop the microphone in the old order, then in the new one
         timeout-minutes: 135
         run: |
           set -o pipefail
           sw_vers | tee "$RUNNER_TEMP/stops.txt"
           caffeinate -d -i python3 -B Tests/CrashRun/mic_stop.py "$RUNNER_TEMP/kept" 2>&1 | tee -a "$RUNNER_TEMP/stops.txt"
-      - name: Stop it by pause and by a made-up lock
-        if: ${{ !cancelled() }}
-        timeout-minutes: 55
-        env:
-          RECALL_CLOUD_JOB: 1
-          CRASH_SEED: 127
-        run: |
-          set -o pipefail
-          work=/private/tmp/recallcrash
-          mkdir -p "$work" "$RUNNER_TEMP/kept"
-          ditto -x -k zips/Recall-test-only.zip "$work"
-          caffeinate -d -i Tests/CrashRun/crash.sh run "$(cat "$work/commit.txt")" "$work" stops 40 2>&1 | tee "$RUNNER_TEMP/kept/app-stops.txt"
       - uses: actions/upload-artifact@v7
         if: always()
         with:

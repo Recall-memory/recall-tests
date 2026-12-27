@@ -28,7 +28,7 @@ def say(*parts):
 
 
 def build(order):
-    folder = work / order
+    folder = work / f"program-{order}"
     folder.mkdir()
     text = (engine / "RecallAudioEngine.m").read_text()
     if text.count(TAP + STOP) != 1:
