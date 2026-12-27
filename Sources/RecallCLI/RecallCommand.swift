@@ -19,6 +19,7 @@ struct RecallCommand: AsyncParsableCommand {
             ResumeCommand.self,
             CallModeCommand.self,
             DeleteCommand.self,
+            ProofCommand.self,
             RetentionCommand.self,
             AudioCommand.self,
             TranscribeCommand.self,

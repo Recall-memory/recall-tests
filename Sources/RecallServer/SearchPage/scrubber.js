@@ -6,23 +6,35 @@ const SECOND_MS = 1_000;
 
 export async function showFrames(area, time, isCurrent) {
   area.replaceChildren(message("Looking for the screen at this time…"));
-  const list = await getJSON("/v1/frames", {
-    since: new Date(time - WINDOW_MS).toISOString(),
-    until: new Date(time.getTime() + WINDOW_MS).toISOString(),
-    limit: 1000,
-  });
+  const frames = await framesAround(time, isCurrent);
   if (!isCurrent()) return;
-  if (list.frames.length === 0) {
+  if (frames.length === 0) {
     area.replaceChildren(message(
       "No picture of the screen was saved near this time. The visual record may have been off, "
       + "Screen Recording may not be allowed, or an old picture may have been deleted to save space."));
     await showSavedText(area, time, isCurrent);
     return () => {};
   }
-  const index = nearestIndex(list.frames, time);
-  const stop = new Scrubber(area, list.frames, index).stop;
-  showSavedText(area, time, isCurrent, new Date(list.frames[index].capturedAt));
+  const index = nearestIndex(frames, time);
+  const stop = new Scrubber(area, frames, index).stop;
+  showSavedText(area, time, isCurrent, new Date(frames[index].capturedAt));
   return stop;
+}
+
+async function framesAround(time, isCurrent) {
+  const until = new Date(time.getTime() + WINDOW_MS).toISOString();
+  let since = new Date(time - WINDOW_MS).toISOString();
+  const frames = new Map();
+  while (true) {
+    const page = await getJSON("/v1/frames", { since, until, limit: 1000 }).catch(error => {
+      if (frames.size === 0) throw error;
+    });
+    if (!page) return [...frames.values()];
+    const known = frames.size;
+    for (const frame of page.frames) frames.set(frame.id, frame);
+    if (!page.hasMore || frames.size === known || !isCurrent()) return [...frames.values()];
+    since = page.frames.at(-1).capturedAt;
+  }
 }
 
 async function savedMoment(at) {
@@ -66,6 +78,7 @@ class Scrubber {
     this.request = 0;
     this.objectURL = null;
     this.image = el("img", { alt: "The screen at this time", class: "frame" });
+    this.picture = el("div", {}, [this.image]);
     this.label = el("p", { class: "frame-label", "aria-live": "polite" });
     this.text = el("div", { class: "frame-text" });
     this.slider = el("input", {
@@ -76,7 +89,7 @@ class Scrubber {
     const next = el("button", { type: "button", text: "Next frame", onclick: () => this.step(1) });
     area.replaceChildren(
       el("div", { class: "scrubber" }, [
-        el("figure", {}, [this.image, el("figcaption", {}, [this.label])]),
+        el("figure", {}, [this.picture, el("figcaption", {}, [this.label])]),
         el("div", { class: "frame-controls" }, [previous, this.slider, next]),
       ]),
       el("h4", { text: "Screen text saved nearest this frame" }),
@@ -104,22 +117,25 @@ class Scrubber {
     const capturedAt = new Date(frame.capturedAt);
     this.label.textContent =
       `${formatTime(capturedAt)}, frame ${Number(this.slider.value) + 1} of ${this.frames.length}`;
-    try {
-      const [url, context] = await Promise.all([
-        getImageURL("/v1/frame", { id: frame.id }),
-        getJSON("/v1/context", { at: frame.capturedAt, span: 1 }),
-      ]);
-      if (this.stopped || request !== this.request) {
-        URL.revokeObjectURL(url);
-        return;
-      }
-      this.release();
-      this.objectURL = url;
-      this.image.src = url;
-      this.text.replaceChildren(momentView(context.moment));
-    } catch (error) {
-      if (!this.stopped && request === this.request) this.text.replaceChildren(message(error.message, "error"));
+    const [image, context] = await Promise.allSettled([
+      getImageURL("/v1/frame", { id: frame.id }),
+      getJSON("/v1/context", { at: frame.capturedAt, span: 1 }),
+    ]);
+    if (this.stopped || request !== this.request) {
+      if (image.value) URL.revokeObjectURL(image.value);
+      return;
     }
+    this.release();
+    if (image.value) {
+      this.objectURL = image.value;
+      this.image.src = image.value;
+      this.picture.replaceChildren(this.image);
+    } else {
+      this.picture.replaceChildren(message(image.reason.message, "error"));
+    }
+    this.text.replaceChildren(context.value
+      ? momentView(context.value.moment)
+      : message(context.reason.message, "error"));
   }
 
   release() {

@@ -21,7 +21,7 @@ struct TimelineKeyHints: View {
             Color.clear.frame(width: 0, height: 0)
         }
         .font(.system(size: 11))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.quiet)
         .accessibilityHidden(true)
     }
 

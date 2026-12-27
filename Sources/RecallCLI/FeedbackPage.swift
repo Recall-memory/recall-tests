@@ -38,7 +38,7 @@ enum FeedbackPage {
         let rows = track.spans.map { span -> String in
             switch span {
             case .gap(let interval):
-                return "<p class=gap>\(range(interval, selection)) · No audio recorded</p>"
+                return "<p class=gap>\(range(interval, selection)) · No saved audio</p>"
             case .clip(let id, let recorded, let shown, let lines):
                 let body =
                     lines.isEmpty

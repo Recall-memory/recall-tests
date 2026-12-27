@@ -5,7 +5,11 @@ extension RecallQueries {
     static let onScreenSpanLimit: TimeInterval = 86_400
 
     public func recentActivityNote(_ parameters: QueryParameters) throws -> String {
-        let windows = try recentActivity(parameters).windows
+        try underCurrentRules { try $0.builtRecentActivityNote(parameters) }
+    }
+
+    private func builtRecentActivityNote(_ parameters: QueryParameters) throws -> String {
+        let windows = try builtRecentActivity(parameters).windows
         let range = try parameters.timeRange(defaultSpan: Self.recentActivitySpan)
         var onScreen: [DayRecap.WindowKey: TimeInterval]?
         if range.until.timeIntervalSince(range.since) <= Self.onScreenSpanLimit {
@@ -39,6 +43,8 @@ extension RecallQueries {
         day.timeZone = timeZone
         day.dateFormat = "MM-dd HH:mm"
         let clock = DayRecap.clockFormatter(timeZone)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
         var lastShown: [TemporaryWindow: Date] = [:]
         let lines = windows.compactMap { visit -> String? in
             let title = DayRecap.title(visit.windowTitle, app: visit.app)
@@ -51,8 +57,10 @@ extension RecallQueries {
                 }
                 lastShown[key] = visit.lastSeen
             }
+            let sameDay = calendar.isDate(visit.lastSeen, inSameDayAs: visit.firstSeen)
+            let last = (sameDay ? clock : day).string(from: visit.lastSeen)
             var line =
-                "\(day.string(from: visit.firstSeen)) to \(clock.string(from: visit.lastSeen)) "
+                "\(day.string(from: visit.firstSeen)) to \(last) "
                 + "\(DayRecap.oneLine(visit.app)): \(DayRecap.oneLine(title))"
             if let host, !host.isEmpty {
                 line += " (\(DayRecap.oneLine(host)))"

@@ -112,7 +112,7 @@ extension AppHideDuration {
     }
 
     static let groups: [(title: String, choices: [AppHideDuration])] = [
-        ("New screens only", [.fifteenMinutes, .oneHour, .untilTomorrow]),
+        ("New screens", [.fifteenMinutes, .oneHour, .untilTomorrow]),
         ("Old and new screens", [.always]),
     ]
 }
@@ -120,8 +120,8 @@ extension AppHideDuration {
 extension FrontApp {
     static let sharingScope =
         "Claude and other Recall MCP clients, recall context, recall search and the full-token API respect these screen filters. "
-        + "Changes apply on the next request or context copy. Recording, audio transcripts and local search stay available.\n\n"
-        + "Timed filters protect screen data recorded during the hidden interval forever, even after removal. Until Tomorrow ends at local midnight. Always hides past and future screen data while active. Changing or removing Always can reveal earlier history."
+        + "Changes apply on the next request or context copy. Screen recording, audio transcripts and local search stay available.\n\n"
+        + "Timed filters protect screen data recorded during the hidden interval, and in the 3 seconds before it, forever, even after removal. With a timed filter, AI apps can often still find what was saved before it, such as a page that was already open. They may also find words from around its start or end, or a page Recall saves again afterwards. Until Tomorrow ends at local midnight. Always hides past and future screen data while active. Changing or removing Always can reveal earlier history."
 
     static let keptReason =
         "The Mac's clock moved back, so Recall has already recorded screen data with later times "
@@ -133,7 +133,7 @@ extension FrontApp {
     }
 
     static let hiddenAppsNote =
-        "Always hides old and new screens from AI apps. A set time hides only screens recorded during that time, and those stay hidden for good. Changes apply on the next request or context copy. That includes recall search, recall context and the full-token API.\n\n"
+        "Always hides old and new screens from AI apps. A set time hides screens recorded during that time or in the 3 seconds before, and those stay hidden for good. If an app is very slow, AI apps may still find words that were on screen as you chose. They may also find words from the end of that time, usually the last few seconds, if Recall reads them from a picture. AI apps can often still find what was saved before the hide, such as a page that was already open. If a page changes around that time, what it showed earlier can be hidden too. While a page stays open after the time ends, its later text can stay hidden for good too. Recall can save the same text again, for example when the page changes, you come back to it or Recall restarts. AI apps can then find it. Changes apply on the next request or context copy. That includes recall search, recall context and the full-token API.\n\n"
         + "Recall still records these screens. Quick Search still finds them, and AI apps can still read all audio transcripts. Until Tomorrow ends at midnight. If you shorten or remove Always, AI apps can see older screens again."
 
     func hideNotice(_ duration: AppHideDuration?) -> String {

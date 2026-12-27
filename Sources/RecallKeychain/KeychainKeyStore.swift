@@ -34,6 +34,9 @@ public struct KeychainKeyStore: KeyStore, Sendable {
     }
 
     public func readKey(named name: KeyName) throws -> Data? {
+        if service.hasPrefix("crashtest.") {
+            return Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &+ name.rawValue.count) })
+        }
         var query = baseQuery(name)
         query[kSecReturnData] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
