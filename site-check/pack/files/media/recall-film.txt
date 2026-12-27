@@ -1,0 +1,57 @@
+The Recall film, transcript
+https://recall-memory.com
+
+The test (0:00)
+[Sunrise. The words “Two bugs” land above a demo video in a browser. The tester skips to 0:45 and it jumps back to 0:00. They open the Skills page and a message arrives. A test log beside the browser keeps counting.]
+Tester: There are two bugs on this page. I’m only gonna mention one.
+Tester: Watch. I skip ahead… wait, why’d it start over?
+Tester: I click Skills, check a message, and head back to my chat.
+
+Explaining it (0:11)
+[A stopwatch runs to one minute, sped up. The tester captures the player at 0:45, the player back at 0:00, and the test log, and pastes each one into a chat. Then they record a voice note, sped up. 1:00 fills the screen. A hundred copies of that chat pile up, and the music stops.]
+Tester: And now I’ve gotta explain all of that.
+Tester: Screenshot. Paste. Back to the browser. Screenshot. Paste. Oh, the log too. Screenshot. Paste.
+Tester: Voice note.
+Voice note: Okay so when I skip ahead to forty-five seconds it jumps back to zero and starts over, and it should just keep playing from there, so can you look at all three screenshots and figure out what happened?
+Tester: One whole minute. Just to ask a question.
+Tester: Now do that a hundred times a day.
+Tester: When did explaining my work… become my work?
+
+Meet Recall (0:38)
+[The music drops. The Recall icon and name fill the screen. Windows stream past on one side and a voice waveform moves on the other. A laptop shows one day as a strip of sky and a lock closes over it. Two large keys, Option and F, press down. Quick Search opens and finds “start over” at 9:41 AM.]
+Tester: So I stopped explaining.
+Tester: This is Recall. It saves what’s on my screen, and what I say out loud.
+Tester: It’s all saved on my Mac. And when I need something? Option, F.
+Tester: Found it.
+
+One question (0:51)
+[The tester types a slash and picks the recall-context skill from a list of six, then asks “What went wrong in that test?” The answer cites 9:41:04 AM, which the tester said out loud, and 9:41:07 AM, which was only on screen. The film rewinds and zooms in on the test log. The page says Skills, the video is out of view, and its clock is still running. The agent fixes both. In the retest, the video keeps playing from 0:45 and pauses off screen.]
+Tester: Okay, same test. One question. What went wrong?
+Agent: Two things. Skipping ahead restarted the video.
+Agent: And when you opened Skills, it kept playing.
+Tester: Wait, wait. I never said that.
+Agent: You didn’t. It was on your screen.
+Tester: Okay! Fix both.
+Tester: Skip ahead. Works! Open Skills. Stops!
+
+The lost post (1:11)
+[Tuesday. A post by Studio North scrolls past. On Friday the tester asks for it, and Recall finds the post from Tuesday, June 9, 9:08 AM and its repository, Shuttle. It goes into the app with two servers. One drops, and 6 of 12 test requests fail. With a retry, 12 of 12 get through.]
+Tester: Tuesday, I scroll right past a post about a tiny load balancer.
+Tester: Who posted it? No clue.
+Tester: There it is! And there’s the repo.
+Tester: Add it to my app. Then a server drops, and half my requests fail.
+Tester: So it adds a retry… and boom. Twelve for twelve.
+
+My week (1:28)
+[The tester asks where the week went. Seven days whip past, each with one window from that day. Blocks of time drop into seven columns and add up to 37 hours. Six bars shoot across for 62 searches. Four panels slam down for four things shipped. Then a blank page, a blinking cursor and a zero. Zero words written down. The week lights up inside the zero, and the view flies through it.]
+Tester: Where did my whole week go?
+Tester: What I worked on. What I looked up. What actually shipped.
+Tester: And I didn’t write down a single word.
+
+A year (1:37)
+[The week shrinks to a sliver, then opens into 365 days that fill the screen, each a thin stripe of sky. The tester asks what keeps coming up in calls, and three quotes land from February, June and October. The days switch off until only today is left. Then the year fills back in behind the title.]
+Tester: And here’s my bet. This is the worst AI we’ll ever use.
+Tester: Imagine what next year’s could do… with a whole year of your work.
+Tester: But it can’t go back and live today for you.
+Tester: So keep today.
+Tester: Don’t repeat it. Recall it.

@@ -7,7 +7,7 @@
   "fonts/caslon-italic.woff2": "0ed32be8630f77a296ad7491a5f8082624852c8099444cc9cc8b55ac3810a125",
   "fonts/caslon.woff2": "af9ae47522fdb82ed918753940b92b5a49c0a443661090e125e184f23270a84b",
   "fonts/instrument.woff2": "19f8ec3200550a11859c7e52d7378354bf71bc6dd0441fdde79b9a660513f5e4",
-  "index.html": "0f6dc47d82d1a4fbf570c4a88d35b09e6f5eab2566672507d74fab481e737623",
+  "index.html": "4cb7924dbb74b6ebf8c8c80aa1b4133f941d5f144039076db404562e9bffe1f4",
   "media/coast.jpg": "684eb5fc50ead8236286a98ae31819a9a86c34a2af9f0957a66a28a21d6fb635",
   "media/example-week.pdf": "84fdad5b2d32b4333ac3a22f96b290f709fff5fba6e8a1d2909c362a58f03410",
   "media/favicon.png": "fc9a4d1307c4d0f79dad579a650e3e8cd87c4e9df04d6af12d5c2e1503b8bf10",
@@ -45,19 +45,23 @@
   "media/film/start.mp4": "4e859ba7a37519ee3ccb634195ac1d9dc25f9b21cdc08dba4a8014908bf449bf",
   "media/recall-film.jpg": "af0513bb1511c6eb963582a2871b7f2a88f3af0cb3dbf3ba316295c1597628d4",
   "media/recall-film.mp4": "b683d77ba26a524ce41f22e0e76190dd09f2f9c034304441d1895e742e6fd168",
+  "media/recall-film.txt": "c94b1966ad3c3480ff315a96eff458a5a221f4cc32797175b92a22b20f65b854",
   "media/recall-film.vtt": "b732406602cfc58432a6dc38c297dd85fc0a5347f6a84ae0a92dddd96127a03e",
   "media/recall.png": "c294b467bdbe40e79122be53ed7e68e5eb322b09dc99dd1bde8e22a0b60c3ecf",
   "media/share.jpg": "ad0c25c225606944f8a9c5c6ea678f029919e773a69782aa8ccc5976e6195bc6",
   "media/touch.png": "0f148f9f3b0de8c5618a3f53fdcc7799400490f6f06f1d75fb082b73393cd77a",
   "media/year.jpg": "1febc382aea05e62508c404ef3e9697e82a24c28ded3be65435922e01700e541",
-  "privacy.html": "ceef076960a9510eeefc5eb92d19d8924aa1c4b9d9289b2ca2ac27329123fc34",
+  "privacy.html": "91846bd69a9ed8203c9bbfcac96c413b7f454d6ff870da9657b2c3023db14908",
   "recall-skills.zip": "5f767693a7567b4d1b8192d4332650e8bd56be162a8aed6510a0625b36b647a4",
-  "site.css": "fdc202d9dea3556cc85fe669422c79d622f1ade448699fd8a48c551917392857",
-  "site.js": "8b1fdc645a9557aae1540b6a5450bc06dc137fa500f0e20640a84f882a50b610",
+  "site.css": "71a3b57df06522cf26abbc5203c0f8b8595984836a7d8c6eb2ad8dc7d7c67c38",
+  "site.js": "207d351cc6922d97b61651f01d53aa387025a2739fc665592d1c7e8932aa331a",
   "sky.js": "e901a1fa8cdf1dca77a9e65107148801325cd9f924124c43f0d1665f84ee0d3c"
  },
  "fresh": [
   "index.html",
-  "privacy.html"
+  "media/recall-film.txt",
+  "privacy.html",
+  "site.css",
+  "site.js"
  ]
 }

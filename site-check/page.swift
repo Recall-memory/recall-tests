@@ -34,9 +34,14 @@ struct Page: UIViewRepresentable {
         Task { @MainActor in
             await rest(4)
             say("facts " + (await ask("""
-            JSON.stringify({platform:navigator.platform,touch:navigator.maxTouchPoints,wide:innerWidth,content:document.documentElement.scrollWidth})
+            JSON.stringify({platform:navigator.platform,touch:navigator.maxTouchPoints,wide:innerWidth,content:document.documentElement.scrollWidth,
+            lines:[...document.querySelectorAll('p')].filter(e=>e.checkVisibility()&&/On your (phone|iPad|tablet)/.test(e.innerText)).map(e=>e.innerText),
+            files:[...document.querySelectorAll('a')].filter(e=>e.checkVisibility()&&/\\.dmg$/.test(e.href)).length})
             """)))
             judge(await ask("String(document.documentElement.scrollWidth<=innerWidth)") == "true", "no sideways scrolling")
+            let lines = await ask("String([...document.querySelectorAll('p')].filter(e=>e.checkVisibility()&&/^On your (phone|iPad)\\?\\s*Open recall-memory.com on your Mac\\.$/.test(e.innerText.trim())).length)")
+            judge((Int(lines) ?? 0) >= 1, "the line that points to the Mac is in sight \(lines) times")
+            judge(await ask("String([...document.querySelectorAll('a')].filter(e=>e.checkVisibility()&&/\\.dmg$/.test(e.href)).length)") == "0", "no button leads to the file")
             await shot("top")
             for (name, place) in [("top right", ".top a.get"), ("big", ".hero a.btn.solid")] {
                 _ = await ask("scrollTo({top:0,behavior:'instant'});document.querySelector('\(place)').click();'ok'")
@@ -44,6 +49,12 @@ struct Page: UIViewRepresentable {
                 judge(await ask("String((b=>b.top>-50&&b.top<innerHeight*.6)(document.querySelector('#install').getBoundingClientRect()))") == "true", "the \(name) button leads to the install part")
             }
             await shot("install")
+            UIPasteboard.general.items = []
+            say("pressed " + (await ask("(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.checkVisibility()&&e.innerText.trim()==='Copy link');b?.click();return b?'Copy link':'nothing'})()")))
+            await rest(2)
+            let hasCopy = await ask("String([...document.querySelectorAll('button')].some(e=>/^(Copy link|Link copied)$/.test(e.innerText.trim())))") == "true"
+            if hasCopy { judge(UIPasteboard.general.hasStrings, "Copy link copies something") }
+            await shot("pressed")
             for (way, person) in [("with the keys in sight", true), ("from the end of the page", false)] {
                 _ = await ask(person ? "document.activeElement?.blur();document.querySelector('.optf').scrollIntoView({block:'center',behavior:'instant'});'ok'" : "document.activeElement?.blur();document.querySelector('#install').scrollIntoView({behavior:'instant'});'ok'")
                 await rest(2)

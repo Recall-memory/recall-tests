@@ -6,6 +6,30 @@ const ease = (x) => (x < 0.5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2);
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const visit = { log: () => {} };
 
+(() => {
+  if (!document.documentElement.classList.contains("handheld")) return;
+  const agent = navigator.userAgent;
+  const small = Math.min(screen.width, screen.height) < 600;
+  const device = /iPad/.test(agent) ? "iPad"
+    : /iPhone|iPod|Android.*Mobile/.test(agent) || small ? "phone"
+    : /Mac/.test(navigator.platform) ? "iPad" : "tablet";
+  for (const e of $$(".device")) e.textContent = device;
+  const button = $(".copylink");
+  const status = $(".copied");
+  let timer;
+  button.addEventListener("click", async () => {
+    clearTimeout(timer);
+    status.textContent = "";
+    try {
+      await navigator.clipboard.writeText("https://recall-memory.com");
+      button.textContent = status.textContent = "Link copied";
+      timer = setTimeout(() => (button.textContent = "Copy link"), 4000);
+    } catch {
+      button.textContent = status.textContent = "Press and hold the address to copy it";
+    }
+  });
+})();
+
 const fit = (canvas) => {
   const ratio = Math.min(2, devicePixelRatio || 1);
   const w = Math.round(canvas.clientWidth * ratio);
@@ -42,6 +66,18 @@ const makeLoom = (canvas) => {
     e.style.background = Array.from({ length: 3 }, (_, i) => `${Sky.gradient(d + i, 0, 24, "90deg", 16)} ${i * 50}% 0 / 33.4% 100% no-repeat`).join(",");
   }
   document.documentElement.style.setProperty("--m1", Sky.color(64, 11.6));
+})();
+
+(() => {
+  if (document.documentElement.classList.contains("handheld") || !/Mac/.test(navigator.platform)) return;
+  const file = $("#install a.btn.sun");
+  for (const button of $$("[data-dmg]")) button.addEventListener("click", (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (location.hash !== "#install") history.pushState(null, "", "#install");
+    $("#install").scrollIntoView();
+    file.click();
+  });
 })();
 
 (() => {
@@ -577,11 +613,12 @@ addEventListener("blur", () => [optionKey, letterKey].forEach((k) => k.classList
   show("recall-context");
 
   for (const skill of $$(".skillfile")) {
-    const button = $(".copy button", skill);
+    const button = $(".file button", skill);
     const status = $('[role="status"]', skill);
     const code = $("pre code", skill);
     let reset;
     const select = () => {
+      code.parentElement.hidden = false;
       const selection = getSelection();
       if (selection) {
         selection.selectAllChildren(code);

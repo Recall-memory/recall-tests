@@ -78,10 +78,12 @@ try:
     time.sleep(4)
     facts = js("""return {platform:navigator.platform,touch:navigator.maxTouchPoints,calm:matchMedia('(prefers-reduced-motion: reduce)').matches,
         live:document.querySelector('.dive').classList.contains('live'),canvas:!!document.querySelector('.hero canvas'),wide:innerWidth,content:document.documentElement.scrollWidth,
+        phoneLines:[...document.querySelectorAll('p')].filter(e=>e.checkVisibility()&&/On your (phone|iPad|tablet)/.test(e.innerText)).length,
         top:document.querySelector('.hero h1').getBoundingClientRect().height,back:getComputedStyle(document.querySelector('.hero')).backgroundImage.slice(-14)}""")
     print("FACTS", KIND, json.dumps(facts))
     picture("1-top")
     tell(facts["content"] <= facts["wide"], "no sideways scrolling")
+    tell(facts["phoneLines"] == 0, "no phone line on a Mac")
     look = js("const s=e=>getComputedStyle(document.querySelector(e)).backgroundColor;return [s('.hero a.btn.solid'),s('.top a.get'),getComputedStyle(document.querySelector('.top')).color]")
     print("COLOURS", look)
     tell(look[0] == "rgb(14, 28, 63)" and look[1] == "rgb(255, 255, 255)" and look[2] == "rgb(255, 255, 255)", "the buttons and the menu have faded in to their colours")
