@@ -185,6 +185,14 @@ extension FrameRecorder {
 
     private var isSavedPaused: Bool { savedControl?().paused == true }
 
+    static let deleteReach: TimeInterval = 5
+
+    private func isDeletionWaiting(forVideoFrom start: Date) -> Bool {
+        guard let request = savedControl?().discardBuffersRequestedAt, request != answeredDelete
+        else { return false }
+        return request.addingTimeInterval(Self.deleteReach) > start
+    }
+
     func save(_ segment: OpenSegment, endingAt end: Date, holdsQueue: Bool = true) async {
         guard !isSavedPaused else {
             segment.cancel()
@@ -252,6 +260,7 @@ extension FrameRecorder {
             defer { segment.releasePending() }
             let isDiscarded = { [self] in
                 deletes != deletesBefore || isRetractable && bufferDiscards != discardsBefore
+                    || isDeletionWaiting(forVideoFrom: closed.startedAt)
             }
             if isDiscarded() { return }
             let report: (Result<SavedSegment, any Error>, VideoSpace.Hold?, VideoSegment?) =

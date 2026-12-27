@@ -39,7 +39,10 @@ final class SearchSelectionModel: ObservableObject {
         didSet { changes.send() }
     }
     @Published private(set) var phase = Phase.idle {
-        didSet { changes.send() }
+        didSet {
+            if phase != .idle { used() }
+            changes.send()
+        }
     }
     @Published private(set) var summary = SearchSelection.Summary()
     @Published private(set) var rejected = 0
@@ -50,7 +53,10 @@ final class SearchSelectionModel: ObservableObject {
         didSet { changes.send() }
     }
     let changes = PassthroughSubject<Void, Never>()
-    var viewport: CGFloat?
+    var used: @MainActor () -> Void = {}
+    var viewport: CGFloat? {
+        didSet { if let viewport, viewport != oldValue, !isPlaced(viewport) { used() } }
+    }
     var placed: CGFloat?
     var viewportHeight: CGFloat?
     private(set) var topRequests = 0
@@ -256,6 +262,7 @@ final class SearchSelectionModel: ObservableObject {
     }
 
     private func touch() {
+        used()
         if rejected != 0 { rejected = 0 }
         forgetWithdrawn()
     }

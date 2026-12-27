@@ -1,0 +1,40 @@
+name: What opening a window costs
+
+on:
+  push:
+    branches: ['test/whole-72']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  cost:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch the three versions
+        run: |
+          for commit in 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d e683a8917fb1ed71306c5b6f5d08ad39dad7e1a3; do git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY.git" "$commit"; done
+          git fetch -q --depth 1 https://github.com/Harsha0912/recall.git c57be40cbdab409ad8bdf4eb1b393b997139aabf
+      - name: Measure
+        timeout-minutes: 140
+        run: |
+          set -o pipefail
+          bash calls/window-cost/window-cost.sh 20 2>&1 | tee "$RUNNER_TEMP/window-cost.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: window-cost
+          path: |
+            ${{ runner.temp }}/window-cost.txt
+            ${{ runner.temp }}/window-cost/*.log
+            ${{ runner.temp }}/window-cost/*.txt
+          retention-days: 7

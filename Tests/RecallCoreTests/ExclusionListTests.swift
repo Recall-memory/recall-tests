@@ -41,6 +41,27 @@ private func reason(url: String?, in exclusions: ExclusionList = list) -> Exclus
     #expect(!browser.excludesApp(bundleID: "com.google.Chrome.apps.abcdef"))
 }
 
+@Test func appsOnRecallsOwnListCoverTheirHelpers() {
+    let defaults = ExclusionList.defaults
+    for bundleID in defaults.effectiveBundleIDs {
+        #expect(defaults.excludesApp(bundleID: bundleID + ".helper"), "\(bundleID)")
+        #expect(defaults.excludesApp(bundleID: bundleID.uppercased() + ".Helper.Agent"))
+        #expect(!defaults.excludesApp(bundleID: "x" + bundleID), "\(bundleID)")
+    }
+    #expect(defaults.excludesApp(bundleID: "com.apple.Passwords.MenuBarExtra"))
+    #expect(!defaults.excludesApp(bundleID: "com.apple.PasswordsHelper"))
+    #expect(!defaults.excludesApp(bundleID: "com.apple"))
+}
+
+@Test func appsAPersonAddsDoNotCoverTheirHelpers() {
+    var added = ExclusionList.defaults
+    added.bundleIDs.formUnion(["com.google.Chrome", "com.example.Vault"])
+    #expect(added.excludesApp(bundleID: "com.google.Chrome"))
+    #expect(!added.excludesApp(bundleID: "com.google.Chrome.canary"))
+    #expect(!added.excludesApp(bundleID: "com.google.Chrome.helper"))
+    #expect(!added.excludesApp(bundleID: "com.example.Vault.helper"))
+}
+
 @Test func excludesHostAndItsSubdomains() {
     #expect(reason(url: "https://bank.com/login") == .blockedHost("bank.com"))
     #expect(reason(url: "https://www.bank.com/accounts") == .blockedHost("bank.com"))
