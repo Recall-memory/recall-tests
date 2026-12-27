@@ -25,7 +25,7 @@ jobs:
       - run: sw_vers && xcodebuild -version
       - name: Build
         timeout-minutes: 45
-        run: scripts/ci.sh build
+        run: swift build --build-tests --disable-index-store -debug-info-format none
       - name: Draw the pictures
         timeout-minutes: 40
         shell: bash
