@@ -19,40 +19,40 @@ jobs:
       matrix:
         include:
           - mac: 1
-            seed: 114
+            seed: 5114
             order: old new
           - mac: 2
-            seed: 214
+            seed: 5214
             order: new old
           - mac: 3
-            seed: 314
+            seed: 5314
             order: old new
           - mac: 4
-            seed: 414
+            seed: 5414
             order: new old
           - mac: 5
-            seed: 514
+            seed: 5514
             order: old new
           - mac: 6
-            seed: 614
+            seed: 5614
             order: new old
           - mac: 7
-            seed: 714
+            seed: 5714
             order: old new
           - mac: 8
-            seed: 814
+            seed: 5814
             order: new old
           - mac: 9
-            seed: 914
+            seed: 5914
             order: old new
           - mac: 10
-            seed: 1014
+            seed: 6014
             order: new old
           - mac: 11
-            seed: 1114
+            seed: 6114
             order: old new
           - mac: 12
-            seed: 1214
+            seed: 6214
             order: new old
     name: turns-${{ matrix.mac }}
     runs-on: macos-26
@@ -65,13 +65,13 @@ jobs:
         with:
           name: app-use
           path: zips/old
-          run-id: 51844705177
+          run-id: 52045046923
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v8
         with:
           name: app-use
           path: zips/new
-          run-id: 52025045629
+          run-id: 52121136158
           github-token: ${{ github.token }}
       - name: Take turns
         timeout-minutes: 110
