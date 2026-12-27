@@ -1,41 +1,433 @@
 {
-  "app": "c57be40cbdab409ad8bdf4eb1b393b997139aabf",
+  "app": "0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d",
   "parts": [
-    "use"
+    "use",
+    "storage",
+    "opens"
   ],
-  "macs": 5,
+  "macs": 14,
   "built": "",
   "plant": 0,
   "use": [
     {
-      "name": "big",
+      "name": "quits-26-211",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 211,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-212",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 212,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-213",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 213,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-214",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 214,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-215",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 215,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-27-261",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 261,
+      "mac": "xcode-27"
+    },
+    {
+      "name": "big-26-311",
       "plan": "big",
       "minutes": 80,
-      "seed": 110
+      "seed": 311,
+      "mac": "macos-26"
     },
     {
-      "name": "fresh",
+      "name": "big-27-331",
+      "plan": "big",
+      "minutes": 80,
+      "seed": 331,
+      "mac": "xcode-27"
+    },
+    {
+      "name": "fresh-26-411",
       "plan": "fresh",
       "minutes": 60,
-      "seed": 112
+      "seed": 411,
+      "mac": "macos-26"
     },
     {
-      "name": "quits-1",
-      "plan": "quits",
+      "name": "fresh-27-431",
+      "plan": "fresh",
       "minutes": 60,
-      "seed": 111
+      "seed": 431,
+      "mac": "xcode-27"
     },
     {
-      "name": "quits-2",
-      "plan": "quits",
-      "minutes": 60,
-      "seed": 115
-    },
-    {
-      "name": "permissions",
+      "name": "permissions-26-511",
       "plan": "permissions",
       "minutes": 30,
-      "seed": 113
+      "seed": 511,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-216",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 216,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-217",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 217,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-218",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 218,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-219",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 219,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-220",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 220,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-27-262",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 262,
+      "mac": "xcode-27"
+    },
+    {
+      "name": "big-26-312",
+      "plan": "big",
+      "minutes": 80,
+      "seed": 312,
+      "mac": "macos-26"
+    },
+    {
+      "name": "big-27-332",
+      "plan": "big",
+      "minutes": 80,
+      "seed": 332,
+      "mac": "xcode-27"
+    },
+    {
+      "name": "fresh-26-412",
+      "plan": "fresh",
+      "minutes": 60,
+      "seed": 412,
+      "mac": "macos-26"
+    },
+    {
+      "name": "permissions-26-512",
+      "plan": "permissions",
+      "minutes": 30,
+      "seed": 512,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-221",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 221,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-222",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 222,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-223",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 223,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-224",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 224,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-225",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 225,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-27-263",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 263,
+      "mac": "xcode-27"
+    },
+    {
+      "name": "big-26-313",
+      "plan": "big",
+      "minutes": 80,
+      "seed": 313,
+      "mac": "macos-26"
+    },
+    {
+      "name": "fresh-26-413",
+      "plan": "fresh",
+      "minutes": 60,
+      "seed": 413,
+      "mac": "macos-26"
+    },
+    {
+      "name": "permissions-26-513",
+      "plan": "permissions",
+      "minutes": 30,
+      "seed": 513,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-226",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 226,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-227",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 227,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-228",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 228,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-229",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 229,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-230",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 230,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-27-264",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 264,
+      "mac": "xcode-27"
+    },
+    {
+      "name": "big-26-314",
+      "plan": "big",
+      "minutes": 80,
+      "seed": 314,
+      "mac": "macos-26"
+    },
+    {
+      "name": "fresh-26-414",
+      "plan": "fresh",
+      "minutes": 60,
+      "seed": 414,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-231",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 231,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-232",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 232,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-233",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 233,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-234",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 234,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-235",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 235,
+      "mac": "macos-26"
+    },
+    {
+      "name": "big-26-315",
+      "plan": "big",
+      "minutes": 80,
+      "seed": 315,
+      "mac": "macos-26"
+    },
+    {
+      "name": "fresh-26-415",
+      "plan": "fresh",
+      "minutes": 60,
+      "seed": 415,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-236",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 236,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-237",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 237,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-238",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 238,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-239",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 239,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-240",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 240,
+      "mac": "macos-26"
+    },
+    {
+      "name": "big-26-316",
+      "plan": "big",
+      "minutes": 80,
+      "seed": 316,
+      "mac": "macos-26"
+    },
+    {
+      "name": "fresh-26-416",
+      "plan": "fresh",
+      "minutes": 60,
+      "seed": 416,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-241",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 241,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-242",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 242,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-243",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 243,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-244",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 244,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-245",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 245,
+      "mac": "macos-26"
+    },
+    {
+      "name": "big-26-317",
+      "plan": "big",
+      "minutes": 80,
+      "seed": 317,
+      "mac": "macos-26"
+    },
+    {
+      "name": "quits-26-246",
+      "plan": "quits",
+      "minutes": 60,
+      "seed": 246,
+      "mac": "macos-26"
+    },
+    {
+      "name": "big-26-318",
+      "plan": "big",
+      "minutes": 80,
+      "seed": 318,
+      "mac": "macos-26"
     }
   ]
 }

@@ -5,7 +5,7 @@ on:
     branches: [test/night-try, test/night]
 
 concurrency:
-  group: night-${{ github.ref }}
+  group: night-${{ github.sha }}
   cancel-in-progress: false
 
 permissions:
@@ -78,7 +78,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.use) }}
     name: ${{ matrix.name }}
-    runs-on: macos-26
+    runs-on: ${{ matrix.mac }}
     timeout-minutes: 150
     env:
       APP: ${{ needs.plan.outputs.app }}
@@ -190,7 +190,7 @@ jobs:
           persist-credentials: false
       - name: Get the version to test
         run: |
-          git fetch -q --depth 1 https://github.com/Harsha0912/recall.git "$APP"
+          git fetch -q --depth 1 https://github.com/Recall-memory/recall-tests.git "$APP"
           git worktree add -q --detach "$RUNNER_TEMP/src" "$APP"
           test "$(git -C "$RUNNER_TEMP/src" rev-parse HEAD)" = "$APP"
           sw_vers && swift --version && xcodebuild -version | grep -x "Build version 27B52"
