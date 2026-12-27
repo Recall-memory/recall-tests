@@ -262,6 +262,7 @@ func windowText(_ pid: Int32) -> [String] {
 }
 
 func recordSystemWindows(_ folder: String) {
+    setvbuf(stdout, nil, _IOLBF, 0)
     var open: Set<Int> = []
     var pictures = 0
     var first = true
