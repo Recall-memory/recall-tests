@@ -1,0 +1,107 @@
+name: Many first starts
+
+on:
+  push:
+    branches: [test/first-starts]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: first-starts
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: RECALL_SIGN_IDENTITY=- scripts/build-app.sh
+      - run: ditto -ck --keepParent build/Recall.app Recall.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-built
+          path: Recall.zip
+          retention-days: 3
+
+  released:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          curl -fsSL --retry 3 -o Recall.zip https://github.com/Harsha0912/recall/releases/download/v1.0.5/Recall-1.0.5.zip
+          echo "cc9df18bfff75c31ac00ea5bb95e393105ee738d88ad7bb16e4ec5ab124bc04b  Recall.zip" | sha256sum -c
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-released
+          path: Recall.zip
+          retention-days: 3
+
+  panel:
+    needs: released
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        part: [1, 2, 3, 4, 5]
+        mac: [macos-15, macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: stranger
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-released
+          path: ${{ runner.temp }}/app
+      - name: First openings of the panel
+        timeout-minutes: 40
+        env:
+          PART: ${{ matrix.part }}
+        run: bash stranger/first.sh panel "$RUNNER_TEMP/app/Recall.zip" 8 "$RUNNER_TEMP/walk"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: panel-${{ matrix.mac }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/walk
+          if-no-files-found: warn
+          retention-days: 3
+
+  start:
+    needs: build
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
+        mac: [macos-15, macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: stranger
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-built
+          path: ${{ runner.temp }}/app
+      - name: First starts
+        timeout-minutes: 50
+        env:
+          PART: ${{ matrix.part }}
+        run: bash stranger/first.sh start "$RUNNER_TEMP/app/Recall.zip" 4 "$RUNNER_TEMP/walk"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: start-${{ matrix.mac }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/walk
+          if-no-files-found: warn
+          retention-days: 3
