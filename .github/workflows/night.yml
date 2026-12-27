@@ -1,11 +1,11 @@
-name: Night tests
+name: Older histories
 
 on:
   push:
-    branches: [test/night-try, test/night]
+    branches: [test/night-try]
 
 concurrency:
-  group: night-${{ github.ref }}
+  group: older-${{ github.sha }}
   cancel-in-progress: false
 
 permissions:
@@ -13,312 +13,135 @@ permissions:
   actions: read
 
 jobs:
-  plan:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      app: ${{ steps.read.outputs.app }}
-      parts: ${{ steps.read.outputs.parts }}
-      macs: ${{ steps.read.outputs.macs }}
-      built: ${{ steps.read.outputs.built }}
-      plant: ${{ steps.read.outputs.plant }}
-      use: ${{ steps.read.outputs.use }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - id: read
-        run: |
-          python3 -I - <<'P' | tee -a "$GITHUB_OUTPUT"
-          import json, re
-          plan = json.load(open("Tests/Night/plan.json"))
-          assert re.fullmatch("[0-9a-f]{40}", plan["app"]) and re.fullmatch("[0-9]*", plan["built"])
-          for name in ("app", "macs", "built", "plant"):
-              print(f"{name}={plan[name]}")
-          print("parts=" + json.dumps(plan["parts"]))
-          print("use=" + json.dumps(plan["use"]))
-          P
-
-  build-use:
-    needs: plan
-    if: contains(fromJSON(needs.plan.outputs.parts), 'use') && needs.plan.outputs.built == ''
+  build:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - version: 1.0.1
+            commit: 0a60703bc1586d42ec1bb04ad6fdffe162e77121
+            source: https://github.com/Harsha0912/recall.git
+          - version: 1.0.2
+            commit: 80f8e484ef19594268bcf0a9e21953d70815f22b
+            source: https://github.com/Harsha0912/recall.git
+          - version: 1.0.3
+            commit: baec52ab5a33b99f9e9fe5bf044d4735ba04bc19
+            source: https://github.com/Harsha0912/recall.git
+          - version: 1.0.4
+            commit: b761719dd5e1de045a3cfd50abfc4f0b36f8e087
+            source: https://github.com/Harsha0912/recall.git
+          - version: 1.0.5
+            commit: c57be40cbdab409ad8bdf4eb1b393b997139aabf
+            source: https://github.com/Harsha0912/recall.git
+          - version: newer
+            commit: 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
+            source: https://github.com/Recall-memory/recall-tests.git
+    name: build-${{ matrix.version }}
     runs-on: macos-26
     timeout-minutes: 45
     env:
-      APP: ${{ needs.plan.outputs.app }}
       RECALL_CLOUD_JOB: "1"
+      RECALL_SOURCE: ${{ matrix.source }}
       WORK: /private/tmp/recallcrash
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Build once for five jobs
+      - name: Build
         run: |
           set -o pipefail
-          Tests/CrashRun/crash.sh build "$APP" "$WORK" 2>&1 | tee "$RUNNER_TEMP/build-use.log"
+          Tests/CrashRun/crash.sh build ${{ matrix.commit }} "$WORK" 2>&1 | tee "$RUNNER_TEMP/build-${{ matrix.version }}.log"
       - uses: actions/upload-artifact@v7
         with:
-          name: app-use
+          name: app-${{ matrix.version }}
           path: /private/tmp/recallcrash/Recall-test-only.zip
           if-no-files-found: error
           retention-days: 2
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: build-use
-          path: ${{ runner.temp }}/build-use.log
+          name: log-build-${{ matrix.version }}
+          path: |
+            ${{ runner.temp }}/build-${{ matrix.version }}.log
+            /private/tmp/recallcrash/*.log
           retention-days: 3
 
-  use:
-    needs: [plan, build-use]
-    if: ${{ !cancelled() && contains(fromJSON(needs.plan.outputs.parts), 'use') && (needs.build-use.result == 'success' || needs.plan.outputs.built != '') }}
+  older:
+    needs: build
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
-      max-parallel: ${{ fromJSON(needs.plan.outputs.macs) }}
+      max-parallel: 4
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.use) }}
-    name: ${{ matrix.name }}
-    runs-on: macos-26
-    timeout-minutes: 150
+        include:
+          - {version: 1.0.1, mac: macos-26, seed: 401}
+          - {version: 1.0.2, mac: macos-26, seed: 402}
+          - {version: 1.0.3, mac: macos-26, seed: 403}
+          - {version: 1.0.4, mac: macos-26, seed: 404}
+          - {version: 1.0.5, mac: macos-26, seed: 405}
+          - {version: 1.0.1, mac: macos-15, seed: 406}
+          - {version: 1.0.2, mac: macos-15, seed: 407}
+          - {version: 1.0.3, mac: macos-15, seed: 408}
+          - {version: 1.0.4, mac: macos-15, seed: 409}
+          - {version: 1.0.5, mac: macos-15, seed: 410}
+          - {version: 1.0.1, mac: xcode-27, seed: 411}
+          - {version: 1.0.2, mac: xcode-27, seed: 412}
+          - {version: 1.0.3, mac: xcode-27, seed: 413}
+          - {version: 1.0.4, mac: xcode-27, seed: 414}
+          - {version: 1.0.5, mac: xcode-27, seed: 415}
+    name: older-${{ matrix.version }}-${{ matrix.mac }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 90
     env:
-      APP: ${{ needs.plan.outputs.app }}
       RECALL_CLOUD_JOB: "1"
       WORK: /private/tmp/recallcrash
       CRASH_SEED: ${{ matrix.seed }}
-      CRASH_PLANT: ${{ needs.plan.outputs.plant }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: app-use
-          path: ${{ runner.temp }}/built
-          run-id: ${{ needs.plan.outputs.built || github.run_id }}
-          github-token: ${{ github.token }}
-      - name: Unpack
-        run: mkdir -p "$WORK" && ditto -x -k "$RUNNER_TEMP/built/Recall-test-only.zip" "$WORK"
-      - name: Use Recall
-        timeout-minutes: 135
+          name: app-newer
+          path: ${{ runner.temp }}/newer
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-${{ matrix.version }}
+          path: ${{ runner.temp }}/earlier
+      - name: Unpack both versions
+        run: |
+          mkdir -p "$WORK/older"
+          ditto -x -k "$RUNNER_TEMP/newer/Recall-test-only.zip" "$WORK"
+          ditto -x -k "$RUNNER_TEMP/earlier/Recall-test-only.zip" "$WORK/older"
+          test "$(cat "$WORK/commit.txt")" = 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
+          test "$(cat "$WORK/older/commit.txt")" != 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
+      - name: Fill a history with the older version, open it with the newer one
+        timeout-minutes: 75
         run: |
           set -o pipefail
           for program in Terminal TextEdit Safari; do pkill -x "$program" || true; done
-          caffeinate -d -i Tests/CrashRun/crash.sh run "$APP" "$WORK" ${{ matrix.plan }} ${{ matrix.minutes }} 2>&1 | tee "$RUNNER_TEMP/${{ matrix.name }}.log"
-      - name: Save Recall's own log
+          caffeinate -d -i Tests/CrashRun/crash.sh run 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d "$WORK" older 8 2>&1 | tee "$RUNNER_TEMP/older.log"
+          grep -q "OLDER ALL STEPS DONE" "$RUNNER_TEMP/older.log"
+          if grep -E '^PROBLEM (FILL FAILED|OLDER |HISTORY DAMAGED|CHECK FAILED)' "$RUNNER_TEMP/older.log"; then exit 1; fi
+          if awk 'newer; /^NOW THE NEWER VERSION/ { newer = 1 }' "$RUNNER_TEMP/older.log" | grep -E '^PROBLEM ' | grep -vE '^PROBLEM (HANG|SLOW QUIT) '; then exit 1; fi
+      - name: Collect macOS reports about Recall
         if: always()
         continue-on-error: true
-        timeout-minutes: 6
-        run: Tests/Night/own-log.sh "$RUNNER_TEMP/app-own.log"
+        run: |
+          mkdir -p "$RUNNER_TEMP/reports"
+          for folder in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
+            sudo -n find "$folder" -maxdepth 1 -type f -iname '*recall*' -exec cp {} "$RUNNER_TEMP/reports/" \; || true
+          done
+          sudo -n chmod -R a+rX "$RUNNER_TEMP/reports" || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ${{ matrix.name }}
+          name: log-older-${{ matrix.version }}-${{ matrix.mac }}
           path: |
-            ${{ runner.temp }}/${{ matrix.name }}.log
+            ${{ runner.temp }}/older.log
+            ${{ runner.temp }}/reports
             /private/tmp/recallcrash/stuck
+            /private/tmp/recallcrash/picture-*.png
             /private/tmp/recallcrash/*/app-*.log
-            ${{ runner.temp }}/app-own.log
-          retention-days: 3
-      - name: Collect macOS reports about Recall
-        if: always()
-        continue-on-error: true
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/reports"
-          for folder in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
-            sudo -n find "$folder" -maxdepth 1 -type f -iname '*recall*' -exec cp {} "$RUNNER_TEMP/reports/" \; || true
-          done
-          sudo -n chmod -R a+rX "$RUNNER_TEMP/reports" || true
-      - uses: actions/upload-artifact@v7
-        if: always()
-        continue-on-error: true
-        with:
-          name: reports-${{ matrix.name }}
-          path: ${{ runner.temp }}/reports
-          if-no-files-found: ignore
-          retention-days: 3
-
-  storage:
-    needs: plan
-    if: contains(fromJSON(needs.plan.outputs.parts), 'storage')
-    runs-on: macos-26
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Storage limit
-        run: |
-          set -o pipefail
-          Tests/KnownHistory/hosted.sh "${{ needs.plan.outputs.app }}" 2>&1 | tee "$RUNNER_TEMP/storage.log"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: storage
-          path: ${{ runner.temp }}/storage.log
-          retention-days: 3
-      - name: Collect macOS reports about Recall
-        if: always()
-        continue-on-error: true
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/reports"
-          for folder in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
-            sudo -n find "$folder" -maxdepth 1 -type f -iname '*recall*' -exec cp {} "$RUNNER_TEMP/reports/" \; || true
-          done
-          sudo -n chmod -R a+rX "$RUNNER_TEMP/reports" || true
-      - uses: actions/upload-artifact@v7
-        if: always()
-        continue-on-error: true
-        with:
-          name: reports-storage
-          path: ${{ runner.temp }}/reports
-          if-no-files-found: ignore
-          retention-days: 3
-
-  build-opens:
-    needs: plan
-    if: contains(fromJSON(needs.plan.outputs.parts), 'opens')
-    runs-on: xcode-27
-    timeout-minutes: 60
-    env:
-      APP: ${{ needs.plan.outputs.app }}
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Get the version to test
-        run: |
-          git fetch -q --depth 1 https://github.com/Harsha0912/recall.git "$APP"
-          git worktree add -q --detach "$RUNNER_TEMP/src" "$APP"
-          test "$(git -C "$RUNNER_TEMP/src" rev-parse HEAD)" = "$APP"
-          sw_vers && swift --version && xcodebuild -version | grep -x "Build version 27B52"
-      - name: Build Recall.app
-        run: |
-          set -o pipefail
-          cd "$RUNNER_TEMP/src"
-          RECALL_SIGN_IDENTITY=- scripts/build-app.sh 2>&1 | tee "$RUNNER_TEMP/build.txt"
-          grep -q "No Google client set" "$RUNNER_TEMP/build.txt"
-          echo "$APP" > "$RUNNER_TEMP/commit.txt"
-      - name: Pack the app
-        run: |
-          mkdir -p "$RUNNER_TEMP/apps/after"
-          ditto "$RUNNER_TEMP/src/build/Recall.app" "$RUNNER_TEMP/apps/after/Recall.app"
-          cp "$RUNNER_TEMP/commit.txt" "$RUNNER_TEMP/apps/"
-          ditto -c -k "$RUNNER_TEMP/apps" "$RUNNER_TEMP/Recall-test-only.zip"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: app-opens
-          path: ${{ runner.temp }}/Recall-test-only.zip
-          if-no-files-found: error
-          retention-days: 2
-
-  opens:
-    needs: [plan, build-opens]
-    strategy:
-      fail-fast: false
-      max-parallel: ${{ fromJSON(needs.plan.outputs.macs) }}
-      matrix:
-        mac: [macos-15, xcode-27]
-    name: opens-${{ matrix.mac }}
-    runs-on: ${{ matrix.mac }}
-    timeout-minutes: 190
-    env:
-      APP: ${{ needs.plan.outputs.app }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v8
-        with:
-          name: app-opens
-      - name: Unpack the app
-        shell: bash
-        run: |
-          mkdir unpacked && ditto -x -k Recall-test-only.zip unpacked
-          test "$(cat unpacked/commit.txt)" = "$APP"
-          echo "APP $APP TOOLS $GITHUB_SHA MACOS $(sw_vers -productVersion)" | tee "$RUNNER_TEMP/opens-${{ matrix.mac }}.log"
-      - name: Check what the app needs
-        if: matrix.mac == 'macos-15'
-        run: |
-          if ls -d /Applications/Xcode*27*; then exit 1; fi
-          /usr/bin/python3 -I scripts/try/check_app.py unpacked/after/Recall.app
-      - name: Open, record, search, open again
-        id: first
-        timeout-minutes: 15
-        shell: bash
-        run: |
-          set -o pipefail
-          scripts/try/part.sh first "$PWD/unpacked" "$PWD/pictures" "$RUNNER_TEMP/try" 2>&1 | tee -a "$RUNNER_TEMP/opens-${{ matrix.mac }}.log"
-      - name: Saved picture
-        if: ${{ !cancelled() && steps.first.outcome != 'skipped' }}
-        timeout-minutes: 8
-        shell: bash
-        run: |
-          set -o pipefail
-          scripts/try/part.sh picture "$PWD/unpacked" "$PWD/pictures" "$RUNNER_TEMP/try" 2>&1 | tee -a "$RUNNER_TEMP/opens-${{ matrix.mac }}.log"
-      - name: Timeline
-        if: ${{ !cancelled() && steps.first.outcome != 'skipped' }}
-        timeout-minutes: 12
-        shell: bash
-        run: |
-          set -o pipefail
-          scripts/try/part.sh timeline "$PWD/unpacked" "$PWD/pictures" "$RUNNER_TEMP/try" 2>&1 | tee -a "$RUNNER_TEMP/opens-${{ matrix.mac }}.log"
-      - name: Delete Recent
-        if: ${{ !cancelled() && steps.first.outcome != 'skipped' }}
-        timeout-minutes: 25
-        shell: bash
-        run: |
-          set -o pipefail
-          scripts/try/part.sh delete "$PWD/unpacked" "$PWD/pictures" "$RUNNER_TEMP/try" 2>&1 | tee -a "$RUNNER_TEMP/opens-${{ matrix.mac }}.log"
-      - name: Spoken words
-        if: ${{ !cancelled() && steps.first.outcome != 'skipped' }}
-        timeout-minutes: 75
-        shell: bash
-        run: |
-          set -o pipefail
-          scripts/try/part.sh spoken "$PWD/unpacked" "$PWD/pictures" "$RUNNER_TEMP/try" 2>&1 | tee -a "$RUNNER_TEMP/opens-${{ matrix.mac }}.log"
-      - name: Stay open for 20 minutes
-        if: ${{ !cancelled() && steps.first.outcome != 'skipped' }}
-        timeout-minutes: 32
-        shell: bash
-        run: |
-          set -o pipefail
-          scripts/try/part.sh stay "$PWD/unpacked" "$PWD/pictures" "$RUNNER_TEMP/try" 2>&1 | tee -a "$RUNNER_TEMP/opens-${{ matrix.mac }}.log"
-      - name: All results
-        if: ${{ !cancelled() && steps.first.outcome != 'skipped' }}
-        shell: bash
-        run: |
-          {
-            for part in first picture timeline delete spoken stay; do
-              grep "^RESULT $part:" "$RUNNER_TEMP/try/summary.txt" | sed 's/^/ALL /' || echo "ALL RESULT $part: NO ANSWER, stopped by the time limit"
-            done
-            echo "OPENS FINISHED 0 AT $(date +%s)"
-          } | tee -a "$RUNNER_TEMP/opens-${{ matrix.mac }}.log"
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: opens-${{ matrix.mac }}
-          path: |
-            ${{ runner.temp }}/opens-${{ matrix.mac }}.log
-            pictures
-          retention-days: 3
-      - name: Collect macOS reports about Recall
-        if: always()
-        continue-on-error: true
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/reports"
-          for folder in "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports; do
-            sudo -n find "$folder" -maxdepth 1 -type f -iname '*recall*' -exec cp {} "$RUNNER_TEMP/reports/" \; || true
-          done
-          sudo -n chmod -R a+rX "$RUNNER_TEMP/reports" || true
-      - uses: actions/upload-artifact@v7
-        if: always()
-        continue-on-error: true
-        with:
-          name: reports-opens-${{ matrix.mac }}
-          path: ${{ runner.temp }}/reports
-          if-no-files-found: ignore
           retention-days: 3

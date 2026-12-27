@@ -4,7 +4,9 @@ work, app, commit, plan, minutes = pathlib.Path(sys.argv[1]), pathlib.Path(sys.a
 WORK, HELPER, DISPLAY = str(work / "work"), str(work / "helper"), str(work / "display")
 CLI, APP = str(app / "Contents/MacOS/recall"), str(app / "Contents/MacOS/RecallApp")
 REPORTS = [pathlib.Path.home() / "Library/Logs/DiagnosticReports", pathlib.Path("/Library/Logs/DiagnosticReports")]
+NEWER = (CLI, APP)
 LIMIT = 2.0
+EVERY = plan == "big-every"
 PLANT = int(os.environ.get("CRASH_PLANT") or 0)
 DRIVER = "AppleVideoToolboxParavirtualizationDriver::"
 seed = int(os.environ.get("CRASH_SEED") or int(time.time()))
@@ -449,6 +451,32 @@ def call_sound(recall, call):
     return (int(found[1]), float(found[2])) if code == 0 and found else None
 
 
+def local_videos(recall, since, until):
+    code, text = recall.cli("debug", "local-videos", str(since), str(until))
+    found = re.search(r"LOCAL (\d+) INSIDE (\d+)", text)
+    files = [pathlib.Path(path) for path in re.findall(r"(?m)^FILE (.+)$", text)]
+    return (int(found[1]), int(found[2]), files) if code == 0 and found else None
+
+
+def pictures_saved(recall, rows):
+    if not EVERY:
+        return rows and rows[1]
+    found = local_videos(recall, started_at, time.time() + 60)
+    return found and found[0]
+
+
+def setting_on(recall, label):
+    read = lambda name: json.loads((recall.data / name).read_text())
+    try:
+        on = read("control.json")["visualTrial"]["saveEveryWindow"] is True and read("record-choice.json")["choice"] == "everyWindow"
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        on = repr(error)[:200]
+    if on is True:
+        say(f"SETTING ON {label}, videos kept local so far {pictures_saved(recall, None)}")
+    else:
+        problem("SETTING NOT ON", f"{label}: {on}")
+
+
 def judge_call(recall, call, when):
     found = call_sound(recall, call)
     if found is None:
@@ -520,9 +548,10 @@ def health(recall, label):
     resumed(recall)
     recall.check_old()
     before, began = recall.rows(), time.time()
+    had = pictures_saved(recall, before)
     text = pictures = None
     typed = []
-    while time.time() - began < 170 and (text is None or pictures is None):
+    while time.time() - began < (240 if EVERY else 170) and (text is None or pictures is None):
         run("/usr/bin/open", "-a", "TextEdit", str(work / "note.txt"))
         time.sleep(1)
         typed.append("check" + "".join(pick.choices("bcdfghjklmnpqrstvwxz", k=9)))
@@ -533,14 +562,17 @@ def health(recall, label):
             continue
         if text is None and any(word in recall.cli("search", "--mode", "keyword", "--kind", "screen", "--json", word)[1] for word in typed[-3:]):
             text = time.time() - began
-        if pictures is None and now[1] > before[1]:
+        if pictures is None and had is not None and (pictures_saved(recall, now) or 0) > had:
             pictures = time.time() - began
     after, state = recall.rows(), recall.state()
     memory = recall.footprint()
     recall.memory.append(memory)
+    what_is_in_memory(recall, memory)
     files, media, threads = recall.handles()
     shown = lambda seconds: "never" if seconds is None else f"{seconds:.0f} s"
     say(f"HEALTH {label} at {time.time() - started_at:.0f} s state {state.get('state')} new text after {shown(text)} new pictures after {shown(pictures)} rows {before} to {after} memory {memory:.0f} MB, open files {files} of them recordings {media}, threads {threads}, run {recall.starts}")
+    if EVERY:
+        setting_on(recall, label)
     if media > 12:
         problem("RECORDINGS LEFT OPEN", f"{media} of {files} open files")
     if threads > 150:
@@ -560,6 +592,19 @@ def health(recall, label):
         for line in state.get("sources") or []:
             say("   ", line.replace("\n", " ")[:330])
     return state.get("message") != "screen locked"
+
+
+def what_is_in_memory(recall, memory):
+    if memory < 1000 or counts["looked into memory"] > 1:
+        return
+    counts["looked into memory"] += 1
+    pid = str(recall.process.pid)
+    say(f"  MEMORY {memory:.0f} MB in run {recall.starts}, pid {pid}, {sum(counts[name] for name in ACTIONS)} steps so far")
+    for command in (["/usr/bin/footprint", pid], ["/usr/bin/vmmap", "-summary", pid]):
+        text = run("/usr/bin/sudo", "-n", *command, limit=60)[1]
+        sizes = [line for line in text.splitlines() if re.search(r"\d\s*(MB|GB|M|G)\b", line)]
+        for line in sizes[:24]:
+            say("   ", " ".join(line.split())[:170])
 
 
 def words_found(recall, word):
@@ -592,6 +637,7 @@ def pause_check(recall, label):
     time.sleep(16)
     audio = audio_line(recall)
     before = recall.rows()
+    pictures = pictures_saved(recall, before)
     if label != "planted":
         recall.cli("pause")
     paused = time.time()
@@ -604,20 +650,25 @@ def pause_check(recall, label):
         run(HELPER, "type", word + " while paused ")
         time.sleep(6)
     state = recall.state().get("state")
-    files = new_files(media, paused + 12)
+    files = new_files(media, paused + 12) + (new_files(recall.data / "coverage/media/local", paused + 12) if EVERY else [])
     early = recall.rows(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(paused) + 1)))
     found, playing = words_found(recall, word), player.read_text().strip() if player.exists() else "no note"
     resumed_at = time.time()
     recall.cli("resume")
-    after, began = None, time.time()
+    after, began, typed = None, time.time(), []
     while after is None and time.time() - began < 120:
         run("/usr/bin/open", "-a", "TextEdit", str(work / "note.txt"))
         time.sleep(1)
-        next_word = made_up()
-        run(HELPER, "type", next_word + " after the pause ")
+        typed.append((made_up(), time.time() - began))
+        run(HELPER, "type", typed[-1][0] + " after the pause ")
         time.sleep(7)
-        if words_found(recall, next_word):
-            after = time.time() - began
+        for number, (next_word, at) in enumerate(reversed(typed)):
+            if words_found(recall, next_word):
+                after = time.time() - began
+                say(f"  TEXT AFTER THE PAUSE found at {after:.0f} s, typed at {at:.0f} s, {number} words after it not found")
+                break
+    if after is None:
+        say(f"  TEXT AFTER THE PAUSE none of {len(typed)} words found, rows since the pause ended {recall.rows(time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(resumed_at)))}", json.dumps(recall.state().get("sources") or [])[:900])
     time.sleep(max(0, resumed_at + 45 - time.time()))
     audio = audio_line(recall)
     run("/usr/bin/pkill", "-x", "Meeting")
@@ -629,12 +680,15 @@ def pause_check(recall, label):
     stamp = lambda moment: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(moment))
     rows = recall.rows(stamp(mark), stamp(int(resumed_at)))
     clips = call_sound(recall, {"on": mark, "off": resumed_at - 2})
+    videos = local_videos(recall, mark, resumed_at - 1) if EVERY else (0, 0, [])
     result = f"{label}: state {state}, new rows {rows} from {mark - paused:.0f} s on, {early} from the first second on, saved late {len(files)} files, call clips {clips and clips[0]}, typed word found {found}; before it rows {before}, player {playing}; after it text again {f'{after:.0f} s' if after else 'never'}, call clips {kept and kept[0]}; {audio[:90]}"
-    if rows is None or clips is None:
+    if EVERY:
+        result += f"; videos kept local before it {pictures}, in the pause {videos and videos[0]}"
+    if rows is None or clips is None or videos is None:
         problem("PAUSE CHECK NOT READABLE", result)
-    elif any(rows) or clips[0] or found:
+    elif any(rows) or clips[0] or videos[0] or found:
         problem("PAUSE KEPT RECORDING", result + " " + " ".join(files[:4]))
-    elif state != "paused" or after is None or "playing true" not in playing.lower() or not (before and before[0] and before[1]):
+    elif state != "paused" or after is None or "playing true" not in playing.lower() or not (before and before[0] and pictures):
         problem("PAUSE CHECK PROVES NOTHING", result)
     else:
         say("PAUSE CHECK HELD", result, "" if kept and kept[0] else "SOUND NOT PROVEN, no clip after the pause")
@@ -755,6 +809,68 @@ def questions(when):
 
 
 questions.before = []
+RECORDER, windows_log, windows_read = str(work / "system-windows"), work / "system-windows.log", 0
+
+
+def record_system_windows():
+    say("SYSTEM WINDOWS BEFORE THE CHECK", sorted(run(WORK, "asks")[1].splitlines()))
+    kept = pathlib.Path(os.environ.get("RUNNER_TEMP") or "/nowhere") / "kept"
+    folder = kept if kept.is_dir() else work / "stuck"
+    folder.mkdir(exist_ok=True)
+    recorder = spawn(RECORDER, "record-system-windows", str(folder), log=str(windows_log))
+    check_system_windows(recorder, "at the start")
+    return recorder
+
+
+def check_system_windows(recorder, when):
+    def found(kind, wanted=lambda event: True):
+        return next((event for event in window_events()[old:] if event["event"] == kind and wanted(event)), None)
+
+    old, end = 0, time.time() + 20
+    while time.time() < end and not found("RECORDING"):
+        time.sleep(0.5)
+    ready, old = found("RECORDING") is not None, len(window_events())
+    say(" ", run(RECORDER, "test-notice")[1])
+    end, notice, closed = time.time() + 40, None, None
+    while time.time() < end and not closed and recorder.poll() is None:
+        time.sleep(1)
+        notice = found("DETAILS", lambda event: "Recorder check" in json.dumps(event["text"]))
+        closed = notice and found("CLOSED", lambda event: event["id"] == notice["id"])
+    picture = notice and notice.get("picture", "none") != "none"
+    good = ready and closed and (picture or when != "at the start")
+    say(f"SYSTEM WINDOW CHECK {when}", "works" if good else f"FAILED, ready {ready}, running {recorder.poll() is None}, seen {bool(notice)}, closed {bool(closed)}, picture {bool(picture)}")
+
+
+def attempt(work, *parts):
+    try:
+        return work(*parts)
+    except Exception as error:
+        say("SYSTEM WINDOWS FAILED", work.__name__, repr(error)[:300])
+
+
+def window_events():
+    events = []
+    for line in windows_log.read_text(errors="replace").split("\n")[:-1] if windows_log.exists() else []:
+        try:
+            events.append(json.loads(line))
+        except ValueError:
+            events.append({"event": "UNREADABLE", "time": time.time(), "id": 0, "text": [line[:300]]})
+    return events
+
+
+def system_windows():
+    global windows_read
+    events = window_events()
+    for event in events[windows_read:]:
+        at = event["time"] - started_at
+        before = [step for step in history if float(step.rsplit("@", 1)[-1]) <= at] if all("@" in step for step in history) else list(history)
+        clock = time.strftime("%H:%M:%S", time.gmtime(event["time"]))
+        if event["event"] == "RECORDING":
+            continue
+        details = " ".join(f"{key} {json.dumps(event[key])}" for key in ("owner", "name", "picture", "bounds", "text") if key in event)
+        say(f"  SYSTEM WINDOW {event['event']} at {at:.0f} s, {clock} UTC, id {event['id']} {details}"[:3000])
+        say("    STEPS BEFORE " + " > ".join(before[-4:]))
+    windows_read = len(events)
 
 
 def rate(recall):
@@ -807,6 +923,7 @@ def act(recall, name):
         try:
             close_safari()
             call["on"] = time.time()
+            quiet = recall.footprint()
             recall.cli("call-mode", "on")
             run("/usr/bin/open", str(work / "Meeting.app"))
             call["opened"] = time.time()
@@ -820,6 +937,7 @@ def act(recall, name):
         finally:
             run("/usr/bin/pkill", "-CONT", "-f", WORK + " drive")
         calls.append(call)
+        say(f"  MEMORY AROUND A STEP run {recall.starts} before {quiet:.0f} MB, after {recall.footprint():.0f} MB")
         counts["call: " + ("system recording" if "system recording" in call["audio"] else "system not recording")] += 1
     elif name == "search":
         search(recall)
@@ -837,8 +955,30 @@ def act(recall, name):
         run(HELPER, "keys", "escape")
     elif name == "delete while open":
         search(recall)
-        code, text = recall.cli("delete", "--last", pick.choice(["5m", "15m", "60m"]), "--yes", limit=180)
+        span = pick.choice(["5m", "15m", "60m"])
+        asked = time.time()
+        old = asked - int(span[:-1]) * 60 + 3
+        there = local_videos(recall, old, asked) if EVERY else None
+        code, text = recall.cli("delete", "--last", span, "--yes", limit=180)
         counts[f"delete exit {code}"] += 1
+        if EVERY and code == 0:
+            left = local_videos(recall, old, asked)
+            files = [path for path in there[2] if path.exists()] if there else []
+            waited = time.time()
+            while files and time.time() - waited < 30:
+                time.sleep(1)
+                files = [path for path in files if path.exists()]
+            if not there or not left or there[1] and not there[2]:
+                problem("VIDEOS NOT READABLE", f"around a delete of {span}: {there and there[:2]}, {left and left[:2]}")
+            elif files:
+                problem("VIDEO FILES LEFT AFTER A DELETE", f"{len(files)} of {len(there[2])} after 30 s, {span}, rows left {left[1]}")
+            elif left[1]:
+                problem("VIDEOS LEFT AFTER A DELETE", f"{left[1]} of {there[1]}, {span}")
+            else:
+                counts["videos kept local, then deleted"] += there[1]
+                counts["their files gone"] += len(there[2])
+                if time.time() - waited > 1:
+                    counts["files gone only after a wait"] += 1
         if code not in (0, None):
             say("  DELETE", code, text[-300:].replace("\n", " | "))
         run(HELPER, "keys", "down,return,escape,escape")
@@ -962,15 +1102,27 @@ def session(name, settings, fill, steady, length):
             file = recall.data / "control.json"
             state = json.loads(file.read_text())
             state["visualTrial"] = {"steadySampling": True, "keepUnreadAddressLocally": False}
-            part = file.with_suffix(".part")
-            part.write_text(json.dumps(state))
-            part.chmod(0o600)
-            part.replace(file)
+            changed = {file: state}
+            if EVERY:
+                state["visualTrial"]["saveEveryWindow"] = True
+                changed = {recall.data / "record-choice.json": {"choice": "everyWindow"}, **changed}
+            for target, content in changed.items():
+                part = target.with_suffix(".part")
+                part.write_text(json.dumps(content))
+                part.chmod(0o600)
+                part.replace(target)
         recall.start(wait=10)
+    if plan == "windows":
+        open_windows(recall)
+        questions("at the end")
+        return
     health(recall, "first")
     questions("after the start")
     if plan == "quits":
         quits_while_writing(recall, length)
+        return
+    if plan == "older":
+        older(recall, length, fill)
         return
     pause_check(recall, "first")
     if settings and fill:
@@ -990,7 +1142,8 @@ def session(name, settings, fill, steady, length):
     names, weights = list(ACTIONS), list(ACTIONS.values())
     first = pick.sample(names, len(names))
     driver = None
-    while time.time() < end:
+    most = int(os.environ.get("CRASH_STEPS") or 10**9)
+    while time.time() < end and number < most:
         if driver is None or driver.poll() is not None:
             if run("/usr/bin/pgrep", "-x", "Safari")[0] == 1:
                 spawn("/usr/bin/open", "-a", "Safari", stage_base + "/page0.html")
@@ -1009,6 +1162,7 @@ def session(name, settings, fill, steady, length):
             resumed(recall)
         read_reports()
         read_hangs()
+        attempt(system_windows)
         if number % 40 == 0:
             for child in (driver, crowd):
                 child.send_signal(signal.SIGCONT)
@@ -1022,6 +1176,7 @@ def session(name, settings, fill, steady, length):
             say("TOO MANY PROBLEMS, stopping this session")
             break
         time.sleep(pick.choice([0, 0, 0.3, 1, 3]))
+    say(f"USE STEPS {number} of {most if most < 10**9 else 'no limit'} in {time.time() - end + length * 60:.0f} s")
     for child in (driver, crowd):
         if child and child.poll() is None:
             child.terminate()
@@ -1030,6 +1185,7 @@ def session(name, settings, fill, steady, length):
     pause_check(recall, "last")
     if settings and fill:
         hidden_check(recall, "last", fill)
+    attempt(system_windows)
     questions("at the end")
     for line in recall.state().get("sources") or []:
         say("   ", line.replace("\n", " ")[:260])
@@ -1094,6 +1250,267 @@ def quits_while_writing(recall, length):
             return
     go.unlink(missing_ok=True)
     recall.env.pop("CRASH_WRITER")
+
+
+def typed_and_found(recall):
+    typed, end = [], time.time() + 170
+    while time.time() < end:
+        run("/usr/bin/open", "-a", "TextEdit", str(work / "note.txt"))
+        time.sleep(1)
+        typed.append((made_up(), time.time()))
+        run(HELPER, "type", typed[-1][0] + " budget garden ")
+        time.sleep(7)
+        for word, at in reversed(typed):
+            if words_found(recall, word):
+                return word, at
+    return None
+
+
+def picture_at(recall, at, name):
+    file = work / f"{name}.png"
+    code, text = recall.cli("frame", "--at", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(at)), "--out", str(file))
+    saved = re.search(r"Saved the frame from (.+?) to ", text)
+    return saved[1] if code == 0 and saved and file.exists() and file.stat().st_size > 10000 else None
+
+
+def compare_older(recall, label, whole, before, word, picture, sure=None):
+    now = recall.rows(*whole)
+    limit = picture[2]
+    found = word[0] in recall.cli("search", "--mode", "keyword", "--kind", "screen", "--json", "--until", limit, word[0])[1]
+    steady = recall.rows(*sure[0]) if sure else None
+    shown = picture_at(recall, picture[0], "picture-" + label.replace(" ", "-"))
+    result = f"{label}: text pictures sound {before} is now {now}, typed word found {found}, picture from {picture[1]} is now from {shown}"
+    if now is None:
+        problem("CANNOT COUNT OLDER ROWS", result)
+    elif any(new < old for new, old in zip(now, before)):
+        problem("OLDER HISTORY LOST ROWS", result)
+    elif sure and (steady is None or any(new < old for new, old in zip(steady, sure[1]))):
+        problem("OLDER HISTORY LOST ROWS", f"before the last step {sure[1]} is now {steady}, {result}")
+    elif not found:
+        problem("OLDER TEXT NOT FOUND", result)
+    elif shown is None:
+        problem("OLDER PICTURE DOES NOT OPEN", result)
+    elif shown > limit:
+        problem("OLDER PICTURE IS GONE", result)
+    else:
+        say("OLDER HISTORY HELD", result, "" if now == before else "MORE ROWS THAN BEFORE")
+        if shown != picture[1]:
+            say("  ANOTHER PICTURE IS NEAREST NOW")
+
+
+def reopened(recall, label):
+    began = time.time()
+    recall.start(wait=1)
+    recall.opened(limit=300)
+    if not recall.alive():
+        recall.ended(False)
+        say(f"OLDER HISTORY NOT OPEN {label}, stopping this session")
+        return False
+    say(f"  OPENED {label} after {time.time() - began:.1f} s, state {recall.state().get('state')}")
+    resumed(recall)
+    return True
+
+
+def older(recall, length, fill):
+    global CLI, APP
+    stamp = lambda moment: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(moment))
+    driver = spawn(WORK, "drive", "write", str(int(length * 60) + 600), stage_base, str(work / "print-now"), str(work / "Meeting.app"))
+    steps_there, end, number = ["search", "call mode", "replay", "settings", "pause", "quit quit"], time.time() + length * 60, 0
+    while number < len(steps_there) or time.time() < end:
+        name = steps_there[number % len(steps_there)]
+        history.append(f"{name}@{time.time() - started_at:.0f}")
+        counts[name] += 1
+        number += 1
+        act(recall, name)
+        if not recall.alive():
+            recall.ended(False)
+            recall.start()
+            resumed(recall)
+        read_reports()
+        read_hangs()
+        time.sleep(5)
+    driver.terminate()
+    steps_end = int(time.time())
+    act(recall, "call mode")
+    word = typed_and_found(recall)
+    if word is None:
+        problem("OLDER VERSION SAVED NO TEXT", "the test proves nothing")
+        return
+    time.sleep(40)
+    recall.quit()
+    if checked(recall, None) is None:
+        return
+    shown = picture_at(recall, word[1], "picture-older")
+    changed = int(time.time()) + 1
+    time.sleep(2)
+    whole = ["2020-01-01T00:00:00Z", stamp(changed)]
+    before = recall.rows(*whole)
+    earlier = [whole[0], stamp(steps_end)]
+    sure = (earlier, recall.rows(*earlier))
+    say(f"OLDER HISTORY text pictures sound {before}, {sure[1]} before the last step, {number} steps, picture from {shown}")
+    if not before or not before[0] or not before[1] or not sure[1] or shown is None:
+        problem("OLDER HISTORY INCOMPLETE", f"rows {before}, picture {shown}")
+        return
+    if not before[2]:
+        say("SOUND NOT PROVEN, the older version saved none")
+    picture = (word[1], shown, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(changed)))
+    time.sleep(10)
+    read_reports(final=True)
+    read_hangs(final=True)
+    say("PROBLEMS IN THE OLDER VERSION", len(problems), json.dumps(dict(collections.Counter(problems))))
+    CLI, APP = NEWER
+    history.append(f"newer version@{time.time() - started_at:.0f}")
+    say("NOW THE NEWER VERSION")
+    if not reopened(recall, "for the first time"):
+        return
+    compare_older(recall, "after the change", whole, before, word, picture, sure)
+    health(recall, "newer version")
+    questions("after the change")
+    hidden_check(recall, "newer version", fill)
+    time.sleep(max(0, changed + 120 - time.time()))
+    pause_check(recall, "newer version")
+    for name in ("search", "settings", "replay"):
+        history.append(f"{name}@{time.time() - started_at:.0f}")
+        counts[name] += 1
+        act(recall, name)
+    recall.quit()
+    if not reopened(recall, "for the second time"):
+        return
+    compare_older(recall, "after the second start", whole, before, word, picture, sure)
+    recall.quit()
+    now = time.time()
+    aged, young = [whole[0], stamp(now - 31 * 86400)], [stamp(now - 29 * 86400), whole[1]]
+    old_rows, young_rows = recall.rows(*aged), recall.rows(*young)
+    recall.old = None
+    file = recall.data / "config.json"
+    kept = json.loads(file.read_text())
+    kept["storage"] = {**kept.get("storage", {}), "textRetentionDays": 30}
+    part = file.with_suffix(".part")
+    part.write_text(json.dumps(kept))
+    part.chmod(0o600)
+    part.replace(file)
+    if not reopened(recall, "with a 30 day limit for text"):
+        return
+    end, by = time.time() + 300, "the app itself"
+    while time.time() < end and (recall.rows(*aged) or [1])[0]:
+        time.sleep(5)
+    if (recall.rows(*aged) or [1])[0]:
+        by = "the command"
+        say("  CLEANUP", *recall.cli("retention", "run", limit=300))
+    left, stay = recall.rows(*aged), recall.rows(*young)
+    result = f"by {by}: over 31 days {old_rows} is now {left}, under 29 days {young_rows} is now {stay}"
+    if not old_rows or not old_rows[0] or not young_rows or left is None or stay is None:
+        problem("CLEANUP PROVES NOTHING", result)
+    elif left[0]:
+        problem("CLEANUP LEFT OLD TEXT", result)
+    elif any(new < old for new, old in zip(stay, young_rows)):
+        problem("CLEANUP TOOK TOO MUCH", result)
+    elif by == "the command":
+        problem("THE APP DID NOT CLEAN UP", result)
+    else:
+        say("CLEANUP RIGHT", result)
+    recall.quit()
+    if not reopened(recall, "after the cleanup"):
+        return
+    compare_older(recall, "after the cleanup", young, young_rows, word, picture)
+    health(recall, "last")
+    recall.quit()
+    if checked(recall, None) is not None:
+        say("  HISTORY SOUND at the end")
+        say("OLDER ALL STEPS DONE")
+
+
+def answers_of(log):
+    return [(float(found[1]), float(found[2])) for found in re.finditer(r"^ANSWER ([\d.]+) ([\d.]+) result", log.read_text(errors="replace") if log.exists() else "", re.M)]
+
+
+def main_thread_seconds(pid):
+    lines = run("/bin/ps", "-M", "-p", str(pid))[1].splitlines()
+    times = re.findall(r"\b(\d+):(\d+\.\d+)\b", lines[1]) if len(lines) > 1 else []
+    return round(sum(int(minutes) * 60 + float(seconds) for minutes, seconds in times), 2) if len(times) == 2 else None
+
+
+def open_window(recall, kind, first, number):
+    history.append(f"{kind}@{time.time() - started_at:.0f}")
+    counts[kind] += 1
+    before = run(RECORDER, "big-windows", str(recall.process.pid))[1]
+    spent = main_thread_seconds(recall.process.pid)
+    began, title = time.time(), "Search Recall" if kind == "search" else "Settings"
+    reached = menu(recall, title)
+    shown = None
+    while reached and shown is None and time.time() - began < 25:
+        if re.fullmatch(r"BIG WINDOWS [1-9]\d*", run(RECORDER, "big-windows", str(recall.process.pid))[1]):
+            shown = time.time() - began
+        else:
+            time.sleep(0.2)
+    after = main_thread_seconds(recall.process.pid)
+    time.sleep(1)
+    if kind == "search":
+        run(HELPER, "type", pick.choice(["budget garden", "supplier", "health check"]))
+    else:
+        run(HELPER, "keys", "down,down,down,down")
+    time.sleep(1)
+    used, closed = time.time(), False
+    later = main_thread_seconds(recall.process.pid)
+    for _ in range(5):
+        run(HELPER, "keys", "escape,escape")
+        closed = run(RECORDER, "big-windows", str(recall.process.pid))[1] == "BIG WINDOWS 0"
+        if closed:
+            break
+    time.sleep(1)
+    work_done = [None if spent is None or value is None else round(value - spent, 2) for value in (after, later)]
+    return dict(number=number, kind=kind, first=first, before=before, open_cpu=work_done[0], used_cpu=work_done[1], began=began, used=used, reached=reached, shown=shown, closed=closed)
+
+
+def open_windows(recall):
+    rounds = int(os.environ.get("CRASH_STEPS") or 30)
+    say(run(RECORDER, "look")[1])
+    crowd, driver, done = spawn(HELPER, "crowd", "40"), None, 0
+    for number in range(1, rounds + 1):
+        recall.quit()
+        recall.start(wait=1)
+        recall.opened()
+        log = work / f"answers-{number}.log"
+        timer = spawn(RECORDER, "time-answers", str(recall.process.pid), log=str(log))
+        time.sleep(6)
+        if driver and driver.poll() is None:
+            driver.terminate()
+            driver.wait()
+        if run("/usr/bin/pgrep", "-x", "Safari")[0] == 1:
+            spawn("/usr/bin/open", "-a", "Safari", stage_base + "/page0.html")
+        driver = spawn(WORK, "drive", "write" if number // 2 % 2 else "web", "120", stage_base, str(work / "print-now"), str(work / "Meeting.app"))
+        time.sleep(3)
+        order = ["search", "settings"] if number % 2 else ["settings", "search"]
+        openings = []
+        for place, kind in enumerate(order + order):
+            if not recall.alive():
+                break
+            openings.append(open_window(recall, kind, place < 2, number))
+        alive, all_asked = recall.alive(), timer.poll() is None
+        if alive and run(RECORDER, "one-answer", str(recall.process.pid), limit=70)[1] != "ONE ANSWER 0":
+            all_asked = False
+            problem("NO ANSWER FOR 70 S", f"round {number}")
+        time.sleep(0.5)
+        answers = answers_of(log)
+        timed = bool(answers)
+        if not timed:
+            problem("NO ANSWER TIMES", f"round {number}")
+        for item in openings:
+            slow = [(began, took) for began, took in answers if item["began"] - 0.2 <= began < item["used"]]
+            item["worst"] = max((took for _, took in slow), default=0)
+            say(f"OPENING {json.dumps(item)}")
+        done += len(openings) == 4 and alive and all_asked and timed
+        read_reports()
+        read_hangs()
+        attempt(system_windows)
+    say(f"USE STEPS {done} of {rounds} in {time.time() - started_at:.0f} s")
+    for child in (driver, crowd):
+        if child and child.poll() is None:
+            child.terminate()
+    recall.check_all()
+    recall.quit()
+    if checked(recall, None) is not None:
+        say("  HISTORY SOUND at the end")
 
 
 def permissions(recall):
@@ -1170,11 +1587,15 @@ def first_windows():
 
 
 BIG = {"claudeHiddenBundleIDs": ["test.example.hidden"], "claudeHiddenHosts": ["hidden.example"]}
-PLANS = {"smoke": (BIG, 76000, True), "fresh": (None, 0, False), "big": (BIG, 76000, True), "permissions": (None, 0, False), "quits": (None, 2000, True)}
+PLANS = {"smoke": (BIG, 76000, True), "fresh": (None, 0, False), "big": (BIG, 76000, True), "big-every": (BIG, 76000, True), "permissions": (None, 0, False), "quits": (None, 2000, True), "windows": (BIG, 76000, True), "older": (BIG, 20000, False)}
 seen |= reports()
+if plan == "older":
+    CLI, APP = (str(work / "older/app/build/Recall.app/Contents/MacOS" / name) for name in ("recall", "RecallApp"))
 settings, fill, steady = PLANS[plan]
+recorder = attempt(record_system_windows)
 try:
-    first_windows()
+    if plan not in ("windows", "older"):
+        first_windows()
 except Exception as error:
     say("FIRST WINDOW FAILED", repr(error)[:300])
 stage_base = stage()
@@ -1191,6 +1612,10 @@ finally:
     time.sleep(8)
     read_reports(final=True)
     read_hangs(final=True)
+    if recorder:
+        attempt(check_system_windows, recorder, "at the end")
+    attempt(system_windows)
+    say("SYSTEM WINDOWS", json.dumps(dict(collections.Counter(event["event"] for event in attempt(window_events) or []))), "two notices are the checks")
     for child in children:
         if child.poll() is None:
             child.terminate()
