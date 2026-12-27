@@ -1,41 +1,17 @@
 {
-  "app": "c57be40cbdab409ad8bdf4eb1b393b997139aabf",
+  "app": "cea044fd280720a3278322b077aced658f5b3e98",
   "parts": [
     "use"
   ],
-  "macs": 5,
+  "macs": 6,
   "built": "",
   "plant": 0,
   "use": [
     {
-      "name": "big",
-      "plan": "big",
+      "name": "big-every",
+      "plan": "big-every",
       "minutes": 80,
       "seed": 110
-    },
-    {
-      "name": "fresh",
-      "plan": "fresh",
-      "minutes": 60,
-      "seed": 112
-    },
-    {
-      "name": "quits-1",
-      "plan": "quits",
-      "minutes": 60,
-      "seed": 111
-    },
-    {
-      "name": "quits-2",
-      "plan": "quits",
-      "minutes": 60,
-      "seed": 115
-    },
-    {
-      "name": "permissions",
-      "plan": "permissions",
-      "minutes": 30,
-      "seed": 113
     }
   ]
 }
