@@ -58,11 +58,14 @@ public struct SearchService: Sendable {
             let sources = lists.sources
             try beforeCheck?()
             let present = try database.present(sources)
-            if sources.allSatisfy(present.has) { return answer }
-            if reads == Self.maximumReads {
+            if !sources.allSatisfy(present.has) {
+                guard reads == Self.maximumReads else { continue }
                 answer.items.removeAll { !present.has($0.source) }
-                return answer
             }
+            if answer.note == nil, lists.onlyWeakMatches(answer.items) {
+                answer.note = Self.weakMatchNote
+            }
+            return answer
         }
     }
 
@@ -109,9 +112,6 @@ public struct SearchService: Sendable {
             realMatchesFirst: request.realMatchesFirst,
             now: request.askedAt ?? Date()
         )
-        if note == nil, lists.onlyWeakMatches(items) {
-            note = Self.weakMatchNote
-        }
         return (lists, SearchResponse(items: items, mode: mode, note: note))
     }
 

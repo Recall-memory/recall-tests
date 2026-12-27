@@ -4,6 +4,7 @@ import SwiftUI
 
 @MainActor
 struct MomentTimeline: View {
+    @Environment(\.glass) private var glass
     let items: [RecallKit.SearchItem]
     let context: CaptureContext
     let canAccess: @MainActor () -> Bool
@@ -17,14 +18,16 @@ struct MomentTimeline: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            header.modifier(ThemeWords())
             Divider()
             if player.loading {
                 ProgressView("Opening timeline…")
+                    .modifier(ThemeWords())
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let message = player.notice {
                 Label(message, systemImage: "clock.badge.exclamationmark")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
+                    .modifier(ThemeWords())
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if player.canShow, let evidence = player.evidence {
                 let staged = player.recent != nil || !evidence.selection.stretches.isEmpty
@@ -33,6 +36,7 @@ struct MomentTimeline: View {
                     transcript(evidence)
                         .frame(maxWidth: staged ? player.expanded ? 340 : 250 : .infinity)
                 }
+                .modifier(ThemeWords())
                 .padding(.horizontal, PanelMetrics.edge)
                 .padding(.vertical, 14)
                 .frame(maxHeight: .infinity)
@@ -47,7 +51,7 @@ struct MomentTimeline: View {
                 Spacer(minLength: 0)
             }
         }
-        .tint(RecallPalette.button)
+        .tint(glass.control)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .soundConfirmation(
             request: player.pendingSound,
@@ -115,7 +119,7 @@ struct MomentTimeline: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(player.recent == nil ? "Timeline" : "Replay").font(.headline)
                 if let subtitle {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(subtitle).font(.caption).foregroundStyle(.quiet).lineLimit(1)
                 }
             }
             .padding(.leading, -PanelMetrics.backReach.trailing)
@@ -130,6 +134,7 @@ struct MomentTimeline: View {
                         Text(RecentReplay.label(span)).tag(span)
                     }
                 }
+                .modifier(ThemeControl())
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
@@ -154,7 +159,7 @@ struct MomentTimeline: View {
             .help(player.expanded ? "Shrink timeline" : "Expand timeline")
             Image(systemName: "lock.fill")
                 .font(.caption)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.faint)
                 .accessibilityLabel("Encrypted recording")
                 .frame(width: PanelMetrics.control)
                 .allowsHitTesting(false)
@@ -360,7 +365,7 @@ struct MomentTimeline: View {
                             systemImage: "clock"
                         )
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.quiet)
                         .padding(.horizontal, 10).padding(.vertical, 8)
                         .accessibilityIdentifier("recall.search.timeline.recent.empty")
                     }
@@ -379,7 +384,7 @@ struct MomentTimeline: View {
                     ForEach(evidence.unavailable) { missing in
                         Label(missing.reason.message, systemImage: missing.track.symbol)
                             .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.quiet)
                             .padding(.horizontal, 10).padding(.vertical, 8)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .overlay(
@@ -405,14 +410,17 @@ struct MomentTimeline: View {
             HStack(spacing: 6) {
                 Image(systemName: line.source.track.symbol)
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(line.source.track.color)
+                    .foregroundStyle(
+                        glass == nil
+                            ? AnyShapeStyle(line.source.track.color) : AnyShapeStyle(.primary)
+                    )
                     .accessibilityHidden(true)
                 Text(line.title).font(.caption.weight(.medium)).lineLimit(1)
                 Spacer(minLength: 4)
                 Text(line.start, format: .dateTime.hour().minute().second())
                     .font(.caption.monospacedDigit())
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.quiet)
             Text(
                 line.text.isEmpty
                     ? "No text was captured for this moment."
@@ -429,14 +437,22 @@ struct MomentTimeline: View {
                     systemImage: "speaker.slash"
                 )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.quiet)
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(
-            current ? RecallPalette.selection.opacity(0.16) : Color.primary.opacity(0.04),
+            current
+                ? AnyShapeStyle(ThemeFill(plain: 0.16))
+                : AnyShapeStyle(Color.primary.opacity(0.04)),
             in: RoundedRectangle(cornerRadius: 9, style: .continuous)
         )
+        .overlay {
+            if glass != nil, current {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(glass.accent.opacity(0.75))
+            }
+        }
         .contentShape(Rectangle())
     }
 
@@ -450,7 +466,7 @@ struct MomentTimeline: View {
                         .font(.system(size: 13))
                         .frame(width: 30, height: 30)
                 }
-                .buttonStyle(.borderedProminent)
+                .modifier(ThemeProminent(isRound: true))
                 .buttonBorderShape(.circle)
                 .accessibilityLabel(player.playing ? "Pause" : "Play selected moments")
                 .accessibilityIdentifier("recall.search.timeline.play")
@@ -463,7 +479,7 @@ struct MomentTimeline: View {
                 if let place = player.place {
                     Text(place.time, format: .dateTime.hour().minute().second())
                         .font(.callout.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.quiet)
                         .fixedSize()
                         .accessibilityIdentifier("recall.search.timeline.time")
                 }
@@ -477,7 +493,8 @@ struct MomentTimeline: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 6)
             }
-            TimelineSoundNotes(player: player)
+            .modifier(ThemeWords())
+            TimelineSoundNotes(player: player).modifier(ThemeWords())
             MomentTimelineTracks(
                 evidence: evidence,
                 offset: player.offset,
@@ -542,8 +559,9 @@ struct MomentTimeline: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.leading, 6)
                 }
-                TimelineSoundNotes(player: player)
-                recentNote(recent, at: tick.date)
+                .modifier(ThemeWords())
+                TimelineSoundNotes(player: player).modifier(ThemeWords())
+                recentNote(recent, at: tick.date).modifier(ThemeWords())
                 if evidence.selection.stretches.isEmpty {
                     RoundedRectangle(cornerRadius: 3)
                         .strokeBorder(
@@ -581,7 +599,7 @@ struct MomentTimeline: View {
             .font(.system(size: 17, weight: .semibold))
             .frame(width: 40, height: 40)
         }
-        .buttonStyle(.borderedProminent)
+        .modifier(ThemeProminent(isRound: true))
         .buttonBorderShape(.circle)
         .disabled(!player.hasRecentContent)
         .accessibilityLabel(label)
@@ -595,7 +613,7 @@ struct MomentTimeline: View {
             HStack(spacing: 6) {
                 Label("Live", systemImage: "circle.fill")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(RecallPalette.recording)
+                    .foregroundStyle(ThemeInk(role: .recording))
                     .accessibilityIdentifier("recall.search.timeline.live")
                 switch player.captureState {
                 case .paused:
@@ -608,7 +626,7 @@ struct MomentTimeline: View {
                     if let age = player.frameAge(at: now), age >= RecentReplay.savingLag {
                         Text("screen \(TimelineClock.elapsed(age)) old")
                             .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.quiet)
                     }
                 }
             }
@@ -616,7 +634,7 @@ struct MomentTimeline: View {
             HStack(spacing: 6) {
                 Text("\(TimelineClock.elapsed(player.behind(at: now) ?? 0)) behind live")
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
                 Button("Go Live", action: player.goLive)
                     .controlSize(.small)
                     .accessibilityIdentifier("recall.search.timeline.golive")
@@ -634,7 +652,7 @@ struct MomentTimeline: View {
                 )
             } icon: {
                 Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(ThemeInk(role: .warningText))
             }
             .font(.caption)
             .accessibilityIdentifier("recall.search.timeline.recent.stale")
@@ -642,7 +660,7 @@ struct MomentTimeline: View {
             HStack(spacing: 8) {
                 Text("Nothing to replay from \(RecentReplay.phrase(recent.seconds)) yet.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
                 if let wider = recent.wider {
                     Button("Show \(RecentReplay.phrase(wider))") { player.chooseSpan(wider) }
                         .controlSize(.small)
@@ -654,7 +672,7 @@ struct MomentTimeline: View {
         } else if player.awaitingSpeech(at: now) {
             Label("Speech can take a few seconds to appear.", systemImage: "waveform")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.quiet)
                 .accessibilityIdentifier("recall.search.timeline.recent.speech")
         }
     }

@@ -6,9 +6,9 @@ import RecallKit
 
 @MainActor
 final class SessionWatcher: SystemStateSource {
-    private static let canSystemSleep: UInt32 = 0xE000_0270
-    private static let systemWillSleep: UInt32 = 0xE000_0280
-    private static let systemHasPoweredOn: UInt32 = 0xE000_0300
+    fileprivate nonisolated static let canSystemSleep: UInt32 = 0xE000_0270
+    fileprivate nonisolated static let systemWillSleep: UInt32 = 0xE000_0280
+    fileprivate nonisolated static let systemHasPoweredOn: UInt32 = 0xE000_0300
 
     private var tokens: [(NotificationCenter, NSObjectProtocol)] = []
     private var deliver: (SystemEvent, SleepAcknowledgement?) -> Void = { _, _ in }
@@ -17,6 +17,10 @@ final class SessionWatcher: SystemStateSource {
     private var notifier: io_object_t = 0
     private var powerSource: CFRunLoopSource?
     private var onBattery: Bool?
+    private let powerQueue = DispatchQueue(label: "io.github.harsha0912.recall.power")
+    fileprivate nonisolated let early: EarlyStop?
+
+    init(early: EarlyStop? = nil) { self.early = early }
 
     func start(deliver: @escaping @MainActor (SystemEvent, SleepAcknowledgement?) -> Void) {
         self.deliver = deliver
@@ -67,15 +71,11 @@ final class SessionWatcher: SystemStateSource {
 
     func probe() -> SessionProbe { Self.currentProbe() }
 
-    nonisolated static func currentProbe() -> SessionProbe {
-        let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        return SessionProbe(
-            screenLocked: session?["CGSSessionScreenIsLocked"] as? Bool,
-            onConsole: session?[kCGSessionOnConsoleKey as String] as? Bool,
-            displayAsleep: CGMainDisplayID() == kCGNullDirectDisplay
-                || CGDisplayIsAsleep(CGMainDisplayID()) != 0
-        )
+    nonisolated static func readsLocked() -> Bool? {
+        EarlyStop.isLocked(in: CGSessionCopyCurrentDictionary() as? [String: Any])
     }
+
+    nonisolated static func currentProbe() -> SessionProbe { .current() }
 
     private func watch(
         _ center: NotificationCenter,
@@ -90,21 +90,13 @@ final class SessionWatcher: SystemStateSource {
 
     private func registerForSystemPower() -> Bool {
         let context = Unmanaged.passUnretained(self).toOpaque()
-        rootPort = IORegisterForSystemPower(context, &notifyPort, Self.powerCallback, &notifier)
+        rootPort = IORegisterForSystemPower(context, &notifyPort, powerChanged, &notifier)
         guard rootPort != 0, let notifyPort else { return false }
-        let source = IONotificationPortGetRunLoopSource(notifyPort).takeUnretainedValue()
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        IONotificationPortSetDispatchQueue(notifyPort, powerQueue)
         return true
     }
 
-    private static let powerCallback: IOServiceInterestCallback = { context, _, message, argument in
-        guard let context else { return }
-        let watcher = Unmanaged<SessionWatcher>.fromOpaque(context).takeUnretainedValue()
-        let token = Int(bitPattern: argument)
-        MainActor.assumeIsolated { watcher.power(message: message, token: token) }
-    }
-
-    private func power(message: UInt32, token: Int) {
+    fileprivate func power(message: UInt32, token: Int) {
         let port = rootPort
         switch message {
         case Self.canSystemSleep:
@@ -141,4 +133,21 @@ final class SessionWatcher: SystemStateSource {
         onBattery = battery
         deliver(battery ? .powerBattery : .powerAdapter, nil)
     }
+}
+
+private func powerChanged(
+    context: UnsafeMutableRawPointer?,
+    service: io_service_t,
+    message: UInt32,
+    argument: UnsafeMutableRawPointer?
+) {
+    guard let context else { return }
+    let watcher = Unmanaged<SessionWatcher>.fromOpaque(context).takeUnretainedValue()
+    let token = Int(bitPattern: argument)
+    if message == SessionWatcher.systemWillSleep { watcher.early?.sleepBegan() }
+    if message == SessionWatcher.systemHasPoweredOn { watcher.early?.sleepEnded() }
+    RunLoop.main.perform(inModes: [.common]) {
+        MainActor.assumeIsolated { watcher.power(message: message, token: token) }
+    }
+    CFRunLoopWakeUp(CFRunLoopGetMain())
 }

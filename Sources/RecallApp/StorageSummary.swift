@@ -34,16 +34,21 @@ struct StorageSummary: View {
                 )
                 if snapshot.lowSpace {
                     Label {
-                        Text("Low disk space. Free up space on this disk to keep recording.")
-                            .fixedSize(horizontal: false, vertical: true)
+                        Text(
+                            "Low disk space. Screen video pauses below 5 GB free "
+                                + "and resumes at 6 GB free."
+                        )
+                        .fixedSize(horizontal: false, vertical: true)
                     } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(
+                            ThemeInk(role: .warning)
+                        )
                     }
                 }
             } else if loading {
-                Text("Checking storage…").foregroundStyle(.secondary)
+                Text("Checking storage…").foregroundStyle(.quiet)
             } else {
-                Text("Couldn’t measure storage. Try refreshing.").foregroundStyle(.secondary)
+                Text("Couldn’t measure storage. Try refreshing.").foregroundStyle(.quiet)
             }
         } footer: {
             if limitNote != nil || earlierNote != nil {

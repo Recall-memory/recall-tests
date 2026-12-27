@@ -113,6 +113,7 @@ func aForeignHostHeaderIsRefused(host: String) async throws {
         Issue.record("expected the second server to fail")
     } catch let error as ServerStartError {
         #expect(error.description.contains("Port \(test.port) on 127.0.0.1 is already in use"))
+        #expect(error.description.contains("unless that command says it is missing"))
     }
 }
 

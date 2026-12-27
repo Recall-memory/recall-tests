@@ -268,7 +268,7 @@ func onlyResumeStartsRecordingWithoutSavedSwitches(command: [String]) async thro
     let config = folder.url.appendingPathComponent("config.json")
     try Data(#"{"visualRecord": {"enabled": false}}"#.utf8).write(to: config)
     #expect(try await !folder.recall("status").joined().contains(line))
-    try FileManager.default.removeItem(at: config)
+    try Data("{}".utf8).write(to: config)
     #expect(try await folder.recall("status").joined().contains(line))
     try RecordingControl(dataDirectory: folder.url).update { $0.visualRecordEnabled = false }
     #expect(try await !folder.recall("status").joined().contains(line))

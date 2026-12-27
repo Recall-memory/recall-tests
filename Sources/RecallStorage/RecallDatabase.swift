@@ -53,6 +53,20 @@ public final class RecallDatabase: @unchecked Sendable {
         pins = PinStore(database: database)
     }
 
+    init(again other: RecallDatabase) throws {
+        guard other.isInPlace else { throw POSIXError(.ESTALE) }
+        database = try other.database.connectAgain()
+        identity = other.identity
+        fileURL = other.fileURL
+        purgeMarker = other.purgeMarker
+        moments = MomentStore(database: database)
+        audioSegments = AudioSegmentStore(database: database)
+        transcripts = TranscriptStore(database: database)
+        video = VideoStore(database: database, coverage: other.video.coverage)
+        embeddings = EmbeddingStore(database: database)
+        pins = PinStore(database: database)
+    }
+
     init(
         sharing other: RecallDatabase,
         moments: MomentStore,
