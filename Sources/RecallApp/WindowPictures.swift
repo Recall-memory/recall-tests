@@ -84,53 +84,20 @@ enum WindowPictures {
                     try await picture(folder.appendingPathComponent("\(label)-\(name)"))
                 }
 
-                panel.show(search: search, state: state) { _ in true }
-                await wait("\(label) search") { panel.model?.items.isEmpty == false }
-                try await shoot("search")
-                if let model = panel.model {
-                    model.request.query = "synthetic room"
-                    await wait("\(label) words") {
-                        model.completed?.query == "synthetic room" && !model.items.isEmpty
-                    }
-                    try await shoot("words")
-                    model.showTimeline(Array(model.items.reversed()))
-                    await wait("\(label) timeline") { model.timeline?.player.canShow == true }
-                    try await shoot("timeline")
-                }
-                panel.dismiss()
-
                 panel.showRecent(search: search, state: state) { _ in true }
+                await wait("\(label) live page") {
+                    panel.model?.timeline?.player.canShow == true
+                }
                 panel.model?.timeline?.player.chooseSpan(3_600)
                 await wait("\(label) replay") {
                     let player = panel.model?.timeline?.player
                     return player?.canShow == true && player?.image != nil
                 }
                 try await shoot("replay")
-                panel.dismiss()
-
-                let settings = SettingsModel(
-                    check: {
-                        PermissionReport(
-                            accessibility: .granted,
-                            screenRecording: .granted,
-                            microphone: .granted
-                        )
-                    },
-                    dataDirectory: data,
-                    usage: { nil },
-                    handle: { _ in }
-                )
-                settings.present(.first, state: state)
-                panel.show(search: search, state: state, settings: settings) { _ in true }
-                let all = theme == .clear || (look == .aqua && [.deepWater, .sunrise].contains(theme))
-                let sections: [SettingsSection] =
-                    all
-                    ? SettingsSection.allCases : [.first, .theme]
-                for section in sections {
-                    settings.section = section
-                    settings.refresh()
-                    try await shoot("settings-\(section)")
-                }
+                panel.model?.timeline?.player.replay()
+                try await Task.sleep(for: .milliseconds(1_500))
+                panel.model?.timeline?.player.togglePlayback()
+                try await shoot("replay-past")
                 panel.dismiss()
             }
         }
