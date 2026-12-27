@@ -1,0 +1,48 @@
+name: Build two ways
+
+on:
+  push:
+    branches: ['test/whole-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - run: scripts/ci.sh build
+  build-use:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 50
+    env:
+      RECALL_CLOUD_JOB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: 81f49dffa620e29520067dab3eb2eaf9046685d9
+          path: tools
+      - name: Build the app once
+        working-directory: tools
+        run: |
+          set -o pipefail
+          sed -i '' 's#github.com/Harsha0912/recall.git#github.com/Recall-memory/recall-tests.git#' Tests/CrashRun/crash.sh
+          Tests/CrashRun/crash.sh build "$GITHUB_SHA" /private/tmp/recallcrash 2>&1 | tee "$RUNNER_TEMP/build-use.log"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-use
+          path: /private/tmp/recallcrash/Recall-test-only.zip
+          if-no-files-found: error
+          retention-days: 2

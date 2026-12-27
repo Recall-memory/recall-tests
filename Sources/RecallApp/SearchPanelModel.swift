@@ -97,6 +97,7 @@ final class SearchPanelModel: ObservableObject {
     @Published var request = SearchRequest(query: "", limit: 40) {
         didSet {
             if oldValue != request {
+                keepDay()
                 openWhenReady = nil
                 queuedMoves = 0
                 if error != nil {
@@ -109,7 +110,15 @@ final class SearchPanelModel: ObservableObject {
         }
     }
     @Published var period = SearchPeriod.all {
-        didSet { period.apply(to: &request) }
+        didSet { period.apply(to: &request, now: now()) }
+    }
+    var now: @MainActor () -> Date = { Date() }
+
+    private func keepDay() {
+        guard period == .today || period == .yesterday else { return }
+        var current = request
+        period.apply(to: &current, now: now())
+        if current != request { request = current }
     }
     @Published private(set) var search: PanelSearch?
     @Published private(set) var historyUnavailable: String?

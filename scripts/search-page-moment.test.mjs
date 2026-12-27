@@ -165,6 +165,11 @@ test("a paused recorder is mentioned after which moment is shown", async () => {
   assert.match(byId("status").textContent, /^Recall is paused/);
 });
 
+test("a quiet start speaks only of windows, because speech is not checked", async () => {
+  await openPage("#ticket=x", answers());
+  assert.match(byId("status").textContent, /^No windows were saved in the last 2 hours\..*speech/);
+});
+
 test("a page that cannot tell whether recording is paused still shows the moment", async () => {
   const visit = { app: "Mail", firstSeen: iso(moment), lastSeen: iso(moment) };
   const answer = answers({ windows: [visit] });

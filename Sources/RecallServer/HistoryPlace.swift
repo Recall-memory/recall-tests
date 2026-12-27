@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import RecallKit
 import RecallStorage
 
 enum HistoryPlace: Sendable {
@@ -45,15 +46,10 @@ enum HistoryPlace: Sendable {
     }
 }
 
-struct HistoryMoved: Error, CustomStringConvertible {
-    var description: String { APIError.historyMoved.message }
-}
-
 extension APIError {
     static let historyMoved = APIError(
         status: 503,
         code: "history_moved",
-        message: "The Recall history this connection opened was moved, replaced or deleted. "
-            + "Restart Recall and any `recall server` you started, then reconnect."
+        message: HistoryMoved().description
     )
 }

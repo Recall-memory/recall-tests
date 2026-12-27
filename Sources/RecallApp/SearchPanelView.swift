@@ -18,7 +18,6 @@ struct SearchPanelView: View {
     var moved: () -> Void = {}
 
     @FocusState private var focused: Bool
-    @Environment(\.accessibilityReduceTransparency) private var solid
     @State private var slow = false
 
     var body: some View {
@@ -38,19 +37,7 @@ struct SearchPanelView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .top) { handle }
         .environment(\.panelMoved, moved)
-        .background {
-            if solid {
-                Color(nsColor: .windowBackgroundColor)
-            } else {
-                Rectangle().fill(.regularMaterial)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: PanelMetrics.corner, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: PanelMetrics.corner, style: .continuous)
-                .strokeBorder(.primary.opacity(0.16))
-                .allowsHitTesting(false)
-        }
+        .modifier(ThemedPanel())
     }
 
     private var search: some View {
@@ -59,12 +46,12 @@ struct SearchPanelView: View {
         let covered = model.listCovered
         return ZStack {
             VStack(spacing: 0) {
-                header
-                if model.filtered { activeFilters }
+                header.modifier(ThemeWords())
+                if model.filtered { activeFilters.modifier(ThemeWords()) }
                 Divider()
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
                 Divider()
-                footer
+                footer.modifier(ThemeWords())
             }
             .task(id: model.focus) {
                 await Task.yield()
@@ -152,7 +139,7 @@ struct SearchPanelView: View {
             ZStack {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(focused ? RecallPalette.accent : .secondary)
+                    .foregroundStyle(ThemeInk(role: focused ? .accent : .secondary))
                     .opacity(slow ? 0 : 1)
                     .accessibilityHidden(true)
                 if slow {
@@ -169,7 +156,7 @@ struct SearchPanelView: View {
                 try? await Task.sleep(for: .milliseconds(250))
                 if !Task.isCancelled { slow = true }
             }
-            TextField("Search what you saw or heard", text: $model.request.query)
+            ThemeField(title: "Search what you saw or heard", text: $model.request.query)
                 .font(.system(size: 23))
                 .textFieldStyle(.plain)
                 .focused($focused)
@@ -181,7 +168,7 @@ struct SearchPanelView: View {
                     model.request.query = ""
                     focused = true
                 } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.quiet)
                 }
                 .buttonStyle(.plain)
                 .help("Clear search")
@@ -229,6 +216,7 @@ struct SearchPanelView: View {
                         .buttonStyle(PanelIconButton())
                         .help("Close Quick Search (⌘W)")
                         .accessibilityLabel("Close Quick Search")
+                        .modifier(ThemeWords())
                 }
                 KeepOpenToggle(
                     keepOpen: keepOpen,
@@ -256,9 +244,10 @@ struct SearchPanelView: View {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
             }
             .font(.system(size: 14, weight: .medium))
-            .foregroundStyle(model.period == .all ? Color.secondary : RecallPalette.accent)
+            .foregroundStyle(ThemeInk(role: model.period == .all ? .secondary : .accent))
         }
         .menuStyle(.borderlessButton)
+        .modifier(ThemeMenu(isOn: model.period != .all))
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Choose how far back to search")
@@ -297,12 +286,13 @@ struct SearchPanelView: View {
                     ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
             )
             .font(.system(size: 16, weight: .medium))
-            .foregroundStyle(model.filtered ? RecallPalette.accent : .secondary)
+            .foregroundStyle(ThemeInk(role: model.filtered ? .accent : .secondary))
             .frame(width: PanelMetrics.control, height: PanelMetrics.control)
             .contentShape(Rectangle())
         }
         .pickerStyle(.menu)
         .menuStyle(.borderlessButton)
+        .modifier(ThemeMenu(isOn: model.filtered))
         .menuIndicator(.hidden)
         .fixedSize()
         .help("Filter by source, app, speaker or search mode")
@@ -335,7 +325,7 @@ struct SearchPanelView: View {
                 chip(model.searchBy?.rawValue.capitalized ?? "Phrase") { model.searchBy = .hybrid }
             }
             Spacer(minLength: 0)
-            Button("Reset", action: model.resetFilters).buttonStyle(.link)
+            Button("Reset", action: model.resetFilters).modifier(ThemeLink())
         }
         .font(.callout).padding(.horizontal, PanelMetrics.edge).padding(.bottom, 12)
     }
@@ -347,7 +337,7 @@ struct SearchPanelView: View {
                 Image(systemName: "xmark").font(.caption2)
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(RecallPalette.selection.opacity(0.14), in: Capsule())
+            .background(ThemeFill(plain: 0.14), in: Capsule())
         }
         .buttonStyle(.plain).accessibilityLabel("Remove \(name)")
         .help("Remove \(name) filter")
@@ -357,7 +347,7 @@ struct SearchPanelView: View {
         if let guidance = model.historyUnavailable {
             message("History unavailable", guidance, "lock")
         } else if model.search == nil && model.completed == nil {
-            ProgressView("Opening history…").controlSize(.small)
+            ProgressView("Opening history…").controlSize(.small).modifier(ThemeWords())
         } else if let error = model.error {
             message("Search unavailable", error, "exclamationmark.circle") {
                 Button("Try Again", action: model.retry)
@@ -412,6 +402,7 @@ struct SearchPanelView: View {
         } actions: {
             action()
         }
+        .modifier(ThemeWords())
     }
 
     private var results: some View {
@@ -424,6 +415,7 @@ struct SearchPanelView: View {
                     busy: model.latestDemand != nil,
                     action: model.requestLatest
                 )
+                .modifier(ThemeWords())
                 .padding(.horizontal, PanelMetrics.edge).padding(.top, PanelMetrics.gap)
                 SearchResultsList(
                     marks: marks,
@@ -465,6 +457,7 @@ struct SearchPanelView: View {
                         marks.handoff(context: $0.context, canAccess: canAccess)
                     }
                 }
+                .modifier(ThemeWords())
             }
         }
     }
@@ -472,12 +465,12 @@ struct SearchPanelView: View {
     private var more: some View {
         HStack(spacing: 8) {
             if let pageError = model.pageError {
-                Text(pageError).foregroundStyle(.secondary).lineLimit(1)
-                Button("Try again", action: model.retryPage).buttonStyle(.link)
+                Text(pageError).foregroundStyle(.quiet).lineLimit(1)
+                Button("Try again", action: model.retryPage).modifier(ThemeLink())
             } else if model.loadingMore || model.pageDemand != nil {
                 ProgressView().controlSize(.small).accessibilityLabel("Loading more results")
             } else {
-                Button("Show more", action: model.retryPage).buttonStyle(.link)
+                Button("Show more", action: model.retryPage).modifier(ThemeLink())
             }
         }
         .font(.callout)
@@ -490,7 +483,9 @@ struct SearchPanelView: View {
             Button(action: openMenu) {
                 HStack(spacing: 5) {
                     if model.systemAudioWarning != nil {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(
+                            ThemeInk(role: .warning)
+                        )
                         Text("Check audio").fontWeight(.medium)
                     } else {
                         Image(systemName: "clock.arrow.circlepath")
@@ -535,7 +530,7 @@ struct SearchPanelView: View {
             .help(marking ? "Clear selection (Escape)" : "Close Quick Search (Escape)")
         }
         .font(.system(size: 12))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.quiet)
         .padding(.horizontal, PanelMetrics.edge).frame(height: 40)
     }
 
@@ -702,15 +697,15 @@ struct KeepOpenToggle: NSViewRepresentable {
         view.target = view
         view.action = #selector(Toggle.toggled)
         view.setAccessibilityIdentifier("recall.search.keepOpen")
-        update(view)
+        update(view, context.environment.glass)
         return view
     }
 
     func updateNSView(_ view: Toggle, context: Context) {
-        update(view)
+        update(view, context.environment.glass)
     }
 
-    private func update(_ view: Toggle) {
+    private func update(_ view: Toggle, _ glass: GlassLook?) {
         let on = keepOpen.on
         view.flip = flip
         view.state = on ? .on : .off
@@ -719,7 +714,9 @@ struct KeepOpenToggle: NSViewRepresentable {
             accessibilityDescription: nil
         )?
         .withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
-        view.contentTintColor = on ? RecallPalette.accentColor : .secondaryLabelColor
+        view.contentTintColor =
+            glass.map { NSColor(GlassLook.color(on ? $0.accent : $0.smallText)) }
+            ?? (on ? RecallPalette.accentColor : .secondaryLabelColor)
         view.setAccessibilityLabel(on ? "Unpin Quick Search" : "Pin Quick Search")
         view.setAccessibilityValue(on ? "Pinned" : "Unpinned")
         view.toolTip =

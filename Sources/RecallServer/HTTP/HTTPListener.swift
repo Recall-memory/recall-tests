@@ -100,7 +100,8 @@ public struct ServerStartError: Error, CustomStringConvertible {
         if portInUse {
             return "Port \(port) on 127.0.0.1 is already in use by another program. "
                 + "Quit that program, or pick another port with \"server\": {\"port\": ...} "
-                + "in config.json."
+                + "in the file that `recall config path` prints, unless that command says it is "
+                + "missing."
         }
         return "Could not listen on 127.0.0.1:\(port): \(underlying)"
     }

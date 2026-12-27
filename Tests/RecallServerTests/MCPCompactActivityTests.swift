@@ -13,7 +13,7 @@ import Testing
         "01-02 00:03 to 00:04 \(first)",
         "01-02 00:03 to 00:04 \(first)",
         "01-02 00:01 to 00:02 \(second)",
-        "01-01 23:59 to 00:01 \(first)",
+        "01-01 23:59 to 01-02 00:01 \(first)",
     ]
     let compact = MCPCompactActivity.text(original.joined(separator: "\n"))
     let expected = [
@@ -24,7 +24,7 @@ import Testing
         "0003-0004 #1",
         "0001-0002 #2=\(second)",
         "01-01",
-        "2359-0001 #1",
+        "2359 to 01-02 0001 #1",
     ]
     #expect(compact == expected.joined(separator: "\n"))
 }
