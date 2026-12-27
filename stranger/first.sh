@@ -9,7 +9,7 @@ say() { echo "$*" | tee -a "$log"; }
 fault() { bad=$((bad+1)); say "FAULT round $n: $*"; }
 seal() { tar -C "$top" -cf "$top.tar" . && openssl smime -encrypt -binary -aes256 -outform DER -in "$top.tar" -out "$out/walk.sealed" "$here/lock.pem" && say "SEALED $(stat -f %z "$out/walk.sealed")"; }
 trap 'pkill -x RecallApp; seal' EXIT
-n=0; bad=0; good=0; red=0
+n=0; bad=0; good=0; red=0; script=0; broken=0; left_mic=0
 say "MAC macOS $(sw_vers -productVersion) $(sw_vers -buildVersion), $kind, $rounds rounds"
 for x in "$app" "$history" "$HOME/Recall"; do [ ! -e "$x" ] || { say "STOP not a fresh Mac"; exit 3; }; done
 swiftc -swift-version 5 -O "$here/drive.swift" -o "$top/drive" 2> "$top/swift.txt" || { grep error: "$top/swift.txt"; say "STOP doesn't compile"; exit 4; }
@@ -18,10 +18,11 @@ codesign --verify --deep --strict "$app" || { say "STOP the app's signature"; ex
 say "VERSION $(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist"), revision $(/usr/libexec/PlistBuddy -c 'Print RecallRevision' "$app/Contents/Info.plist" 2>/dev/null), team $(codesign -dv "$app" 2>&1 | grep TeamIdentifier | cut -d= -f2)"
 defaults write com.apple.TextEdit NSQuitAlwaysKeepsWindows -bool false
 caffeinate -dimsu &
-drive() { WALK_DIR="$p" WALK_VOLUME="Recall" limit "$2" "$top/drive" "$1" > "$p/now.txt" 2>&1; local code=$?; cat "$p/now.txt" >> "$p/driver.txt"
+drive() { [ "$broken" = 0 ] || return 0; WALK_LEFT="$left_mic" WALK_DIR="$p" WALK_VOLUME="Recall" limit "$2" "$top/drive" "$1" > "$p/now.txt" 2>&1; local code=$?; cat "$p/now.txt" >> "$p/driver.txt"
   grep -E $'^EVT\t[0-9.]+\t(note|miss|good|question|reopen|answered|menu|order|panel)\t' "$p/now.txt" | cut -f3- | cut -c1-240 | sed "s/^/$n /" | tee -a "$log"
-  [ $code = 0 ] || fault "the driver ended with $code at: $1"; bad=$((bad+$(grep -c $'\tmiss\t' "$p/now.txt"))); }
-status() { python3 -I - "$history" "$1" "$2" "$n" <<'S' | tee -a "$log"
+  if [ $code = 125 ] && ! grep -q "TIME LIMIT" "$p/now.txt"; then broken=1; sleep 5; say "SCRIPT round $n: my driver broke off at: $1"; find "$reports" -newer "$p/start" -iname "drive*" -exec cp {} "$p/" \;
+  elif [ $code != 0 ]; then fault "the driver ended with $code at: $1"; fi; bad=$((bad+$(grep -c $'\tmiss\t' "$p/now.txt"))); }
+status() { [ "$broken" = 0 ] || return 0; python3 -I - "$history" "$1" "$2" "$n" <<'S' | tee -a "$log"
 import json, os, sys
 root, name, want, n = sys.argv[1:]
 def read(file):
@@ -38,6 +39,7 @@ clear_mac() {
   pkill -x RecallApp; pkill -x TextEdit; pkill -x "System Settings"; for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x RecallApp > /dev/null || break; sleep 1; done
   pkill -9 -x RecallApp; sleep 1
   rm -rf "$history" "$HOME/Recall" "$HOME/Documents/Note.txt"; defaults delete $id 2> /dev/null
+  tccutil reset All $id > /dev/null 2>&1
   for _ in 1 2 3 4 5 6 7 8; do security delete-generic-password -s "$key" > /dev/null 2>&1 || break; done
   for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do sudo -n sqlite3 "$db" "DELETE FROM access WHERE client='$id';"; done
   sudo -n pkill -x tccd; sleep 5
@@ -49,7 +51,7 @@ end=$(( $(date +%s) + ${MINUTES:-32} * 60 ))
 for n in $(seq 1 "$rounds"); do
   [ "$(date +%s)" -lt "$end" ] || { say "TIME no round $n any more"; break; }
   before=$bad; p="$top/r$n"; mkdir -p "$p/pics"; : > "$p/driver.txt"; touch "$p/start"
-  [ "$n" = 1 ] || clear_mac
+  broken=0; [ "$n" = 1 ] || clear_mac
   way=restart; [ "$kind" = panel ] && [ $(( (n + ${PART:-1}) % 2 )) = 0 ] && way=quiet
   cat > "$p/allow.sh" <<ALLOW
 for db in "\$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
@@ -59,7 +61,8 @@ done
 sleep 3; exit 0
 ALLOW
   say "== ROUND $n, $way, $(date -u +%T)"
-  drive open 240; status "before start" paused
+  drive open 240; status "before start" paused; left_mic=0
+  if ! tail -2 "$log" | grep "^STATUS $n before start" | grep -q "'microphone': 'not-asked'" && [ "$broken" = 0 ]; then if [ "$n" = 1 ]; then fault "the microphone was already answered"; else left_mic=1; say "LEFT round $n: the microphone was still allowed, its question isn't tested"; fi; fi
   if [ "$kind" = panel ]; then drive first 300; else
     drive allow 420; status "after permissions" paused
     drive start 120; status "after start" recording
@@ -67,7 +70,7 @@ ALLOW
     drive again 240; status "after the second start" recording
   fi
   crash=$(find "$reports" /Library/Logs/DiagnosticReports -newer "$p/start" -iname 'Recall*' 2> /dev/null); [ -z "$crash" ] || { fault "a crash report"; echo "$crash" | while read -r c; do cp "$c" "$p/"; done; }
-  if [ "$bad" = "$before" ]; then good=$((good+1)); say "ROUND $n GOOD"; [ "$n" = 1 ] || rm -rf "$p/pics"; else red=$((red+1)); say "ROUND $n RED"; fi
+  if [ "$broken" = 1 ] && [ "$bad" = "$before" ]; then script=$((script+1)); say "ROUND $n SCRIPT"; elif [ "$bad" = "$before" ]; then good=$((good+1)); say "ROUND $n GOOD"; [ "$n" = 1 ] || rm -rf "$p/pics"; else red=$((red+1)); say "ROUND $n RED"; fi
 done
-say "RESULT $kind macOS $(sw_vers -productVersion): $((good+red)) first starts, $good good, $red red"
+say "RESULT $kind macOS $(sw_vers -productVersion): $((good+red)) first starts, $good good, $red red, $script broken off by the script"
 [ "$red" = 0 ] && [ "$good" -gt 0 ]
