@@ -134,7 +134,6 @@ private func savedFile(_ control: RecordingControl) throws -> [String: Any] {
             ),
             .info(browserLine),
             .info(notesLine),
-            .info("Private windows included"),
         ]
     )
     #expect(

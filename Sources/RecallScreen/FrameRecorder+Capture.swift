@@ -56,7 +56,8 @@ extension FrameRecorder {
         let inbox = FrameInbox(
             capacity: FrameInbox.capacity(
                 maxFramesPerSecond: rate,
-                displays: FrameInbox.activeDisplays()
+                displays: FrameInbox.activeDisplays(),
+                longestHold: HeldFrames.longestHold(for: trial)
             ),
             ledger: ledger
         )
@@ -130,6 +131,8 @@ extension FrameRecorder {
         }
         capturingSince = nil
         capturing = false
+        for renewal in renewals.values { renewal.cancel() }
+        renewals = [:]
         privacySkip.allowed()
         await source.stop()
         inbox?.finish()

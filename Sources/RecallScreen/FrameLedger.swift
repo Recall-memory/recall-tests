@@ -199,7 +199,15 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
         report()
     }
 
-    func dropped(_ reason: FrameDrop, count: Int = 1) {
+    func dropped(_ reason: FrameDrop, count: Int = 1, at time: ContinuousClock.Instant? = nil) {
+        guard count > 0 else { return }
+        for _ in 0..<count {
+            LossDiary.shared.note(.dropped, reason.rawValue, at: time ?? .now)
+        }
+        tallied(reason, count: count)
+    }
+
+    private func tallied(_ reason: FrameDrop, count: Int) {
         guard count > 0 else { return }
         lock.withLock {
             tally.drops[reason, default: 0] += count
@@ -210,7 +218,7 @@ public final class FrameLedger: @unchecked Sendable, Equatable {
 
     func dropped(_ drops: [FrameDrop: Int]) {
         for (reason, count) in drops {
-            dropped(reason, count: count)
+            tallied(reason, count: count)
         }
     }
 

@@ -91,6 +91,7 @@ extension AppDelegate {
             && googleSignIn == nil && !isFreePageScrubDue && NSApp.modalWindow == nil
             && !isFullBackupRunning
             && !isCopyingRecordings && !isScrubbingFreePages && unfinishedDeletes == 0
+            && !runningDeletions.isRunning
     }
 
     func followUpdateStop(_ state: RecordingState) {
@@ -125,7 +126,8 @@ extension AppDelegate {
             launch: UpdateLaunchID.current,
             revision: stamp?.verificationOnly == false ? stamp?.revision : nil,
             enrollment: try? UpdateEnrollment.read(in: dataDirectory, at: now),
-            ready: recording && updateWorkIdle() && !current.backupRemovalPending,
+            ready: recording && updateWorkIdle() && !current.backupRemovalPending
+                && !current.recordChoiceIsUnsaved,
             control: controller.control.currentOrPaused(),
             writesIdle: !awayGate.isAway && !isRetentionRunning && !isGoogleBackUpRunning
                 && googleSignIn == nil && unfinishedDeletes == 0,

@@ -7,6 +7,7 @@ struct BrowserAudioPrompt {
     let saved: ConfigFile.BrowserAudio
     let loaded: ExclusionList?
     let control: RecordingState?
+    var leavesPrivateWindowsOut = false
 
     var action: String? {
         if saved.enabled { return loaded == nil ? "Save Off" : "Turn Off on Next Launch" }
@@ -36,7 +37,9 @@ struct BrowserAudioPrompt {
         ]
         if !saved.privateWindows && !saved.enabled {
             lines.append(
-                "To opt in, first enable recordPrivateWindows in config.json. This also allows private windows to be recorded."
+                leavesPrivateWindowsOut
+                    ? "You chose to leave private windows out in Settings → Recording, so this isn’t available."
+                    : "To opt in, first enable recordPrivateWindows in config.json. This also allows private windows to be recorded."
             )
         }
         if loaded == nil {
@@ -65,8 +68,10 @@ extension AppDelegate {
             let saved = try ConfigFile.BrowserAudio(dataDirectory: dataDirectory)
             let prompt = BrowserAudioPrompt(
                 saved: saved,
-                loaded: context?.config.exclusions,
-                control: try? controller.control.read()
+                loaded: context?.exclusions.current,
+                control: try? controller.control.read(),
+                leavesPrivateWindowsOut: RecordChoiceFile.read(in: dataDirectory)
+                    == .privateWindowsLeftOut
             )
             let alert = NSAlert()
             alert.alertStyle = .warning
@@ -88,6 +93,9 @@ extension AppDelegate {
             if case ConfigFile.BrowserAudio.Failure.changed = error {
                 alert.informativeText =
                     "The settings or recording session changed while this dialog was open. Reopen the setting to review the latest values."
+            } else if (error as? ConfigFileError)?.isLost == true {
+                alert.informativeText =
+                    "\(LostSettings.advice) The current recording settings are unchanged."
             } else {
                 alert.informativeText =
                     "Check that config.json is valid and writable, then reopen this setting. The current recording settings are unchanged."

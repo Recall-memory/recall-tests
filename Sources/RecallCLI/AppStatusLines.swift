@@ -44,7 +44,9 @@ enum AppStatusLines {
         if status.menuBarItemShown == false {
             lines.append("  " + MenuBarHint.statusLine)
         }
-        if let line = PrivateWindowsLine.mismatch(
+        if status.holdsUnsavedChoice == true {
+            lines.append("  " + PrivateWindowsLine.unsaved)
+        } else if let line = PrivateWindowsLine.mismatch(
             configured: configuredPrivateWindows,
             running: status.recordsPrivateWindows
         ) {

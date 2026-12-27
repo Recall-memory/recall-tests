@@ -75,8 +75,10 @@ final class MomentDetailModel {
     static let frameCaption = "Nearby frame"
 
     var frameAccessibilityLabel: String? {
-        guard canShowDetails, image != nil, let frame else { return nil }
-        let time = frame.capturedAt.formatted(date: .abbreviated, time: .standard)
+        guard canShowDetails, image != nil,
+            let saved = frame?.capturedAt ?? localPicture?.capturedAt
+        else { return nil }
+        let time = saved.formatted(date: .abbreviated, time: .standard)
         return "\(Self.frameCaption), \(time). The captured text may differ."
     }
 
@@ -141,13 +143,15 @@ final class MomentDetailModel {
             case .screen(let moment):
                 momentID = moment.id
                 var frames = loaded.frames
-                if frames.isEmpty, context.visualRecord.enabled {
+                var local = frames.isEmpty ? await localPreview(of: moment, context: context) : nil
+                guard !Task.isCancelled, token == loadID, canAccess() else { return }
+                if frames.isEmpty, local == nil, context.visualRecord.enabled {
                     let age = now.timeIntervalSince(moment.timestamp)
                     let segment = FrameRecorder.segmentDuration(
                         environment: ProcessInfo.processInfo.environment
                     )
                     var remaining = age >= 0 ? segment + 30 - age : 0
-                    while frames.isEmpty, remaining > 0 {
+                    while frames.isEmpty, local == nil, remaining > 0 {
                         waitingForFrames = true
                         let delay = min(5, remaining)
                         try await wait(.seconds(delay))
@@ -157,6 +161,9 @@ final class MomentDetailModel {
                             for: moment,
                             database: context.database
                         )
+                        if frames.isEmpty {
+                            local = await localPreview(of: moment, context: context)
+                        }
                         guard !Task.isCancelled, token == loadID, canAccess() else { return }
                     }
                     waitingForFrames = false
@@ -167,7 +174,12 @@ final class MomentDetailModel {
                         abs(frames[$0].capturedAt.timeIntervalSince(item.time))
                             < abs(frames[$1].capturedAt.timeIntervalSince(item.time))
                     } ?? 0
-                await loadFrame(context: context)
+                if frames.isEmpty, let local {
+                    localPicture = local.picture
+                    image = NSImage(cgImage: local.image, size: .zero)
+                } else {
+                    await loadFrame(context: context)
+                }
             case .audio(let record):
                 await loadAudio(record: record, context: context, token: token)
                 guard !Task.isCancelled, token == loadID, canAccess() else { return }
@@ -230,7 +242,35 @@ final class MomentDetailModel {
         else { return }
         localPicture = nil
         localScreen = LocalPlayScreen()
+        guard screen != nil else {
+            image = nil
+            return
+        }
         showScreen(changedDisplays: true)
+    }
+
+    private func localPreview(of moment: Moment, context: CaptureContext) async -> (
+        picture: LocalPicture, image: CGImage
+    )? {
+        let time = moment.timestamp.addingTimeInterval(1)
+        let displays = try? await localScreen.displays(
+            from: moment.timestamp,
+            to: time,
+            near: [],
+            context: context,
+            hidden: { ShareFilter() }
+        )
+        guard let displays, !displays.isEmpty else { return nil }
+        let found = try? await localScreen.show(
+            at: time,
+            among: displays,
+            preferring: nil,
+            context: context,
+            hidden: { ShareFilter() },
+            preview: true
+        )
+        guard case .picture(let picture, let image) = found else { return nil }
+        return (picture, image)
     }
 
     private func clearPicture() {
@@ -256,7 +296,7 @@ final class MomentDetailModel {
         -> Bool
     {
         do {
-            try LocalPlayLookup(context: context, hidden: hidden(in: context)).recheck(picture)
+            try LocalPlayLookup(context: context, hidden: ShareFilter()).recheck(picture)
             return true
         } catch {
             return false
@@ -385,7 +425,7 @@ final class MomentDetailModel {
                         to: window.end,
                         near: Set(found.frames.map(\.record.displayID)),
                         context: context,
-                        hidden: { try Self.hidden(in: context) }
+                        hidden: { ShareFilter() }
                     )) ?? []
                 guard !Task.isCancelled, token == loadID, canAccess() else { return }
                 if found != screen || local != localDisplays {
@@ -493,7 +533,7 @@ final class MomentDetailModel {
                     among: displays,
                     preferring: preferred,
                     context: context,
-                    hidden: { try Self.hidden(in: context) },
+                    hidden: { ShareFilter() },
                     preview: true
                 )
                 guard !Task.isCancelled, token == self.imageID, self.canAccess() else { return }
@@ -526,12 +566,6 @@ final class MomentDetailModel {
                 self.previewMessage = OpeningProblem.localScreen
             }
         }
-    }
-
-    nonisolated private static func hidden(in context: CaptureContext) throws -> ShareFilter {
-        let folder = context.dataDirectory
-        return try ConfigFile.claudeFilter(in: folder)
-            ?? RecallConfig(dataDirectory: folder).claudeHidden
     }
 
     func togglePlayback() {

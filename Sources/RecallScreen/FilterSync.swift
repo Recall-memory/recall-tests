@@ -14,8 +14,34 @@ struct FilterSync: Sendable {
         case waiting(tightened: Bool)
     }
 
+    private struct Named: Sendable {
+        var processes: Set<Int32>
+        var bundleIDs: Set<String>
+
+        init(_ plan: CaptureFilterPlan) {
+            processes = plan.streamProcessIDs
+            bundleIDs = plan.streamBundleIDs
+        }
+
+        func holdsLeftOut(of plan: CaptureFilterPlan) -> Bool {
+            !plan.leftOutProcessIDs.isDisjoint(with: processes)
+                || !plan.leftOutNames.bundleIDs.isDisjoint(with: bundleIDs)
+        }
+
+        mutating func add(_ processes: Set<Int32>, _ bundleIDs: Set<String>) {
+            self.processes.formUnion(processes)
+            self.bundleIDs.formUnion(bundleIDs)
+        }
+    }
+
+    private struct Earlier: Sendable {
+        var named: Named
+        var surveys = 2
+    }
+
     private struct Unconfirmed: Sendable {
         var processes: Set<Int32>
+        var bundleIDs: Set<String>
         var excluded: Set<UInt32>
         var restricted: Set<UInt32>
         var waitingForPrivacy: Bool
@@ -23,12 +49,14 @@ struct FilterSync: Sendable {
 
         init(_ plan: CaptureFilterPlan, tightening: Bool, previous: Unconfirmed?) {
             processes = plan.streamProcessIDs
+            bundleIDs = plan.streamBundleIDs
             excluded = plan.exceptedWindowIDs
             restricted = excluded.union(plan.localOnlyBrowserWindows.keys)
             waitingForPrivacy = tightening
             ownWindows = Set(plan.ownWindows.keys)
             if let previous {
                 processes.formUnion(previous.processes)
+                bundleIDs.formUnion(previous.bundleIDs)
                 excluded.formIntersection(previous.excluded)
                 restricted.formIntersection(previous.restricted)
                 ownWindows.formUnion(previous.ownWindows)
@@ -38,6 +66,7 @@ struct FilterSync: Sendable {
 
         func requiresHold(for plan: CaptureFilterPlan) -> Bool {
             waitingForPrivacy || !plan.leftOutProcessIDs.isDisjoint(with: processes)
+                || !plan.leftOutNames.bundleIDs.isDisjoint(with: bundleIDs)
                 || !plan.exceptedWindowIDs.isSubset(of: excluded)
                 || !restricted.isSuperset(of: plan.localOnlyBrowserWindows.keys)
                 || !ownWindows.isSubset(of: plan.ownWindows.keys)
@@ -46,6 +75,8 @@ struct FilterSync: Sendable {
 
     private(set) var onDisplay: [UInt32: CaptureFilterPlan] = [:]
     private var unconfirmed: [UInt32: Unconfirmed] = [:]
+    private var applied: [UInt32: Named] = [:]
+    private var earlier: [UInt32: Earlier] = [:]
     private(set) var failures = 0
     private(set) var retryAt: ContinuousClock.Instant?
     private(set) var agreed: CaptureFilterPlan?
@@ -54,9 +85,18 @@ struct FilterSync: Sendable {
 
     var isFailing: Bool { failures > 0 }
 
+    var namedBundleIDs: Set<String> {
+        let sets =
+            applied.values.map(\.bundleIDs) + earlier.values.map(\.named.bundleIDs)
+            + unconfirmed.values.map(\.bundleIDs)
+        return sets.reduce(into: []) { $0.formUnion($1) }
+    }
+
     mutating func started(on displays: [UInt32], plan: CaptureFilterPlan) {
         onDisplay = Dictionary(uniqueKeysWithValues: displays.map { ($0, plan) })
         unconfirmed = [:]
+        applied = onDisplay.mapValues(Named.init)
+        earlier = [:]
         agreed = plan
         failures = 0
         retryAt = nil
@@ -70,10 +110,19 @@ struct FilterSync: Sendable {
         displays.filter { change(to: target, on: $0) != CaptureFilterPlan.StreamChange.none }
     }
 
+    func onlyShowsMore(_ target: CaptureFilterPlan, displays: [UInt32]) -> Bool {
+        target.savesEveryWindow && !isFailing && agreed != nil
+            && displays.allSatisfy { change(to: target, on: $0) != .tightens }
+    }
+
     private func change(to target: CaptureFilterPlan, on display: UInt32)
         -> CaptureFilterPlan.StreamChange
     {
         guard let shown = onDisplay[display] else { return .tightens }
+        if target.savesEveryWindow {
+            let real = [applied[display], earlier[display]?.named].compactMap(\.self)
+            if real.contains(where: { $0.holdsLeftOut(of: target) }) { return .tightens }
+        }
         let change = target.streamChange(from: shown)
         guard let pending = unconfirmed[display] else { return change }
         if pending.requiresHold(for: target) { return .tightens }
@@ -92,6 +141,7 @@ struct FilterSync: Sendable {
         let relabels = agreed.map { target.makesLocalOnly(beyond: $0) } ?? false
         let behind = behind(target, displays: displays)
         guard !behind.isEmpty else {
+            forgetEarlier()
             for display in displays { onDisplay[display] = target }
             guard isFailing || agreed != target else { return .unchanged }
             let recovered = isFailing
@@ -102,6 +152,9 @@ struct FilterSync: Sendable {
             relabels || behind.contains { change(to: target, on: $0) == .tightens }
         if tightening {
             gate.filterChanging()
+            earlier = [:]
+        } else {
+            forgetEarlier()
         }
         if let retryAt, now < retryAt {
             return .waiting(tightened: tightening)
@@ -112,8 +165,10 @@ struct FilterSync: Sendable {
         }
         for display in behind {
             if await apply(display) {
+                if !tightening { keepEarlier(on: display) }
                 onDisplay[display] = target
                 unconfirmed[display] = nil
+                applied[display] = Named(target)
             } else if target.recordingEvidence {
                 unconfirmed[display] = Unconfirmed(
                     target,
@@ -131,6 +186,19 @@ struct FilterSync: Sendable {
         }
         succeed(target, gate: gate, exclusions: exclusions, generation: generation)
         return .applied(tightened: tightening)
+    }
+
+    private mutating func keepEarlier(on display: UInt32) {
+        guard var named = applied[display] else { return }
+        if let pending = unconfirmed[display] { named.add(pending.processes, pending.bundleIDs) }
+        if let before = earlier[display]?.named { named.add(before.processes, before.bundleIDs) }
+        earlier[display] = Earlier(named: named)
+    }
+
+    private mutating func forgetEarlier() {
+        earlier = earlier.compactMapValues {
+            $0.surveys > 1 ? Earlier(named: $0.named, surveys: $0.surveys - 1) : nil
+        }
     }
 
     private mutating func succeed(

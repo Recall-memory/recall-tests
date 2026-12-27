@@ -72,6 +72,11 @@ public final class BrowserDetection: @unchecked Sendable {
         return neverBrowsers.contains(bundleID.lowercased()) ? .other : nil
     }
 
+    func isNeverBrowser(bundleID: String) -> Bool {
+        configuredKind(bundleID: bundleID) == .other
+            || Self.notBrowsers.contains(bundleID.lowercased())
+    }
+
     func needsPrivateTitleCheck(bundleID: String, exclusions: ExclusionList) -> Bool {
         guard !exclusions.recordsPrivateWindows, configuredKind(bundleID: bundleID) == .other
         else { return false }

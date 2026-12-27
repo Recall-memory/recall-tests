@@ -54,14 +54,33 @@ public struct SegmentSaver: Sendable {
                 try database.insertVideo(row, frames: frames, showing: segment.copies)
             }
         } catch {
-            if !BusyRetry.isBusy(error) || !segment.copies.isEmpty {
+            database.noteFailedSave(error)
+            let isKept = database.keepsFile(after: error) && segment.copies.isEmpty
+            let known =
+                BusyRetry.isBusy(error)
+                ? frames : framesOfSavedPages(frames, from: segment.startedAt)
+            if !isKept || known.isEmpty && !frames.isEmpty {
                 try? files.delete(path)
+                if isKept {
+                    MediaLossLog(dataDirectory: files.folder.dataDirectory).record(1, at: Date())
+                }
             } else if let pending {
-                PendingMediaRows.keepOrRecordLoss(.video(pending, frames: frames), in: files)
+                PendingMediaRows.keepOrRecordLoss(.video(pending, frames: known), in: files)
                 onDeferred(pending)
             }
             throw error
         }
+    }
+}
+
+extension SegmentSaver {
+    private func framesOfSavedPages(_ frames: [PendingFrame], from start: Date)
+        -> [PendingFrame]
+    {
+        guard let end = database.moments.savedPages.end(for: start) else {
+            return frames
+        }
+        return frames.filter { $0.capturedAt <= end }
     }
 }
 
@@ -75,6 +94,7 @@ extension SegmentSaver {
     package func save(
         _ segment: ClosedSegment,
         evidence: SegmentEvidence,
+        mayWaitLonger: () -> Bool = { true },
         onDeferred: (VideoSegment) -> Void = { _ in }
     ) throws -> SavedSegment {
         let writer = CoverageWriter(database: database, files: mediaFiles, busyRetry: busyRetry)
@@ -96,16 +116,47 @@ extension SegmentSaver {
             return .shareable(saved, attested: attested)
         }
         return .localOnly(
-            try writer.saveLocalOnly(
-                movie: segment.movie,
-                displayID: segment.displayID,
-                startedAt: segment.startedAt,
-                endedAt: segment.endedAt,
-                width: segment.width,
-                height: segment.height,
-                evidence: evidence
+            try saveLocalOnly(
+                segment,
+                evidence: evidence,
+                writer: writer,
+                mayWaitLonger: mayWaitLonger
             )
         )
+    }
+
+    static let localOnlyRounds = 4
+
+    private func saveLocalOnly(
+        _ segment: ClosedSegment,
+        evidence: SegmentEvidence,
+        writer: CoverageWriter,
+        mayWaitLonger: () -> Bool
+    ) throws -> LocalOnlyMovie {
+        var round = 1
+        while true {
+            var mayWait = false
+            do {
+                return try writer.saveLocalOnly(
+                    movie: segment.movie,
+                    displayID: segment.displayID,
+                    startedAt: segment.startedAt,
+                    endedAt: segment.endedAt,
+                    width: segment.width,
+                    height: segment.height,
+                    evidence: evidence,
+                    isLost: {
+                        mayWait =
+                            round < Self.localOnlyRounds && BusyRetry.isBusy($0)
+                            && mayWaitLonger()
+                        return !mayWait
+                    }
+                )
+            } catch {
+                guard mayWait else { throw error }
+                round += 1
+            }
+        }
     }
 }
 

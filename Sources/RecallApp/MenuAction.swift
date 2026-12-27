@@ -14,6 +14,7 @@ enum ControlAction: Equatable {
     case keepVisualRecordOff
     case toggleSteadySampling
     case toggleKeepUnreadAddressLocally
+    case saveEveryWindow(Bool)
     case recordOwnWindows(OwnWindowRecording)
     case recordMoreOwnWindows(Bool)
 }
@@ -44,6 +45,8 @@ enum MenuAction: Equatable {
     case pinFrontWindow
     case setAppHide(FrontApp, AppHideDuration?)
     case setNeverRecorded(ExclusionEntry, Bool)
+    case record(RecordChoice)
+    case sawRecordChoice
     case toggleLocalServer
     case toggleScreenImages
     case toggleGoogleDrive

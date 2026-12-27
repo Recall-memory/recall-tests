@@ -5,12 +5,19 @@ import RecallStorage
 struct EarlySaveTiming: Sendable {
     var settle: TimeInterval = PendingMediaRows.momentLinkAllowance + 1
     var spacing: TimeInterval = 10
+    var renewalSpacing: TimeInterval = 30
     var holdChecks: [TimeInterval] = [2, 5, HeldFrames.longestHold]
     var wait: @Sendable (TimeInterval) async -> Void = {
         try? await Task.sleep(for: .seconds($0))
     }
+    var waitToRenew: @Sendable (TimeInterval) async -> Void = {
+        try? await Task.sleep(for: .seconds($0))
+    }
 
-    var holdWindow: TimeInterval { holdChecks.max() ?? 0 }
+    func checks(for trial: VisualTrial) -> [TimeInterval] {
+        guard trial.saveEveryWindow else { return holdChecks.sorted() }
+        return Set(holdChecks + [20, HeldFrames.longestHoldForEveryWindow]).sorted()
+    }
 }
 
 struct EarlyCut: Sendable {
@@ -41,7 +48,8 @@ extension FrameRecorder {
             $0.lowerBound...min($0.upperBound, asked)
         }
         let open = openSegments.filter { $0.value.holdsFrames(in: frames) }
-        let held = asked.addingTimeInterval(-earlySaveTiming.holdWindow)...asked
+        let checks = earlySaveTiming.checks(for: trialInEffect)
+        let held = asked.addingTimeInterval(-(checks.last ?? 0))...asked
         guard !open.isEmpty || frames.contains(where: { $0.overlaps(held) }) else { return none }
         if let last = lastEarlySave {
             let since = asked.timeIntervalSince(last)
@@ -67,7 +75,7 @@ extension FrameRecorder {
         earlyCutEnd?.cancel()
         earlyCutEnd = Task { [weak self, timing = earlySaveTiming] in
             var waited: TimeInterval = 0
-            for check in timing.holdChecks.sorted() {
+            for check in checks {
                 await timing.wait(check - waited)
                 waited = check
                 guard !Task.isCancelled else { return }
@@ -81,6 +89,44 @@ extension FrameRecorder {
         return EarlySaveAnswer(save: save)
     }
 
+    func renewLater(_ segment: OpenSegment) {
+        guard segment.savesEveryWindow else { return }
+        keepAsking(
+            on: segment.displayID,
+            whileOpenSince: segment.startedAt,
+            after: segmentDuration + 2
+        )
+    }
+
+    private func keepAsking(
+        on displayID: UInt32,
+        whileOpenSince start: Date?,
+        after first: TimeInterval
+    ) {
+        renewals[displayID]?.cancel()
+        renewals[displayID] = Task { [weak self, timing = earlySaveTiming] in
+            var pause = first
+            while !Task.isCancelled {
+                await timing.waitToRenew(pause)
+                guard !Task.isCancelled,
+                    await self?.askAgain(on: displayID, whileOpenSince: start) == true
+                else { return }
+                pause = timing.renewalSpacing
+            }
+        }
+    }
+
+    private func askAgain(on displayID: UInt32, whileOpenSince start: Date?) -> Bool {
+        guard capturing, openSegments[displayID]?.startedAt == start else { return false }
+        if !isAway() { askForNewPicture(on: displayID) }
+        return true
+    }
+
+    private func askForNewPicture(on displayID: UInt32) {
+        keeper.forgetThumbnail(displayID: displayID)
+        missed?.changed(on: displayID, at: .now)
+    }
+
     func cutsEarly(_ frame: ScreenFrame, after open: OpenSegment) -> Bool {
         guard let cut = earlyCut, frame.capturedAt > cut.asked else { return false }
         return open.holdsFrames(in: cut.watched)
@@ -88,7 +134,10 @@ extension FrameRecorder {
 
     @discardableResult
     func saveEarly(_ segments: [OpenSegment], endingAt end: Date?) -> Task<Void, Never> {
-        settling += segments.map { SettlingSegment(segment: $0, end: end) }
+        let asked = now()
+        settling += segments.map {
+            SettlingSegment(segment: $0, end: end ?? ($0.savesEveryWindow ? asked : nil))
+        }
         let id = UUID()
         let save = Task {
             await self.settleAndSave(segments)
@@ -100,8 +149,12 @@ extension FrameRecorder {
 
     func settlingEnds(displayID: UInt32, at start: Date) {
         for index in settling.indices
-        where settling[index].segment.displayID == displayID && settling[index].end == nil {
-            settling[index].end = start
+        where settling[index].segment.displayID == displayID {
+            let end = settling[index].end
+            let mayMove = settling[index].segment.savesEveryWindow
+            if end == nil || mayMove && end.map({ start < $0 }) == true {
+                settling[index].end = start
+            }
         }
     }
 
@@ -129,8 +182,11 @@ extension FrameRecorder {
     }
 
     private func detachAndSave(_ open: [UInt32: OpenSegment]) -> Task<Void, Never> {
-        for displayID in open.keys {
+        for (displayID, segment) in open {
             openSegments[displayID] = nil
+            guard segment.savesEveryWindow else { continue }
+            askForNewPicture(on: displayID)
+            keepAsking(on: displayID, whileOpenSince: nil, after: earlySaveTiming.renewalSpacing)
         }
         return saveEarly(Array(open.values), endingAt: nil)
     }
@@ -143,7 +199,10 @@ extension FrameRecorder {
 
     private func saveLate(asked: Date) {
         guard let cut = earlyCut, cut.asked == asked else { return }
-        let late = openSegments.filter { $0.value.holdsFrames(in: cut.watched) }
+        let mayEnd = capturing && !isAway()
+        let late = openSegments.filter {
+            (mayEnd || !$0.value.savesEveryWindow) && $0.value.holdsFrames(in: cut.watched)
+        }
         guard !late.isEmpty else { return }
         _ = detachAndSave(late)
     }

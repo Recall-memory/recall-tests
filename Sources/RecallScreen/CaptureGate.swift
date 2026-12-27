@@ -17,6 +17,7 @@ final class CaptureGate: @unchecked Sendable {
     let identity = UUID()
     private let listWindows: @Sendable () -> [OnScreenWindow]
     private let ownWindows: OwnWindows
+    private let leftOut: LeftOutWatch?
     private let now: @Sendable () -> ContinuousClock.Instant
     private let date: @Sendable () -> Date
     private var ownPlace: OwnPlace?
@@ -59,8 +60,10 @@ final class CaptureGate: @unchecked Sendable {
         listWindows: @escaping @Sendable () -> [OnScreenWindow] = OnScreenWindow.all,
         ownWindows: OwnWindows = .shared,
         now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
-        date: @escaping @Sendable () -> Date = { Date() }
+        date: @escaping @Sendable () -> Date = { Date() },
+        leftOut: LeftOutWatch? = nil
     ) {
+        self.leftOut = leftOut
         self.now = now
         self.date = date
         self.exclusions = exclusions
@@ -78,6 +81,8 @@ final class CaptureGate: @unchecked Sendable {
     var generation: Int { lock.withLock { resets } }
 
     var change: Int { lock.withLock { changes } }
+
+    var savesEveryWindow: Bool { lock.withLock { plan?.savesEveryWindow ?? false } }
 
     func filterApplied(
         _ plan: CaptureFilterPlan,
@@ -103,6 +108,13 @@ final class CaptureGate: @unchecked Sendable {
             isUpdating = false
             everLocalOnly.formUnion(plan.localOnlyBrowserWindows.keys)
         }
+    }
+
+    func holdsFront(_ front: OnScreenWindow?, on displayFrame: CGRect) -> Bool {
+        let displays = lock.withLock { Array(displayFrames.values) }
+        let middle = front.map { CGPoint(x: $0.frame.midX, y: $0.frame.midY) }
+        let isShown = middle.map { point in displays.contains { $0.contains(point) } } ?? false
+        return displayFrame.contains(isShown ? middle ?? .zero : .zero)
     }
 
     func frontWindow() -> OnScreenWindow? {
@@ -255,6 +267,15 @@ final class CaptureGate: @unchecked Sendable {
         case filterChanging
         case ownWindowUnchecked
         case unjudgedWindow
+
+        var refusal: String {
+            switch self {
+            case .allowed: "allowed again a moment later"
+            case .filterChanging: FrameDrop.filterChanging.rawValue
+            case .ownWindowUnchecked: FrameDrop.ownWindowUnchecked.rawValue
+            case .unjudgedWindow: FrameDrop.unjudgedWindow.rawValue
+            }
+        }
     }
 
     struct Admitted: Equatable, Sendable {
@@ -268,6 +289,7 @@ final class CaptureGate: @unchecked Sendable {
         var ownWindow: UUID?
         var ownWindowSeenAt: Date?
         var sight = Sight.something
+        var shownProcessIDs: Set<Int32> = []
     }
 
     enum Admission: Equatable, Sendable {
@@ -313,13 +335,19 @@ final class CaptureGate: @unchecked Sendable {
             }
             return isUpdating ? nil : plan.map { ($0, exclusions) }
         }
-        guard let (plan, exclusions) = snapshot else { return .filterChanging }
+        guard let (plan, exclusions) = snapshot else {
+            if let leftOut { _ = leftOut.note(listWindows()) }
+            return .filterChanging
+        }
         let windows = listWindows()
+        if leftOut != nil, windows.isEmpty { return .unjudgedWindow }
+        let shown = leftOut?.note(windows) ?? []
         let judged = judge(windows, plan: plan, exclusions: exclusions, onDisplayAt: displayFrame)
         guard case .allowed(var admitted) = judged else {
             if judged == .ownWindowUnchecked { noteRefusal(on: displayID) }
             return judged
         }
+        admitted.shownProcessIDs = shown
         noteOwnWindow(in: admitted, on: displayID)
         if admitted.ownWindow == nil {
             admitted.sight = sight(of: windows, on: displayID, at: displayFrame)
@@ -359,6 +387,8 @@ final class CaptureGate: @unchecked Sendable {
         }
         guard let (plan, exclusions, change, pending) = snapshot else { return nil }
         let windows = listWindows()
+        if leftOut != nil, windows.isEmpty { return nil }
+        let shown = leftOut?.note(windows) ?? []
         let judged = judge(windows, plan: plan, exclusions: exclusions, onDisplayAt: displayFrame)
         guard case .allowed(let admitted) = judged else { return nil }
         let front = FrontWindowJudge.frontWindow(
@@ -378,7 +408,8 @@ final class CaptureGate: @unchecked Sendable {
             requestedAt: requestedAt,
             ownWindow: admitted.ownWindow,
             sight: admitted.ownWindow == nil
-                ? sight(of: windows, on: displayID, at: displayFrame) : .something
+                ? sight(of: windows, on: displayID, at: displayFrame) : .something,
+            shownProcessIDs: shown
         )
     }
 
@@ -440,6 +471,10 @@ final class CaptureGate: @unchecked Sendable {
             guard plan.includedProcessIDs.contains(window.processID),
                 !plan.exceptedWindowIDs.contains(window.windowID)
             else { continue }
+            if plan.savesEveryWindow {
+                judged.append(window)
+                continue
+            }
             if window.isNormal, plan.unnamedBackgroundProcesses.contains(window.processID) {
                 return .unjudgedWindow
             }
@@ -467,7 +502,9 @@ final class CaptureGate: @unchecked Sendable {
         return .allowed(
             Admitted(
                 filter: FilterInEffect(plan),
-                visibility: localOnly.isEmpty ? .eligible : .localOnly(windowIDs: localOnly),
+                visibility: plan.savesEveryWindow
+                    ? .everyWindow
+                    : localOnly.isEmpty ? .eligible : .localOnly(windowIDs: localOnly),
                 windows: judged,
                 bundleIDs: plan.bundleIDs.filter { processes.contains($0.key) },
                 browserProcessIDs: plan.browserProcessIDs.intersection(processes),

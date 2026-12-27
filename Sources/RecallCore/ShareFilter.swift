@@ -48,6 +48,16 @@ public struct ShareFilter: Equatable, Codable, Sendable {
         }
     }
 
+    package func stillHolds(under current: ShareFilter) -> Bool {
+        var (old, new) = (self, current)
+        old.windowCopies = nil
+        new.windowCopies = nil
+        guard old == new else { return false }
+        guard !isEmpty, let copies = windowCopies else { return true }
+        guard let grown = current.windowCopies else { return false }
+        return copies.after == grown.after && copies.through <= grown.through
+    }
+
     public var hidesRecallItself: Bool {
         (bundleIDs + intervals.map(\.bundleID)).contains {
             $0.isEmpty || OwnApp.bundleID.hasPrefix($0.lowercased())

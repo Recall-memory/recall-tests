@@ -117,7 +117,12 @@ struct StatusCommand: ParsableCommand {
 
         let configured = try? ConfigFile.load(dataDirectory: directory).exclusions
         if let configured {
-            print(PrivateWindowsLine.text(configured: configured.recordsPrivateWindows))
+            print(
+                PrivateWindowsLine.text(
+                    in: directory,
+                    configured: configured.recordsPrivateWindows
+                )
+            )
         }
         for line in AppStatusLines.lines(
             in: directory,

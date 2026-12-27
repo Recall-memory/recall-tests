@@ -1,4 +1,5 @@
 import Foundation
+import RecallKit
 import Security
 
 struct PlainProblem: Equatable {
@@ -32,6 +33,13 @@ struct PlainProblem: Equatable {
                 what: "it couldn’t find your original history.",
                 help: (canRetry ? "Don’t choose Retry yet. First check" : "Check")
                     + " that your original recall.db is in Recall’s data folder."
+            )
+        }
+        if error.hasPrefix(ConfigFileError.lost) {
+            return PlainProblem(
+                what: "its settings file, config.json, is missing.",
+                help: "Choose Settings Missing… in the Recall menu before you put it back. It says "
+                    + "what to check first."
             )
         }
         if error.hasPrefix("Cannot use "), has("config.json") {
@@ -165,6 +173,6 @@ extension MenuState {
 
     private func isPlain(_ error: String) -> Bool {
         quitCleanupPending || databaseLost || initialPauseUnconfirmed
-            || error == Self.databaseChanged
+            || error == Self.databaseChanged || isSavingStopped
     }
 }

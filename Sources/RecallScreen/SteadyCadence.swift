@@ -124,6 +124,7 @@ struct SteadyCadence: Sendable {
             abandoned[request.token] = now
             inFlight = nil
             counts.failed[.lost, default: 0] += 1
+            LossDiary.shared.note(.failed, SteadyCounts.Failure.lost.rawValue, at: now)
         }
         if displayAsleep { return skip(.asleep) }
         switch status {
@@ -166,6 +167,7 @@ struct SteadyCadence: Sendable {
                 ? .slow : request.filter != filter ? .filterChanged : nil)
         if let outcome {
             counts.failed[outcome, default: 0] += 1
+            LossDiary.shared.note(.failed, outcome.rawValue, at: request.at)
             return false
         }
         if let lastStream, lastStream >= request.at {
@@ -194,6 +196,7 @@ struct SteadyCadence: Sendable {
 
     private mutating func skip(_ reason: SteadyCounts.Skip) -> Int? {
         counts.skipped[reason, default: 0] += 1
+        LossDiary.shared.note(.failed, reason.rawValue)
         return nil
     }
 

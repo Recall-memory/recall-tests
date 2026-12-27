@@ -152,7 +152,8 @@ final class OwnWindowScene {
 
     static func records(_ section: SettingsSection, more: Bool) -> Bool {
         switch section {
-        case .recording, .sound, .aiApps, .shortcuts, .storage, .general, .permissions, .developer:
+        case .recording, .sound, .aiApps, .theme, .shortcuts, .storage, .general, .permissions,
+            .developer:
             true
         case .diagnostics:
             more
@@ -173,8 +174,12 @@ final class OwnWindowScene {
             records(section, more: more),
             ![.recording, .sound].contains(section) || settings.meetings?.status.offer == nil
         else { return nil }
-        var lines = ["Settings", section.rawValue, section.purpose]
+        var lines = ["Settings", section.rawValue]
+        lines.append(section.purpose(savesEveryWindow: settings.state.videoShowsEveryWindow))
         if section == .recording {
+            if settings.state.recordsPrivateWindows != nil {
+                lines += RecordChoiceWords.lines(for: settings.state)
+            }
             lines.append(
                 "\(OwnWindowRecording.settingsTitle): \(settings.state.control.ownWindows.title)"
             )

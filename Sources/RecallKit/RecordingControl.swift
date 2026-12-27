@@ -24,7 +24,9 @@ public struct RecordingControl: Sendable {
     }
 
     private func recalled(_ data: Data?, from last: RecordingState?) throws -> RecordingState {
-        guard data != nil else { return last?.storable ?? .notSaved }
+        guard data != nil else {
+            return RecordChoiceFile.applied(to: last?.storable ?? .notSaved, in: dataDirectory)
+        }
         return try decode(data).filled(from: last)
     }
 
@@ -47,7 +49,10 @@ public struct RecordingControl: Sendable {
     private func decode(_ data: Data?) throws -> RecordingState {
         guard let data else { return .notSaved }
         do {
-            return try JSONDecoder().decode(RecordingState.self, from: data)
+            return RecordChoiceFile.applied(
+                to: try JSONDecoder().decode(RecordingState.self, from: data),
+                in: dataDirectory
+            )
         } catch {
             throw RecordingControlError(path: fileURL.path, reason: "\(error)")
         }
@@ -288,6 +293,7 @@ public struct RecordingControl: Sendable {
         let last = LastRecordingState.watch(fileURL)
         var lastStamp = fileStamp()
         var lastHoldChanges = holdChanges
+        var lastChoice = RecordChoiceFile.seen(in: dataDirectory)
         var unrepaired = needsRepair()
         let observation = RecordingObservation(timer: timer, last: last, initial: try? read())
         let latest = observation.latest
@@ -299,6 +305,7 @@ public struct RecordingControl: Sendable {
         timer.setEventHandler {
             let stamp = fileStamp()
             let holds = holdChanges
+            let choice = RecordChoiceFile.seen(in: dataDirectory)
             let previous = latest.withLock { value in
                 defer { value.retry = false }
                 return value
@@ -306,9 +313,11 @@ public struct RecordingControl: Sendable {
             guard
                 stamp == nil || stamp != lastStamp || previous.state == nil || previous.retry
                     || unrepaired || holdsUnsavedPause || holds != lastHoldChanges
+                    || choice != lastChoice
             else { return }
             lastStamp = stamp
             lastHoldChanges = holds
+            lastChoice = choice
             let now = try? read()
             afterRead()
             unrepaired = needsRepair()
@@ -342,14 +351,7 @@ public struct RecordingControl: Sendable {
         guard stat(fileURL.path, &info) == 0 else {
             return errno == ENOENT && controlIsMissing() ? .missing : nil
         }
-        return .present(
-            modified: info.st_mtimespec.tv_sec,
-            modifiedNanos: info.st_mtimespec.tv_nsec,
-            changed: info.st_ctimespec.tv_sec,
-            changedNanos: info.st_ctimespec.tv_nsec,
-            inode: info.st_ino,
-            size: info.st_size
-        )
+        return .of(info)
     }
 }
 
@@ -363,6 +365,17 @@ enum FileStamp: Equatable {
         inode: UInt64,
         size: Int64
     )
+
+    static func of(_ info: stat) -> FileStamp {
+        .present(
+            modified: info.st_mtimespec.tv_sec,
+            modifiedNanos: info.st_mtimespec.tv_nsec,
+            changed: info.st_ctimespec.tv_sec,
+            changedNanos: info.st_ctimespec.tv_nsec,
+            inode: info.st_ino,
+            size: info.st_size
+        )
+    }
 }
 
 public final class RecordingObservation: Sendable {

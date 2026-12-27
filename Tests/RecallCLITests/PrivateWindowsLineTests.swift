@@ -1,3 +1,4 @@
+import RecallKit
 import Testing
 
 @testable import RecallCLI
@@ -14,6 +15,23 @@ import Testing
     )
 }
 
+@Test func statusSaysWhatWasChosenInSettings() {
+    let place = "(chosen in Recall under Settings > Recording)"
+    func line(_ configured: Bool, _ choice: RecordChoice?, _ everyWindow: Bool) -> String {
+        PrivateWindowsLine.text(configured: configured, choice: choice, everyWindow: everyWindow)
+    }
+    #expect(
+        line(false, .everyWindow, true)
+            == "Private windows: in the video, their text left out \(place)"
+    )
+    #expect(line(true, .everyWindow, true) == "Private windows: recorded \(place)")
+    #expect(line(false, .privateWindowsLeftOut, false) == "Private windows: left out \(place)")
+    for choice in [RecordChoice.notChosen, .everyWindow, nil] {
+        #expect(line(false, choice, false) == PrivateWindowsLine.text(configured: false))
+    }
+    #expect(line(true, nil, false) == PrivateWindowsLine.text(configured: true))
+}
+
 @Test func statusSaysWhenTheRunningAppHasNotPickedUpTheSettingYet() {
     #expect(PrivateWindowsLine.mismatch(configured: true, running: true) == nil)
     #expect(PrivateWindowsLine.mismatch(configured: true, running: nil) == nil)
@@ -22,6 +40,6 @@ import Testing
         PrivateWindowsLine.mismatch(configured: true, running: false)
             == "Private windows: the running app still has them left out. "
             + "To apply config.json, look at the Recall menu. "
-            + "Unless it says Pause Not Saved, quit and reopen Recall."
+            + "Unless it says Pause Not Saved or Choice Not Saved, quit and reopen Recall."
     )
 }
