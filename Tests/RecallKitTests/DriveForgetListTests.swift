@@ -165,7 +165,9 @@ func deletingEveryCopyNeedsOneOfThisHistory(isOwn: Bool) async throws {
     #expect(drive.lastPathComponents == ["files", "other", "own", "files", "own"])
 }
 
-@Test(arguments: [Data("retry.enc\n".utf8) + Data([0xff]), Data("retry.enc\ntruncated".utf8)])
+@Test(arguments: [
+    Data(), Data("retry.enc\n".utf8) + Data([0xff]), Data("retry.enc\ntruncated".utf8),
+])
 func driveForgetReadFailurePreservesQueueAndStopsBackup(_ malformed: Data) async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: folder) }

@@ -26,7 +26,8 @@ struct StorageSnapshot: Equatable, Sendable {
         let capacity = try? directory.resourceValues(forKeys: [.volumeAvailableCapacityKey])
         return Self(
             database: database + DatabaseUpgrade.backupBytes(in: directory),
-            video: try mediaBytes(in: media, kind: .video),
+            video: try mediaBytes(in: media, kind: .video)
+                + CoverageRetention.bytes(in: MediaFolder(dataDirectory: directory)),
             audio: try mediaBytes(in: media, kind: .audio),
             available: capacity?.volumeAvailableCapacity.map(Int64.init)
         )

@@ -155,13 +155,13 @@ struct QuickSearchShortcutRow: View {
                 }
             }
             if let issue = shortcut.issue {
-                Text(issue).foregroundStyle(.secondary)
+                Text(issue).foregroundStyle(.quiet)
             }
             if shortcut.listening {
                 Text("Press your shortcut now. Esc cancels.")
             } else {
                 Text("Choose a letter, number or Space with Control, Option or Command.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
