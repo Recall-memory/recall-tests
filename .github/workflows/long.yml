@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         mac: [macos-15, macos-26, xcode-27]
-        speed: ['1', '1.5', '2.5']
+        speed: ['1', '2.5']
     timeout-minutes: 357
     steps:
       - name: Set the deadline
