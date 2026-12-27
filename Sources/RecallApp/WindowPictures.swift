@@ -110,6 +110,9 @@ enum WindowPictures {
                 panel.model?.timeline?.player.replay()
                 try await Task.sleep(for: .milliseconds(1_500))
                 panel.model?.timeline?.player.togglePlayback()
+                await wait("\(label) past picture") {
+                    panel.model?.timeline?.player.image != nil
+                }
                 try await shoot("replay-past")
                 panel.dismiss()
             }
@@ -171,7 +174,7 @@ enum WindowPictures {
                     updatedAt: start.addingTimeInterval(60)
                 )
             )
-            try await movie(context, start.addingTimeInterval(5))
+            try await movie(context, start.addingTimeInterval(0.1))
         }
         try context.database.transcripts.insert(
             TranscriptRecord(
