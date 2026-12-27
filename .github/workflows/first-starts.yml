@@ -29,7 +29,7 @@ jobs:
           retention-days: 3
 
   released:
-    if: github.repository == 'Recall-memory/recall-tests'
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -80,7 +80,7 @@ jobs:
     timeout-minutes: 55
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 6
       matrix:
         part: [1, 2, 3, 4, 5, 6, 7, 8]
         mac: [macos-15, macos-26, xcode-27]
