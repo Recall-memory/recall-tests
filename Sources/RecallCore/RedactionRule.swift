@@ -21,6 +21,20 @@ public struct RedactionRule: Sendable {
         return rule
     }
 
+    private(set) var labelCues: [LabelCue] = []
+
+    func requiringLabel(_ cues: LabelCue...) -> Self {
+        var rule = self
+        rule.labelCues = cues
+        return rule
+    }
+
+    func checkingEveryText() -> Self {
+        var rule = self
+        rule.labelCues = []
+        return rule
+    }
+
     public var mask: String { "[REDACTED:\(label)]" }
 
     public init(

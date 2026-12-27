@@ -225,9 +225,9 @@ public struct MCPServer: Sendable {
                 )
                 return historyAnswer(to: request, tools: current)
             } catch {
-                return .ready(
-                    .failure(id: id, code: -32_603, message: "Cannot read the sharing settings.")
-                )
+                let message =
+                    (error as? APIError)?.message ?? "Cannot read the sharing settings."
+                return .ready(.failure(id: id, code: -32_603, message: message))
             }
         }
     }

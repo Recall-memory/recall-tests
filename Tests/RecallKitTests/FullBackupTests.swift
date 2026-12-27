@@ -599,6 +599,35 @@ private final class BackedUpMac: @unchecked Sendable {
         #expect(try mac.backup().isDue(now: day.addingTimeInterval(61 * 60)))
     }
 
+    @Test func theSettingsFileBackMakesABackupDueThatClearsTheProblem() async throws {
+        let mac = try BackedUpMac()
+        let file = ConfigFile.url(in: mac.folder)
+        let settings = Data(#"{"excludedHosts": ["diary.example"]}"#.utf8)
+        try settings.write(to: file)
+        try SettingsFileMark.keep(in: mac.folder)
+        try await mac.backup().turnOn(code: mac.code, now: day)
+        _ = try await mac.backup().run(now: day)
+        let missing = day.addingTimeInterval(60)
+        let later = missing.addingTimeInterval(2 * 60 * 60)
+        #expect(try !mac.backup().isDue(now: later))
+        try FileManager.default.removeItem(at: file)
+        await #expect(throws: HistoryBackupError.settingsMissing) {
+            _ = try await mac.backup().run(now: missing)
+        }
+        #expect(try mac.state()?.problem?.contains("config.json, is missing") == true)
+        try Data("{".utf8).write(to: file)
+        #expect(try mac.backup().isDue(now: later))
+        await #expect(throws: HistoryBackupError.settingsUnreadable) {
+            _ = try await mac.backup().run(now: later)
+        }
+        try settings.write(to: file)
+        let last = later.addingTimeInterval(3 * 60 * 60)
+        #expect(try mac.backup().isDue(now: last))
+        _ = try await mac.backup().run(now: last)
+        #expect(try mac.state()?.problem == nil)
+        #expect(try !mac.backup().isDue(now: last.addingTimeInterval(60 * 60)))
+    }
+
     @Test func aBackupThatKeepsFailingWaitsLongerEachTime() async throws {
         let mac = try BackedUpMac()
         try await mac.backup().turnOn(code: mac.code, now: day)
@@ -852,6 +881,32 @@ private final class BackedUpMac: @unchecked Sendable {
         #expect(try mac.tableCount() == 0)
         #expect(mac.drive.names() == names)
         #expect(try mac.titles().count == 30)
+    }
+
+    @Test func aRestoreFinishedLaterCountsFromItsEnd() async throws {
+        let mac = try BackedUpMac(moments: 3)
+        try await mac.backup().turnOn(code: mac.code, now: day)
+        _ = try await mac.backup().run(now: day)
+        let new = mac.folder.appendingPathComponent("new", isDirectory: true)
+        let keys = TestKeys()
+        var stopping = mac.restore(into: new, keys: keys)
+        stopping.reached = { if $0 == .databasePlaced { throw CocoaError(.userCancelled) } }
+        await #expect(throws: CocoaError.self) { _ = try await stopping.run(code: mac.code) }
+        let long = Date(timeIntervalSince1970: 1_000_000_000)
+        func age() throws {
+            var source = try #require(RestoredBackup.load(in: new))
+            source.restoredAt = long
+            try source.save(in: new)
+        }
+        try age()
+        let before = Date()
+        _ = try await mac.restore(into: new, keys: keys).run(code: mac.code)
+        #expect(try #require(RestoredBackup.load(in: new)?.restoredAt) >= before)
+
+        try age()
+        let onlyKeys = try await mac.restore(into: new, keys: TestKeys()).run(code: mac.code)
+        #expect(onlyKeys.madeAt == nil)
+        #expect(RestoredBackup.load(in: new)?.restoredAt == long)
     }
 
     @Test func aFailedRestoreLeavesDriveAsItWas() async throws {

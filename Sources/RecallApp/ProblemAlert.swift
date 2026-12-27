@@ -49,6 +49,8 @@ enum ProblemAlert {
         switch error {
         case let error as UserSettingsError:
             return settingsAdvice(error.description)
+        case let error as ConfigFileError where error.isLost:
+            return LostSettings.advice
         case let error as ConfigFileError where error.isSettingsProblem:
             return settingsAdvice(error.reason)
         case is ConfigFileError, ConfigFile.BrowserAudio.Failure.unsafeFile:
@@ -92,7 +94,8 @@ enum ProblemAlert {
 
     nonisolated private static let tryAgain =
         "Try again. If it keeps happening, look at the Recall menu. "
-        + "Unless it says “Pause Not Saved”, quit Recall and open it again."
+        + "Unless it says “Pause Not Saved”, “Settings Missing…” or “Settings File Missing…”, quit "
+        + "Recall and open it again."
 
     nonisolated private static let outOfSpace =
         "This Mac is out of storage space. Free some up, then try again."
