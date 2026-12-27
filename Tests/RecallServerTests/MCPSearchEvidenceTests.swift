@@ -153,7 +153,7 @@ private func heads(_ text: String) -> [Substring] {
     defer { try? FileManager.default.removeItem(at: day.folder) }
     let text = try await day.evidence(["q": "jumped back"])
     #expect(text.hasPrefix("Evidence as of "))
-    #expect(text.contains(": 7 hits in 5 moments, best 3. Ranked by match, not confirmed."))
+    #expect(text.contains(": best 7 results, 5 moments, 3 shown. Ranked by match, not confirmed."))
     #expect(estimatedTokens(text) <= 500)
     #expect(text.contains(MCPSearchEvidence.ambiguous))
     #expect(text.contains(MCPSearchEvidence.caveats))
@@ -166,6 +166,25 @@ private func heads(_ text: String) -> [Substring] {
     }
 }
 
+@Test func evidenceCountsOnlyTheResultsItGotAndSaysWhenOneWasAskedFor() async throws {
+    let day = try Workday()
+    defer { try? FileManager.default.removeItem(at: day.folder) }
+    let bestOnly = "Only the best result was asked for."
+    let one = try await day.evidence(["q": "jumped back", "limit": .integer(1)])
+    #expect(one.contains(": best 1 result, 1 moment. Ranked by match, not confirmed."))
+    #expect(one.contains(bestOnly))
+    #expect(!one.contains(MCPSearchEvidence.ambiguous))
+    let two = try await day.evidence(["q": "jumped back", "limit": .integer(2)])
+    #expect(two.contains(": best 2 results, "))
+    #expect(!two.contains(bestOnly))
+    let all = try await day.evidence(["q": "jumped back"])
+    #expect(all.contains(MCPSearchEvidence.ambiguous))
+    #expect(!all.contains(bestOnly))
+    for text in [one, two, all] {
+        #expect(!text.contains(" hit") && estimatedTokens(text) <= 500)
+    }
+}
+
 @Test func evidenceNarrowsToOneMomentAndItsTimesRoundTrip() async throws {
     let day = try Workday()
     defer { try? FileManager.default.removeItem(at: day.folder) }
@@ -175,11 +194,11 @@ private func heads(_ text: String) -> [Substring] {
     ]
     let text = try await day.evidence(window)
     let expected = """
-        1 screen Browser | Atlas sprint board (board.example.test), 2 hits
+        1 screen Browser | Atlas sprint board (board.example.test), 2 results
          2025-03-04T10:12:40Z..2025-03-04T10:14:01Z, seen to 10:14:40Z
         """
     #expect(text.contains(expected))
-    #expect(text.contains(": 2 hits in 1 moment. Ranked"))
+    #expect(text.contains(": best 2 results, 1 moment. Ranked"))
     #expect(!text.contains(MCPSearchEvidence.ambiguous))
     #expect(text.split(separator: "\n").filter { $0.hasPrefix(" \"") }.count == 2)
 
@@ -195,7 +214,7 @@ private func heads(_ text: String) -> [Substring] {
     ])
     #expect(
         speech.contains(
-            "1 speech mic Me, 2 hits\n 2025-03-04T10:13:20Z..2025-03-04T10:13:51Z, heard to 10:13:56Z"
+            "1 speech mic Me, 2 results\n 2025-03-04T10:13:20Z..2025-03-04T10:13:51Z, heard to 10:13:56Z"
         )
     )
     #expect(speech.components(separatedBy: "When I let go").count == 2)
@@ -203,7 +222,7 @@ private func heads(_ text: String) -> [Substring] {
     let call = try await day.evidence([
         "q": "jumped back", "kind": "audio", "since": "2025-03-04T14:00:00Z",
     ])
-    #expect(call.contains("1 speech system audio, 1 hit"))
+    #expect(call.contains("1 speech system audio, 1 result"))
 }
 
 @Test func evidenceSeparatesNoMatchFromAGapAndFromAllHistory() async throws {
@@ -239,7 +258,7 @@ private func heads(_ text: String) -> [Substring] {
     let earlier = try await day.evidence([
         "q": "lunch window", "since": "2025-03-04T11:50:00Z", "until": "2025-03-04T12:55:00Z",
     ])
-    #expect(earlier.contains("screen Editor | lunch notes, 1 hit"))
+    #expect(earlier.contains("screen Editor | lunch notes, 1 result"))
     #expect(earlier.contains("seen to 12:40:00Z"))
     let anywhere = try await day.evidence(["q": "zebra"])
     #expect(anywhere.hasPrefix("No match in permitted history."))
@@ -398,7 +417,7 @@ private func heads(_ text: String) -> [Substring] {
     #expect(estimatedTokens(text) <= 500)
     #expect(estimatedTokens(text) <= MCPSearchEvidence.estimatedTokens(text))
     #expect(heads(text).count >= 1)
-    #expect(text.contains("40 hits in 40 moments, best \(heads(text).count). Ranked"))
+    #expect(text.contains("best 40 results, 40 moments, \(heads(text).count) shown. Ranked"))
 }
 
 @Test func evidenceRedactsSecretsThatMatchTheQuery() async throws {

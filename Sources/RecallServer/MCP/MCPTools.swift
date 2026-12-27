@@ -80,7 +80,8 @@ struct MCPTools: Sendable {
                     bounds,
                     answerLines: !evidence,
                     phrase: contiguous,
-                    groupsRepeatedSpeech: true
+                    groupsRepeatedSpeech: true,
+                    excerptLength: evidence ? PageExcerpt.evidence : PageExcerpt.standard
                 )
                 let preview = try parameters.wholeNumber("limit") == nil
                 if byDay {
@@ -290,7 +291,9 @@ struct MCPTools: Sendable {
         AskTool.definition,
         tool(
             "get_timeline",
-            "Screen text and speech newest first. If hasMore use until=nextUntil. " + savedInPart,
+            "Screen text and speech newest first. To page, send one fixed since from the first "
+                + "call, like 2026-11-28 14:05 (user's local time). While hasMore, add "
+                + "until=nextUntil. 2h or no since would move. " + savedInPart,
             properties: [
                 "since": text("2h, default 1h before until"),
                 "until": text("30m, default now"),

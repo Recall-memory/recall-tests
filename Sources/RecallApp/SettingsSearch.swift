@@ -47,6 +47,8 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
     case firstAnswer = "Check your first answer"
     case agentInstructions = "Instructions for your agent"
     case hiddenApps = "Add or remove a hidden app"
+    case theme = "Theme"
+    case followTheDay = "Follow the day"
     case quickSearch = "Quick Search shortcut"
     case otherShortcuts = "Other shortcuts"
     case timeMarker = "Context time marker"
@@ -93,6 +95,7 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .excludedApps, .excludedSites: .neverRecorded
         case .remoteMCP: .cloudApps
         case .hiddenApps: .hiddenApps
+        case .theme, .followTheDay: .theme
         case .quickSearch, .otherShortcuts, .timeMarker: .shortcuts
         case .storageSizes, .dataFolder, .googleDrive, .driveSignIn, .connectDrive, .fullBackup,
             .oldMacsBackup, .backUpNow, .restoreHistory, .privacyPolicy:
@@ -132,6 +135,10 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .firstAnswer: "test try help setup guide"
         case .agentInstructions: "help setup save guide"
         case .hiddenApps: "exclude hide block privacy private secret apps"
+        case .theme:
+            "color colors look appearance dark light mode wallpaper glass design background "
+                + WindowTheme.words
+        case .followTheDay: "theme color time sunrise night"
         case .quickSearch: "hotkey keyboard key keys option f"
         case .otherShortcuts: "hotkey keyboard key keys pause replay pin"
         case .timeMarker: "fn globe function key mark marking range"
@@ -254,13 +261,14 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
 }
 
 struct SettingsSearchField: View {
+    @Environment(\.glass) private var glass
     @Binding var query: String
     var focused: FocusState<Bool>.Binding
 
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(glass.quiet)
                 .accessibilityHidden(true)
             TextField("Search Settings", text: $query)
                 .textFieldStyle(.plain)
@@ -272,7 +280,7 @@ struct SettingsSearchField: View {
                     query = ""
                     focused.wrappedValue = true
                 } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(glass.quiet)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")
@@ -302,6 +310,7 @@ struct SettingsSearchField: View {
 }
 
 struct SettingsSearchResults: View {
+    @Environment(\.glass) private var glass
     let model: SettingsModel
 
     var body: some View {
@@ -309,7 +318,7 @@ struct SettingsSearchResults: View {
         Group {
             if matches.isEmpty {
                 Text("No settings match “\(model.query)”")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(glass.quiet)
                     .multilineTextAlignment(.center)
                     .padding(PanelMetrics.edge)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -326,6 +335,7 @@ struct SettingsSearchResults: View {
                         .padding(.horizontal, 10)
                         .padding(.top, PanelMetrics.tight)
                     }
+                    .modifier(ThemeRimSpace())
                     .onChange(of: model.matchIndex) {
                         guard matches.indices.contains(model.matchIndex) else { return }
                         reader.scrollTo(matches[model.matchIndex])
@@ -355,6 +365,7 @@ struct SettingsSearchResults: View {
 }
 
 private struct SettingsMatchRow: View {
+    @Environment(\.glass) private var glass
     let item: SettingsItem
     let selected: Bool
     let open: () -> Void
@@ -366,7 +377,9 @@ private struct SettingsMatchRow: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.title)
                         .foregroundStyle(
-                            selected ? Color(nsColor: .alternateSelectedControlTextColor) : .primary
+                            selected
+                                ? Color(nsColor: .alternateSelectedControlTextColor)
+                                : glass.map { GlassLook.color($0.text) } ?? .primary
                         )
                         .fixedSize(horizontal: false, vertical: true)
                     Text(item.section.rawValue)
@@ -374,7 +387,7 @@ private struct SettingsMatchRow: View {
                         .foregroundStyle(
                             selected
                                 ? Color(nsColor: .alternateSelectedControlTextColor).opacity(0.85)
-                                : .secondary
+                                : glass.map { GlassLook.color($0.smallText) } ?? .secondary
                         )
                 }
                 Spacer(minLength: 0)
@@ -401,8 +414,8 @@ extension View {
                 ZStack {
                     BringIntoView(mark: mark)
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(RecallPalette.selection.opacity(0.18))
-                        .strokeBorder(RecallPalette.accent, lineWidth: 1.5)
+                        .fill(ThemeFill(plain: 0.18))
+                        .strokeBorder(ThemeInk(role: .accent), lineWidth: 1.5)
                         .padding(.horizontal, -7)
                         .padding(.vertical, -5)
                 }

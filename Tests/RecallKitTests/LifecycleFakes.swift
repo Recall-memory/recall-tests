@@ -30,7 +30,11 @@ actor LifecycleSource: CaptureSource {
         events.append(state.isStopped ? "stopped" : "recording")
     }
 
-    func statusLine() async -> String { "fine" }
+    private var line = "fine"
+
+    func say(_ line: String) { self.line = line }
+
+    func statusLine() async -> String { line }
 
     func holdNextStop() { hold("stop") }
 
