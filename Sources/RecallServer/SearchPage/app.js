@@ -169,7 +169,7 @@ async function showStartingPoints() {
     status.textContent = PAUSED;
   } else if (activity.status === "fulfilled" && activity.value.windows.length === 0
     && queries.length === 0) {
-    status.textContent = "Nothing saved in the last 2 hours. Search to look further back.";
+    status.textContent = "No windows were saved in the last 2 hours. Search to find speech or anything older.";
   }
 }
 

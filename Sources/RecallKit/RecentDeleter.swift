@@ -65,16 +65,28 @@ public struct RecentDeleter: Sendable {
     @discardableResult
     public func delete(from start: Date, to end: Date) throws -> DeletionReport {
         var report = DeletionReport(records: DeletedRecords())
-        report.records = try database.deleteRecords(
-            from: start,
-            to: end,
-            discardPendingIn: mediaFolder,
-            beforeScrub: {
-                removeFiles(of: $0, into: &report)
-                deleteEarlier(from: start, to: end, into: &report)
-            },
-            readingPendingWith: mediaFiles.map { files in { try files.store() } }
-        )
+        do {
+            report.records = try database.deleteRecords(
+                from: start,
+                to: end,
+                discardPendingIn: mediaFolder,
+                beforeScrub: {
+                    removeFiles(of: $0, into: &report)
+                    deleteEarlier(from: start, to: end, into: &report)
+                },
+                readingPendingWith: mediaFiles.map { files in { try files.store() } }
+            )
+        } catch {
+            if RecallDatabase.isCorrupt(error) || database.isBroken {
+                PendingMediaRows.discardEach(
+                    in: mediaFolder,
+                    from: start,
+                    to: end,
+                    readingWith: mediaFiles.map { files in { try files.store() } }
+                )
+            }
+            throw error
+        }
         checkBackups(from: start, into: &report)
         return report
     }

@@ -8,8 +8,33 @@ enum TimelineLocalScreen {
 
     static func hidden(in context: CaptureContext) throws -> ShareFilter {
         let folder = context.dataDirectory
-        return try ConfigFile.claudeFilter(in: folder)
+        return try ConfigFile.savedFilter(in: folder)
             ?? RecallConfig(dataDirectory: folder).claudeHidden
+    }
+
+    @MainActor
+    static func notesAccess(to context: CaptureContext, reopening: Bool)
+        -> (@MainActor () -> Bool)?
+    {
+        var original: ShareFilter?
+        var wasLost = false
+        do {
+            original = try hidden(in: context)
+        } catch {
+            guard reopening, (error as? ConfigFileError)?.isLost == true else { return nil }
+            wasLost = true
+        }
+        return {
+            do {
+                let current = try hidden(in: context)
+                wasLost = false
+                if original == nil { original = current }
+                return current == original
+            } catch {
+                if (error as? ConfigFileError)?.isLost == true { wasLost = true }
+                return wasLost
+            }
+        }
     }
 
     static func spans(of evidence: TimelineEvidence, window: RecentReplayWindow?)

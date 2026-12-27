@@ -206,6 +206,21 @@ func driveRefusalsBecomeClearErrors(status: Int, body: String, expected: DriveEr
     #expect(!queries[0].contains("pageToken") && queries[1].contains("pageToken=p2"))
 }
 
+@Test func aFileNamedOnTwoPagesIsListedOnce() async throws {
+    let drive = FakeDrive([
+        .init(
+            status: 200,
+            body: #"{"files":[{"id":"a","name":"1"},{"id":"b","name":"2"},{"id":"","name":"3"}],"#
+                + #""nextPageToken":"p2"}"#
+        ),
+        .init(
+            status: 200,
+            body: #"{"files":[{"id":"b","name":"2"},{"id":"c","name":"2"},{"id":"","name":"4"}]}"#
+        ),
+    ])
+    #expect(try await client(drive).list().map(\.id) == ["a", "b", "", "c", ""])
+}
+
 @Test(arguments: ["", " ", "\n\t", " bad", "bad/id", "\u{0}", ".", ".."])
 func deletingAnInvalidIDNeverSendsARequest(id: String) async {
     let drive = FakeDrive([.init(status: 404)])
