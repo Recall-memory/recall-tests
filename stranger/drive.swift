@@ -159,7 +159,7 @@ func buttons(_ pid: pid_t, _ yes: (String) -> Bool) -> [AXUIElement] {
     collect(windows(pid)) { role($0) == "AXButton" && words($0).contains(where: yes) }
 }
 func tree(_ pid: pid_t, _ name: String) {
-    say("TREE \(name): " + collect(windows(pid)) { !words($0).isEmpty }.prefix(70).map { "\(role($0).dropFirst(2)):\(words($0)[0].prefix(50))" }.joined(separator: " | "))
+    say("TREE \(name): " + collect(windows(pid)) { !words($0).isEmpty }.prefix(70).compactMap { e in words(e).first.map { "\(role(e).dropFirst(2)):\($0.prefix(50))" } }.joined(separator: " | "))
 }
 
 let settingsApp = "com.apple.systempreferences"
