@@ -45,12 +45,31 @@ extension RedactionRule {
         return "(?:" + spelledWords.joined(separator: "|") + ")"
     }
 
+    private static let quotedAssignment =
+        #""(?=[^\r\n])[^\r\n]*?(?:(?<!\\)(?:\\\\)*+"|(?=[\r\n]|\z))"#
+        + #"|'(?=[^\r\n])[^\r\n]*?(?:(?<!\\)(?:\\\\)*+'|(?=[\r\n]|\z))"#
+
+    private static let assignmentPrefix =
+        #"\b"# + passwordName + #"["']?[\t\p{Zs}\p{Cf}]{0,40}"# + assignmentSign
+        + #"[\t\p{Zs}\p{Cf}]{0,40}"#
+
+    private static let nestedOpening =
+        assignmentPrefix
+        + #"(?:"(?=(?>[^\r\n]*?(?=(?<!\\)(?:\\\\)*+"|[,;](?!\S)))[,;](?!\S))"#
+        + #"|'(?=(?>[^\r\n]*?(?=(?<!\\)(?:\\\\)*+'|[,;](?!\S)))[,;](?!\S)))"#
+
+    private static let fieldEnd = #"(?=[,;](?!\S)|[\r\n]|\z)"#
+
+    private static let nextNameInCode = #"(?=[,;&)}]["']?[A-Za-z_$][A-Za-z0-9_$.-]{0,40}["']?[=:(])"#
+
+    private static let unquotedAssignment =
+        #"(?=[^\s"',;\[])(?:[^\r\n]{0,63}?(?:"# + fieldEnd + "|" + nestedOpening + ")"
+        + #"|[^\r\n]{64}\S*?(?:(?=\s)|"# + fieldEnd + "|" + nextNameInCode + "|" + nestedOpening + "))"
+
     public static let passwordAssignment = RedactionRule(
         name: "Password assignment",
         label: "password",
-        regex: #"\b"# + passwordName + #"["']?[\t\p{Zs}\p{Cf}]{0,40}"# + assignmentSign
-            + #"[\t\p{Zs}\p{Cf}]{0,40}"#
-            + #"("# + quotedPassword + #"|[^\s"',;\[](?:[^\r\n,;]|[,;](?=\S)){0,63}"#
+        regex: assignmentPrefix + "(" + quotedAssignment + "|" + unquotedAssignment
             + "|" + strongValueOnTheNextLine + ")",
         caseInsensitive: true,
         secretGroup: 1,
@@ -110,6 +129,12 @@ extension RedactionRule {
         caseInsensitive: true,
         secretGroup: 1,
         isSecret: { SecretChecks.digitCount($0) >= 3 }
+    ).requiringLabel(
+        LabelCue("pin"),
+        LabelCue("security", "code"),
+        LabelCue("cvv"),
+        LabelCue("cvc"),
+        LabelCue("csc")
     )
 
     public static let cardNumberSentence = RedactionRule(
@@ -119,7 +144,7 @@ extension RedactionRule {
         caseInsensitive: true,
         secretGroup: 1,
         isSecret: { SecretChecks.digitCount($0) >= 3 }
-    )
+    ).requiringLabel(LabelCue("card", "number"))
 
     public static let passwordFlag = RedactionRule(
         name: "Password command-line flag",

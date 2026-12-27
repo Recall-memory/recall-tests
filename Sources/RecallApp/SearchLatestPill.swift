@@ -17,7 +17,7 @@ struct SearchListHeader: View {
             }
         }
         .font(.system(size: 12, weight: .semibold))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(.quiet)
         .overlay(alignment: .trailing) {
             if let offer {
                 SearchLatestPill(offer: offer, busy: busy, action: action)
@@ -77,7 +77,7 @@ struct SearchLatestPill: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 11)
             .frame(height: Self.height)
-            .background(RecallPalette.button, in: Capsule())
+            .background(ThemeButton(), in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
