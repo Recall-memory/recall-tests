@@ -1,7 +1,9 @@
 {
-  "app": "c57be40cbdab409ad8bdf4eb1b393b997139aabf",
+  "app": "bc7454f497e5b6d1c4c9a0acd0d7b5323e6dab68",
   "parts": [
-    "use"
+    "use",
+    "storage",
+    "opens"
   ],
   "macs": 5,
   "built": "",

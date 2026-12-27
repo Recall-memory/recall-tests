@@ -22,7 +22,7 @@ fi
 mkdir -p "$work/models"
 git clone -q --no-checkout "$(git -C "$here" rev-parse --show-toplevel)" "$work/app" || finish 20
 cd "$work/app" || finish 20
-git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q https://github.com/Harsha0912/recall.git "$commit" || finish 21
+git cat-file -e "$commit^{commit}" 2>/dev/null || git fetch -q https://github.com/Recall-memory/recall-tests.git "$commit" || finish 21
 git -c advice.detachedHead=false checkout -q --detach "$commit" || finish 21
 echo "APP $(git rev-parse HEAD) TOOLS $(git -C "$here" rev-parse HEAD)"
 build() {
