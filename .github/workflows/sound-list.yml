@@ -1,0 +1,24 @@
+name: Sound list
+
+on:
+  push:
+    branches: [test/sound-list]
+
+permissions:
+  contents: read
+
+jobs:
+  count:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15, macos-26]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 6
+    env:
+      RECALL_CLOUD_JOB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sh Tests/SoundList/run.sh "$RUNNER_TEMP/sound-list"
