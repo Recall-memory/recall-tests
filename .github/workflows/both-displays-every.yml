@@ -1,0 +1,62 @@
+name: Both displays, every window
+
+on:
+  push:
+    branches: [test/both-displays-every]
+
+concurrency:
+  group: both-displays-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  both-displays-every:
+    runs-on: macos-26
+    timeout-minutes: 55
+    env:
+      APP_COMMIT: cea044fd280720a3278322b077aced658f5b3e98
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: zip
+          run-id: 52141886736
+          github-token: ${{ github.token }}
+      - name: Build the reader from the same code
+        timeout-minutes: 35
+        run: |
+          git diff --exit-code "$APP_COMMIT" HEAD -- Sources Package.swift Package.resolved
+          git worktree add -q --detach "$RUNNER_TEMP/src" "$APP_COMMIT"
+          cp Tests/BothDisplays/Kept.swift "$RUNNER_TEMP/src/Sources/RecallCLI/KeptPicturesCommand.swift"
+          cd "$RUNNER_TEMP/src"
+          /usr/bin/python3 -I - <<'P'
+          def once(path, old, new):
+              text = open(path).read()
+              assert text.count(old) == 1, path
+              open(path, "w").write(text.replace(old, new))
+          line = "    public func readKey(named name: KeyName) throws -> Data? {\n"
+          once("Sources/RecallKeychain/KeychainKeyStore.swift", line, line + '        if service.hasPrefix("crashtest.") {\n            return Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &+ name.rawValue.count) })\n        }\n')
+          once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, KeptPicturesCommand.self]")
+          P
+          swift build --product recall
+      - name: Two displays from the start, every window saved
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          export KEPT_READER="$RUNNER_TEMP/src/.build/debug/recall"
+          caffeinate -d -i /usr/bin/python3 -B Tests/BothDisplays/run.py zip/Recall-test-only.zip every 2>&1 | tee "$RUNNER_TEMP/every.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: both-displays-every
+          path: |
+            ${{ runner.temp }}/every.txt
+            ${{ runner.temp }}/kept
+          retention-days: 7
