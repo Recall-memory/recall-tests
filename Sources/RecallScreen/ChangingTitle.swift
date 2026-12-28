@@ -1,14 +1,25 @@
 import Foundation
 
 enum ChangingTitle {
+    private static let terminals: Set<String> = [
+        "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty",
+        "net.kovidgoyal.kitty", "com.github.wez.wezterm", "org.alacritty",
+        "dev.warp.Warp-Stable", "co.zeit.hyper", "org.tabby", "com.raphaelamorim.rio",
+    ]
+
+    static func isTerminal(_ bundleID: String?) -> Bool {
+        bundleID.map(terminals.contains) ?? false
+    }
+
     static func onlySpinsOrCounts(
         _ title: String,
         since checked: String,
+        inTerminal: Bool,
         privateWords: [String] = []
     ) -> Bool {
         if title == checked { return true }
         if isSame(title, checked, withoutSigns: false) { return true }
-        return isSame(title, checked, withoutSigns: true)
+        return inTerminal && isSame(title, checked, withoutSigns: true)
             && !mayTurnPrivate(title, words: privateWords)
     }
 

@@ -8,6 +8,7 @@ import Testing
 private let display = CGRect(x: 0, y: 0, width: 1_000, height: 800)
 private let place = CGRect(x: 100, y: 100, width: 600, height: 500)
 private let terminal: Int32 = 10
+private let terminalID = "com.apple.Terminal"
 private let frames = Array("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
 
 private final class Terminal: @unchecked Sendable {
@@ -26,12 +27,13 @@ private final class Terminal: @unchecked Sendable {
     func pass(_ duration: Duration) { lock.withLock { instant += duration } }
 }
 
-private func plan(clearing title: String?) -> CaptureFilterPlan {
+private func plan(clearing title: String?, app: String = terminalID) -> CaptureFilterPlan {
     var plan = CaptureFilterPlan(
         includedProcessIDs: [terminal],
         exceptedWindowIDs: title == nil ? [400] : []
     )
     plan.titleCheckedProcessIDs = [terminal]
+    plan.bundleIDs = [terminal: app]
     plan.clearedWindows = title.map { [400: $0] } ?? [:]
     return plan
 }
@@ -53,7 +55,7 @@ private func arrive(on flow: FrameFlow, _ screen: Terminal) {
     _ = flow.arrived(frame, onDisplayAt: display)
 }
 
-private func isKept(_ frame: ScreenFrame, _ screen: Terminal) -> Bool {
+private func isKept(_ frame: ScreenFrame, _ screen: Terminal, app: String) -> Bool {
     FrontWindowJudge.verdict(
         windows: screen.windows,
         ownProcessID: 1,
@@ -63,7 +65,7 @@ private func isKept(_ frame: ScreenFrame, _ screen: Terminal) -> Bool {
         app: {
             FrontApp(
                 processID: $0,
-                bundleID: "com.example.terminal",
+                bundleID: app,
                 name: "Terminal",
                 isBrowser: false
             )
@@ -73,11 +75,14 @@ private func isKept(_ frame: ScreenFrame, _ screen: Terminal) -> Bool {
     ) == .eligible
 }
 
-private func picturesKept(titles: (Int) -> String) async -> Int {
+private func picturesKept(
+    app: String = terminalID,
+    titles: (Int) -> String
+) async -> Int {
     let screen = Terminal()
     screen.show(titles(0))
     let flow = makeFlow(screen)
-    await flow.started(plan: plan(clearing: titles(0)), displays: [1])
+    await flow.started(plan: plan(clearing: titles(0), app: app), displays: [1])
     var kept = 0
     for step in 1...300 {
         screen.pass(.milliseconds(100))
@@ -85,14 +90,14 @@ private func picturesKept(titles: (Int) -> String) async -> Int {
         if step % 10 == 5 { arrive(on: flow, screen) }
         guard step % 20 == 0 else { continue }
         let began = screen.now
-        let checked = plan(clearing: titles(step))
+        let checked = plan(clearing: titles(step), app: app)
         screen.pass(.milliseconds(50))
         screen.show(titles(step + 1))
         let released = await flow.surveyed(startedAt: began, plan: checked, displays: [1]) { _ in
             true
         }
         .released
-        kept += released.filter { isKept($0, screen) }.count
+        kept += released.filter { isKept($0, screen, app: app) }.count
     }
     return kept
 }
@@ -120,14 +125,14 @@ private func picturesKept(titles: (Int) -> String) async -> Int {
         ("a _ b", "a b"),
     ]
     for (title, checked) in same {
-        #expect(ChangingTitle.onlySpinsOrCounts(title, since: checked))
-        #expect(ChangingTitle.onlySpinsOrCounts(checked, since: title))
+        #expect(ChangingTitle.onlySpinsOrCounts(title, since: checked, inTerminal: true))
+        #expect(ChangingTitle.onlySpinsOrCounts(checked, since: title, inTerminal: true))
     }
     for (title, checked) in different {
-        #expect(!ChangingTitle.onlySpinsOrCounts(title, since: checked))
-        #expect(!ChangingTitle.onlySpinsOrCounts(checked, since: title))
+        #expect(!ChangingTitle.onlySpinsOrCounts(title, since: checked, inTerminal: true))
+        #expect(!ChangingTitle.onlySpinsOrCounts(checked, since: title, inTerminal: true))
     }
-    #expect(ChangingTitle.onlySpinsOrCounts("⠋", since: "⠋"))
+    #expect(ChangingTitle.onlySpinsOrCounts("⠋", since: "⠋", inTerminal: true))
 }
 
 @Test func aFastSpinnerOrACountdownCostsNoPictures() async {
@@ -144,6 +149,46 @@ private func picturesKept(titles: (Int) -> String) async -> Int {
             "[ \($0 / 10 % 2 == 0 ? "!" : ".") ] Action Required | Fix login bug | app"
         } == 30
     )
+}
+
+@Test func newSignsCountOnlyInTerminals() async {
+    let editor = "com.example.editor"
+    let lines = Array("|/-\\")
+    #expect(await picturesKept(app: editor) { "\(lines[$0 % lines.count]) build" } == 0)
+    #expect(
+        await picturesKept(app: editor) {
+            "Thinking" + String(repeating: ".", count: $0 % 4)
+        } == 0
+    )
+    #expect(await picturesKept(app: editor) { "\(frames[$0 % frames.count]) build" } == 30)
+    #expect(await picturesKept(app: editor) { "Tea in \((1_000 - $0) / 10)" } == 30)
+
+    let shown = OnScreenWindow(windowID: 400, processID: terminal, title: "| a", frame: place)
+    var now = shown
+    now.title = "/ a"
+    func isStill(before: Set<Int32>, after: Set<Int32>) -> Bool {
+        FrontWindowStamp(shown, ordinary: [terminal], terminals: before)
+            .isStill(FrontWindowStamp(now, ordinary: [terminal], terminals: after))
+    }
+    #expect(isStill(before: [terminal], after: [terminal]))
+    #expect(!isStill(before: [terminal], after: []))
+    #expect(!isStill(before: [], after: [terminal]))
+}
+
+@Test func aTerminalInFrontOnAnotherScreenIsStillATerminal() async {
+    let screen = Terminal()
+    let otherDisplay = CGRect(x: 2_000, y: 0, width: 1_000, height: 800)
+    for (app, isTerminal) in [(terminalID, true), ("com.example.editor", false)] {
+        let flow = makeFlow(screen)
+        await flow.started(plan: plan(clearing: "codex", app: app), displays: [1, 2])
+        screen.pass(.seconds(6))
+        let ticket = flow.gate.ticket(
+            onDisplay: 2,
+            at: otherDisplay,
+            requestedAt: screen.now
+        )
+        #expect(ticket?.front.isTerminal == isTerminal)
+    }
 }
 
 private let signsThatHide = [
@@ -168,7 +213,7 @@ func aSignThatMakesATitlePrivateNeverGetsIn(
     _ hidden: String,
     _ exclusions: ExclusionList
 ) async {
-    #expect(ChangingTitle.onlySpinsOrCounts(hidden, since: open))
+    #expect(ChangingTitle.onlySpinsOrCounts(hidden, since: open, inTerminal: true))
     #expect(!exclusions.isPrivateWindow(title: open))
     let screen = Terminal()
     screen.show(open)
@@ -205,7 +250,7 @@ func aTitleOneSignAwayFromAPrivateWordNeedsANewCheck(
 ) async {
     let hiding = ExclusionList(bundleIDs: [], hosts: [], privateWindowMarkers: [word])
     #expect(!hiding.isPrivateWindow(title: checked) && !hiding.isPrivateWindow(title: now))
-    #expect(ChangingTitle.onlySpinsOrCounts(now, since: checked))
+    #expect(ChangingTitle.onlySpinsOrCounts(now, since: checked, inTerminal: true))
     for (exclusions, held) in [(hiding, 0), (ExclusionList.defaults, 1)] {
         let screen = Terminal()
         screen.show(checked)
@@ -232,13 +277,17 @@ func aTitleOneSignAwayFromAPrivateWordNeedsANewCheck(
             app: {
                 FrontApp(
                     processID: $0,
-                    bundleID: "com.example.terminal",
+                    bundleID: terminalID,
                     name: "Terminal",
                     isBrowser: false
                 )
             },
             read: { _, _ in FrontWindowRead(title: read, page: nil) },
-            arrived: FrontWindowStamp(shown, ordinary: [terminal])
+            arrived: FrontWindowStamp(
+                shown,
+                ordinary: [terminal],
+                terminals: [terminal]
+            )
         )
     }
     let hidden = FrontWindowBlock(reason: .privateWindow, app: "Terminal")

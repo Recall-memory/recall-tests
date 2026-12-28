@@ -38,7 +38,11 @@ public struct FillTicket: Equatable, Sendable {
             var renamed = before
             renamed.title = now.title
             return renamed == now && admitted.ordinaryProcessIDs.contains(now.processID)
-                && ChangingTitle.onlySpinsOrCounts(now.title, since: before.title)
+                && ChangingTitle.onlySpinsOrCounts(
+                    now.title,
+                    since: before.title,
+                    inTerminal: admitted.terminalProcessIDs.contains(now.processID)
+                )
         }
     }
 }
