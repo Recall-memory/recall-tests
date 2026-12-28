@@ -1909,6 +1909,47 @@ struct AskToolTests {
         #expect(long.results.first?["inAskedTime"] == .bool(true))
     }
 
+    @Test func theLastThingISawNeverTellsOfAHiddenOne() async throws {
+        let question = "What was the last thing I saw?"
+        let hours = [utc("2026-12-19T00:00:00Z"), utc("2026-12-21T17:30:00Z")]
+            .map(\.timeIntervalSinceReferenceDate)
+        let interval =
+            #"{"bundleID":"example.vault","start":\#(hours[0]),"end":\#(hours[1])}"#
+        for rule in [
+            #"{"claudeHiddenBundleIDs":["example.vault"]}"#,
+            #"{"aiHiddenIntervals":[\#(interval)]}"#,
+        ] {
+            let days = [try AskDay(), try AskDay()]
+            defer { days.forEach { $0.remove() } }
+            for day in days { try day.screen("2026-12-21T15:00:00Z", "Museum map.") }
+            for time in ["2026-12-19T15:00:00Z", "2026-12-21T17:00:00Z"] {
+                try days[0].screen(
+                    time,
+                    "Secret balance of \(time).",
+                    app: "Vault",
+                    bundle: "example.vault",
+                    title: "Vault"
+                )
+            }
+            #expect(try await days[0].ask(question).times.count == 3)
+            let folder = days[0].folder
+            let meanwhile = try await days[0].direct(question) {
+                try AskDay.write(rule, in: folder)
+            }
+            try days[1].configure(rule)
+            let hidden = try await days[0].ask(question)
+            let clean = try await days[1].ask(question)
+            #expect(hidden.times == ["2026-12-21T15:00:00Z"], "\(rule)")
+            #expect(hidden.text == clean.text, "\(rule)")
+            #expect(meanwhile.times == hidden.times && meanwhile.next == hidden.next, "\(rule)")
+            let since = hidden.next.first?["arguments"]?.objectValue?["since"]
+            #expect(since == "2026-12-21T14:59:00Z", "\(rule)")
+            for reply in [meanwhile, hidden] {
+                #expect(!reply.text.contains("Vault") && !reply.text.contains("balance"))
+            }
+        }
+    }
+
     @Test func anEverydayVerbNeverBringsRecordsFromAnotherDay() async throws {
         let day = try AskDay()
         defer { day.remove() }

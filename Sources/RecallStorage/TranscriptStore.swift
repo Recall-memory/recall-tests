@@ -91,24 +91,102 @@ public final class TranscriptStore: @unchecked Sendable {
         from start: Date,
         to end: Date,
         micOnly: Bool,
-        limit: Int
+        limit: Int,
+        rowsAtATime: Int = 5_000,
+        betweenReads: () throws -> Void = { usleep(500) }
     ) throws -> [TranscriptRecord] {
-        try segments(
-            in: "\(TimeRange.overlapsSQL) AND started_at >= ?1 - \(MomentStore.latestReach)",
-            start: start,
-            end: end,
-            speaker: nil,
-            limit: limit,
-            newestFirst: true,
-            withTextOnly: true,
-            micOnly: micOnly
-        )
+        let earliest = start.addingTimeInterval(-MomentStore.latestReach)
+        var found: [TranscriptRecord] = []
+        var upper = end
+        while found.count < limit, upper > earliest {
+            if upper < end {
+                try Task.checkCancellation()
+                try betweenReads()
+            }
+            let lower = try boundary(
+                ofRows: rowsAtATime,
+                in: "started_at >= ?1 AND started_at < ?2",
+                order: "started_at DESC",
+                from: earliest,
+                to: upper,
+                otherwise: earliest
+            )
+            found += try segments(
+                in: TimeRange.overlapsSQL,
+                start: start,
+                end: upper,
+                beganFrom: lower,
+                speaker: nil,
+                limit: limit - found.count,
+                newestFirst: true,
+                withTextOnly: true,
+                micOnly: micOnly
+            )
+            upper = lower
+        }
+        return found
+    }
+
+    package func firstSegments(
+        from start: Date,
+        to end: Date,
+        micOnly: Bool,
+        limit: Int,
+        rowsAtATime: Int = 5_000,
+        betweenReads: () throws -> Void = { usleep(500) }
+    ) throws -> [TranscriptRecord] {
+        var found: [TranscriptRecord] = []
+        var lower = start
+        while found.count < limit, lower < end {
+            if lower > start {
+                try Task.checkCancellation()
+                try betweenReads()
+            }
+            let upper = try boundary(
+                ofRows: rowsAtATime,
+                in: "started_at > ?1 AND started_at < ?2",
+                order: "started_at",
+                from: lower,
+                to: end,
+                otherwise: end
+            )
+            found += try segments(
+                startedFrom: lower,
+                to: upper,
+                speaker: nil,
+                limit: limit - found.count,
+                withTextOnly: true,
+                micOnly: micOnly
+            )
+            lower = upper
+        }
+        return found
+    }
+
+    private func boundary(
+        ofRows count: Int,
+        in range: String,
+        order: String,
+        from start: Date,
+        to end: Date,
+        otherwise edge: Date
+    ) throws -> Date {
+        try database.locked {
+            let statement = try database.prepare(
+                "SELECT started_at FROM transcript_segments WHERE \(range) "
+                    + "ORDER BY \(order) LIMIT 1 OFFSET ?3"
+            )
+            try TimeRange.bind(start, end, to: statement)
+            try statement.bind(max(count, 1) - 1, at: 3)
+            return try statement.step() ? statement.date(at: 0) : edge
+        }
     }
 
     private func segments(
         in range: String,
         start: Date,
         end: Date,
+        beganFrom earliest: Date? = nil,
         speaker: String?,
         limit: Int?,
         newestFirst: Bool,
@@ -120,6 +198,7 @@ public final class TranscriptStore: @unchecked Sendable {
             let statement = try database.prepare(
                 "SELECT \(Self.columns) FROM transcript_segments "
                     + "WHERE \(range) "
+                    + (earliest == nil ? "" : "AND started_at >= ?6 ")
                     + "AND (?3 IS NULL OR speaker = ?3 COLLATE NOCASE) "
                     + "AND (?5 = 0 OR text != '') "
                     + (micOnly ? "AND stream = 'mic' " : "")
@@ -129,6 +208,7 @@ public final class TranscriptStore: @unchecked Sendable {
             try statement.bind(speaker, at: 3)
             try statement.bind(limit ?? -1, at: 4)
             try statement.bind(withTextOnly ? 1 : 0, at: 5)
+            if let earliest { try statement.bind(earliest, at: 6) }
             var records: [TranscriptRecord] = []
             while try statement.step() {
                 records.append(try Self.record(from: statement))
