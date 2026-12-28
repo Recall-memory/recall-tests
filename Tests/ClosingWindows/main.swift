@@ -709,6 +709,7 @@ final class Test {
         var program: Program?
         for index in 0..<times {
             let tint = Tint.allCases[index % 2]
+            let beforeStart = hostTime()
             if program == nil {
                 let made = try Program(["show"])
                 programs.append(made)
@@ -747,7 +748,12 @@ final class Test {
                 try await Task.sleep(for: .milliseconds(1_300))
                 continue
             }
-            var trial = Trial(area: area, asked: asked, ending: ending, went: went)
+            var trial = Trial(
+                area: area,
+                asked: kind == "quit" ? beforeStart : asked,
+                ending: ending,
+                went: went
+            )
             try await Task.sleep(for: .milliseconds(1_300))
             trial.until = hostTime()
             trial.stays = listed([.optionAll]).filter { ids.contains($0.id) }.count
