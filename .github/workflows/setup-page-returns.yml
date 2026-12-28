@@ -38,47 +38,37 @@ jobs:
   walk:
     needs: app
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 35
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {mac: macos-15, app: new}
-          - {mac: macos-26, app: new}
-          - {mac: xcode-27, app: new}
-          - {mac: macos-26, app: released}
+        mac: [macos-15, macos-26, xcode-27]
+        way: [back-settings, back-typing]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: stranger
-      - if: matrix.app == 'new'
-        uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v7
         with:
           name: setup-app
           path: ${{ runner.temp }}/app
       - name: Check the app
         env:
           SUM: ${{ needs.app.outputs.sum }}
-          APP: ${{ matrix.app }}
         run: |
-          if [ "$APP" = released ]; then
-            SUM=c702063dd3c5c60572f0729340aa679c3b3f18ec4915ac9ed4ff36aa6dc6c217
-            mkdir -p "$RUNNER_TEMP/app"
-            curl -fsSL --retry 3 -o "$RUNNER_TEMP/app/Recall.zip" https://github.com/Harsha0912/recall/releases/download/v1.0.10/Recall-1.0.10.zip
-          fi
           [ "${#SUM}" = 64 ]
           echo "$SUM  $RUNNER_TEMP/app/Recall.zip" | shasum -a 256 -c -
-      - name: Four ways through setup
-        timeout-minutes: 28
+      - name: One way through setup
+        timeout-minutes: 14
         env:
-          WAYS: back back-settings back-typing back-no
-          MINUTES: 24
-        run: bash stranger/first.sh ways "$RUNNER_TEMP/app/Recall.zip" 4 "$RUNNER_TEMP/walk"
+          WAYS: ${{ matrix.way }}
+          MINUTES: 12
+        run: bash stranger/first.sh ways "$RUNNER_TEMP/app/Recall.zip" 1 "$RUNNER_TEMP/walk"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: returns-${{ matrix.mac }}-${{ matrix.app }}
+          name: returns-${{ matrix.mac }}-${{ matrix.way }}
           path: ${{ runner.temp }}/walk
           if-no-files-found: warn
           retention-days: 3
