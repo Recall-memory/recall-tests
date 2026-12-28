@@ -125,7 +125,11 @@ actor FrameFlow {
                     change: gate.change,
                     displayID: frame.displayID,
                     admitted: admitted,
-                    front: FrontWindowStamp(front, ordinary: admitted.ordinaryProcessIDs),
+                    front: FrontWindowStamp(
+                        front,
+                        ordinary: admitted.ordinaryProcessIDs,
+                        terminals: admitted.terminalProcessIDs
+                    ),
                     at: now()
                 )
             {
@@ -149,7 +153,8 @@ actor FrameFlow {
             }
             stamped.arrivedFront = FrontWindowStamp(
                 front,
-                ordinary: admitted.ordinaryProcessIDs
+                ordinary: admitted.ordinaryProcessIDs,
+                terminals: admitted.terminalProcessIDs
             )
             stamped.ownWindow = admitted.ownWindow
             stamped.sight = admitted.sight

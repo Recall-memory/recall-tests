@@ -265,6 +265,7 @@ final class CaptureGate: @unchecked Sendable {
         var browserProcessIDs: Set<Int32> = []
         var outsidePlan: Set<Int32> = []
         var ordinaryProcessIDs: Set<Int32> = []
+        var terminalProcessIDs: Set<Int32> = []
         var ownWindow: UUID?
         var ownWindowSeenAt: Date?
         var sight = Sight.something
@@ -371,7 +372,11 @@ final class CaptureGate: @unchecked Sendable {
             displayID: displayID,
             filter: admitted.filter,
             windows: admitted.windows,
-            front: FrontWindowStamp(front, ordinary: admitted.ordinaryProcessIDs),
+            front: FrontWindowStamp(
+                front,
+                ordinary: admitted.ordinaryProcessIDs,
+                terminals: admitted.terminalProcessIDs
+            ),
             visibility: pending.isEmpty
                 ? admitted.visibility
                 : admitted.visibility.merged(with: .localOnly(windowIDs: pending)),
@@ -473,6 +478,9 @@ final class CaptureGate: @unchecked Sendable {
                 browserProcessIDs: plan.browserProcessIDs.intersection(processes),
                 outsidePlan: Set(onDisplay).subtracting(plan.includedProcessIDs),
                 ordinaryProcessIDs: plan.includedProcessIDs.subtracting(plan.browserProcessIDs),
+                terminalProcessIDs: plan.includedProcessIDs.filter {
+                    ChangingTitle.isTerminal(plan.bundleIDs[$0])
+                },
                 ownWindow: ownWindow,
                 ownWindowSeenAt: ownWindowSeenAt
             )
@@ -488,6 +496,7 @@ final class CaptureGate: @unchecked Sendable {
         return ChangingTitle.onlySpinsOrCounts(
             window.title,
             since: checked,
+            inTerminal: ChangingTitle.isTerminal(plan.bundleIDs[window.processID]),
             privateWords: exclusions.privateWindowMarkers
         )
     }

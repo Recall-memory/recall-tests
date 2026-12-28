@@ -144,19 +144,25 @@ struct FrontWindowStamp: Equatable, Sendable {
     var processID: Int32
     var title: String
     var isOrdinary: Bool
+    var isTerminal: Bool
 
-    init(_ window: OnScreenWindow?, ordinary: Set<Int32>) {
+    init(_ window: OnScreenWindow?, ordinary: Set<Int32>, terminals: Set<Int32> = []) {
         windowID = window?.windowID ?? kCGNullWindowID
         processID = window?.processID ?? ScreenWindow.noOwner
         title = window?.title ?? ""
         isOrdinary = window.map { ordinary.contains($0.processID) } ?? false
+        isTerminal = window.map { terminals.contains($0.processID) } ?? false
     }
 
     func isStill(_ now: FrontWindowStamp) -> Bool {
         guard now.windowID == windowID, now.processID == processID else { return false }
         if now.title == title { return true }
         return isOrdinary && now.isOrdinary
-            && ChangingTitle.onlySpinsOrCounts(now.title, since: title)
+            && ChangingTitle.onlySpinsOrCounts(
+                now.title,
+                since: title,
+                inTerminal: isTerminal && now.isTerminal
+            )
     }
 }
 
@@ -210,8 +216,13 @@ enum FrontWindowJudge {
         let front = frontWindow(in: windows, ownProcessID: ownProcessID)
         if let arrived {
             let owner = front.flatMap { app($0.processID) }
-            let ordinary = owner.flatMap { $0.isBrowser ? nil : $0.processID }
-            let now = FrontWindowStamp(front, ordinary: ordinary.map { [$0] } ?? [])
+            let ordinary: Set<Int32> =
+                owner.flatMap { $0.isBrowser ? nil : [$0.processID] } ?? []
+            let now = FrontWindowStamp(
+                front,
+                ordinary: ordinary,
+                terminals: ChangingTitle.isTerminal(owner?.bundleID) ? ordinary : []
+            )
             guard arrived.isStill(now) else {
                 return .excluded(FrontWindowBlock(reason: .frontWindowChanged, app: owner?.name))
             }
