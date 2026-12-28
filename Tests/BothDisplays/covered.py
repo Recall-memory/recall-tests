@@ -124,8 +124,21 @@ def longest(times, since, until):
     return max(hole for _, hole in holes(times, since, until))
 
 
+def moment_of(at, turns, since):
+    events = [(since, "the start")]
+    for turn in turns:
+        title = f"{turn['case']}, turn {turn['turn']}"
+        events += [(turn["left"], f"{title}: the allowed page was closed"), (turn["covered"], f"{title}: the window opened"), (turn["gone"], f"{title}: the window was closed"), (turn["back"], f"{title}: the allowed page opened")]
+    earlier = [event for event in events if event[0] <= at] or events[:1]
+    began, words = max(earlier)
+    return f"{at - began:.1f} s after {words}"
+
+
 def judge(pictures, words, turns, main, second, since, until):
     changes = [moment for turn in turns for moment in (turn["left"], turn["covered"], turn["gone"], turn["back"])]
+    outside = sum(not since <= one["at"] <= until for one in pictures)
+    pictures = [one for one in pictures if since <= one["at"] <= until]
+    kit.say(f"  {outside} pictures from before the first page was open or after the end: only their colors were checked")
     first = [one for one in pictures if one["display"] == main]
     other = [one for one in pictures if one["display"] == second]
     times = [one["at"] for one in first]
@@ -135,7 +148,15 @@ def judge(pictures, words, turns, main, second, since, until):
         (near if is_near else quiet).append(hole)
     kit.check("main display: no gap over 3 s while nothing opens or closes", quiet and max(quiet) <= 3, f"longest {max(quiet or [math.inf]):.1f} s")
     kit.check("main display: no gap over 5 s around a window that opens or closes", not near or max(near) <= 5, f"longest {max(near or [0]):.1f} s")
-    kit.check("main display: every picture shows its own page", first and all(one["red"] >= 15 and one["magenta"] <= 1 for one in first), f"{len(first)} pictures")
+    odd = [one for one in first if one["red"] < 15 or one["magenta"] > 1]
+    kit.check("main display: every picture shows its own page", first and not odd, f"{len(first)} pictures, {len(odd)} not")
+    for one in odd[:12]:
+        shows = "the other display's page" if one["magenta"] > 1 else "neither page"
+        own = "with" if one["red"] >= 15 else "without"
+        kit.say(f"    {moment_of(one['at'], turns, since)}: {shows}, {own} its own")
+    for start, hole in holes(times, since, until):
+        if hole > 3:
+            kit.say(f"    main display: gap of {hole:.2f} s, from {moment_of(start, turns, since)}")
     kit.check("the text check counts: an allowed page's words are saved", words.get(WORDS[1], 0) > 0)
     for turn in turns:
         title = f"{turn['case']}, turn {turn['turn']}"
@@ -148,6 +169,8 @@ def judge(pictures, words, turns, main, second, since, until):
             kit.check(f"{title}: no gap over 3 s", gap <= 3, f"longest {gap:.1f} s")
             kit.check(f"{title}: every picture shows the small window", shown and all(one["blue"] > 0.5 for one in shown))
         if turn["case"] == "part":
+            early = [one["at"] - turn["covered"] for one in other if turn["covered"] <= one["at"] < turn["covered"] + 10]
+            kit.say(f"    in the first 10 s: {len(early)} pictures of the second display, the last one after {max(early or [0]):.1f} s")
             kit.check(f"{title}: there are pictures of the desktop beside the window", shown)
         again = [one for one in other if turn["back"] <= one["at"] <= turn["until"] and one["magenta"] >= 15]
         wait = again[0]["at"] - turn["back"] if again else math.inf
