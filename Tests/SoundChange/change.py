@@ -122,8 +122,10 @@ def start_watcher():
     """Freezes, memory and crashes of Recall, beside the test. It ends by itself."""
     count = sum(case != "same" or turn % 3 == 0 for turn in range(ROUNDS) for case in CASES[PART])
     seconds = 90 + 52 * count
-    log = open(OUT / "watch-summary.txt", "w")
-    child = subprocess.Popen(["/bin/bash", str(HERE / "watch-recall.sh"), str(OUT / "watch"), str(seconds)], env=dict(os.environ, RECALL_CLOUD_JOB="1"), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    hidden = kit.WORK / "hidden"
+    hidden.mkdir()
+    log = open(hidden / "watch-summary.txt", "w")
+    child = subprocess.Popen(["/bin/bash", str(HERE / "watch-recall.sh"), str(hidden / "watch"), str(seconds)], env=dict(os.environ, RECALL_CLOUD_JOB="1"), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
     return child, time.time() + seconds + 60
 
 
@@ -133,7 +135,23 @@ def end_watcher(child, until):
     except subprocess.TimeoutExpired:
         kit.say("WATCHER didn't end by itself")
         child.terminate()
-    kit.say((OUT / "watch-summary.txt").read_text()[-6000:])
+    for line in (kit.WORK / "hidden/watch-summary.txt").read_text().splitlines():
+        if line.startswith(("REPORTS", "FREEZES", "WATCH")):
+            kit.say("  ", line)
+
+
+def seal():
+    """The watcher's files leave this Mac only encrypted, or not at all."""
+    hidden, packed, half = kit.WORK / "hidden", kit.WORK / "hidden.tar", kit.WORK / "hidden.sealed"
+    if not hidden.exists():
+        return
+    try:
+        subprocess.run(["/usr/bin/tar", "-C", str(hidden), "-cf", str(packed), "."], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        subprocess.run(["/usr/bin/openssl", "smime", "-encrypt", "-binary", "-aes256", "-outform", "DER", "-in", str(packed), "-out", str(half), str(HERE / "lock.pem")], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        shutil.move(str(half), str(OUT / "logs.sealed"))
+        kit.say("SEALED", (OUT / "logs.sealed").stat().st_size)
+    except Exception as error:
+        kit.say("NOT SEALED, so the watcher's files aren't uploaded:", type(error).__name__)
 
 
 def make_passage(voice):
@@ -432,6 +450,7 @@ if __name__ == "__main__":
         finally:
             for child in kit.children:
                 kit.end(child)
+        seal()
         if speech.state.get("log") and speech.state["log"].exists():
             shutil.copy2(speech.state["log"], OUT / "speech.jsonl")
     counted = sum("test_failed" not in one for one in results)
