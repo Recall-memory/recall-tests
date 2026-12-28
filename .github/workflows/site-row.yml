@@ -1,26 +1,26 @@
-name: The live page
+name: One row of the live page
 
 on:
   push:
-    branches: [test/site-live]
+    branches: [test/site-row]
 
 permissions:
   contents: read
 
 concurrency:
-  group: site-live
+  group: site-row
   cancel-in-progress: false
 
 jobs:
-  look:
+  row:
     if: github.repository == 'Recall-memory/recall-tests'
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 60
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {mac: macos-15, run: live.sh}
+          - {mac: macos-15, run: row.sh}
           - {mac: xcode-27, run: site.sh}
     steps:
       - uses: actions/checkout@v7
@@ -33,9 +33,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LIVE: https://recall-memory.com/
+          ROW_ONLY: 1
       - uses: actions/upload-artifact@v7
         if: ${{ always() }}
         with:
-          name: live-${{ matrix.mac }}
+          name: row-${{ matrix.mac }}
           path: ${{ runner.temp }}/look
           retention-days: 3

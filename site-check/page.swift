@@ -56,6 +56,23 @@ struct Page: UIViewRepresentable {
         low.constant = 0
         await rest(1.5)
     }
+    func row() async {
+        _ = await ask(ROW + ";'ok'")
+        _ = await ask("openRow.show()")
+        await rest(1); await shot("row-closed")
+        judge(await ask("openRow.press()") == "open", "the row opens")
+        await rest(1)
+        say("row \(await ask("openRow.facts()"))")
+        for number in 1...12 {
+            let place = await ask("openRow.go(\(number - 1))")
+            await rest(1.5); await shot("row-\(number)")
+            say("part \(number) \(place)")
+            if place.contains("\"last\":true") { break }
+        }
+        if await ask("openRow.inside(1)") == "moved" { await rest(1.5); await shot("row-inside-end") }
+        let faults = await ask("openRow.faults()")
+        judge(faults == "[]", "the opened row has text inside the screen \(faults)")
+    }
     func webView(_ v: WKWebView, didFinish n: WKNavigation!) {
         guard !walked else { return }
         walked = true
@@ -70,6 +87,7 @@ struct Page: UIViewRepresentable {
             let lines = await ask("String([...document.querySelectorAll('p')].filter(e=>e.checkVisibility()&&/^On your (phone|iPad)\\?\\s*Open recall-memory.com on your Mac\\.$/.test(e.innerText.trim())).length)")
             judge((Int(lines) ?? 0) >= 1, "the line that points to the Mac is in sight \(lines) times")
             judge(await ask("String([...document.querySelectorAll('a')].filter(e=>e.checkVisibility()&&/\\.dmg$/.test(e.href)).length)") == "0", "no button leads to the file")
+            if CommandLine.arguments.contains("row") { await row(); say("end"); return }
             if CommandLine.arguments.contains("steps") { await steps(); say("end"); return }
             await shot("top")
             for (name, place) in [("top right", ".top a.get"), ("big", ".hero a.btn.solid")] {

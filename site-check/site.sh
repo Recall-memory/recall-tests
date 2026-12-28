@@ -42,7 +42,7 @@ if [ "$kind" = mac ]; then
   kill "$driver" "$server"; echo "RESULT $bad"; exit "$bad"
 fi
 
-mkdir "$p/InApp.app"; { echo 'let STEPS = #"""'; cat "$here/steps.js"; echo '"""#'; } > "$p/steps.swift"; sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+mkdir "$p/InApp.app"; { echo 'let STEPS = #"""'; cat "$here/steps.js"; echo '"""#'; echo 'let ROW = #"""'; cat "$here/row.js"; echo '"""#'; } > "$p/steps.swift"; sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun --sdk iphonesimulator swiftc -parse-as-library -swift-version 5 -target arm64-apple-ios26.0-simulator -sdk "$sdk" "$here/page.swift" "$p/steps.swift" -o "$p/InApp.app/InApp" || exit 6
 cat > "$p/InApp.app/Info.plist" <<'L'
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -55,14 +55,15 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 systems = sorted((r for r in d["runtimes"] if r.get("isAvailable") and "SimRuntime.iOS-" in r["identifier"]), key=lambda r: [int(x) for x in r["version"].split(".")], reverse=True)
 kinds = {t["name"]: t["identifier"] for t in d["devicetypes"]}
-for name in ("iPhone SE (3rd generation)", "iPhone 17", "iPad (A16)"):
+import os
+for name in ("iPhone 17",) if os.environ.get("ROW_ONLY") else ("iPhone SE (3rd generation)", "iPhone 17", "iPad (A16)"):
     r = next((r for r in systems if kinds.get(name) in {t["identifier"] for t in r.get("supportedDeviceTypes", [])}), None)
     if r: print(kinds[name], r["identifier"], name.split("(")[0].strip().replace(" ", "-") + "-iOS-" + r["version"], sep="|")
 P
 cat "$p/phones.txt"; [ -s "$p/phones.txt" ] || exit 7
 one() {
   local id=$1 name=$2 v=$3 seen=0 line; rm -rf /private/tmp/site-shots; mkdir /private/tmp/site-shots; xcrun simctl terminate "$id" example.line > /dev/null 2>&1
-  xcrun simctl launch --console-pty "$id" example.line ${STEPS_ONLY:+steps} "${LIVE:-$local/$v/}" > "$p/app.txt" 2>&1 < /dev/null &
+  xcrun simctl launch --console-pty "$id" example.line ${STEPS_ONLY:+steps} ${ROW_ONLY:+row} "${LIVE:-$local/$v/}" > "$p/app.txt" 2>&1 < /dev/null &
   for _ in $(seq 480); do
     while IFS= read -r line; do
       seen=$((seen + 1)); echo "$name $v: $line"
@@ -82,6 +83,7 @@ while IFS='|' read -r type runtime name; do
   xcrun simctl install "$id" "$p/InApp.app" < /dev/null; before=$bad; bad=0; one "$id" "$name" new || bad=1
   if [ "$bad" = 1 ] && [ -z "${LIVE:-}" ] && [ ! -e "$here/pack/today-only" ]; then echo "$name: a fault, so today's page for comparison"; one "$id" "$name" today; bad=1; fi
   [ "$before" = 0 ] || bad=1
+  [ -z "${ROW_ONLY:-}" ] || { xcrun simctl shutdown "$id" < /dev/null; continue; }
   xcrun simctl openurl "$id" "${LIVE:-$local/new/}" < /dev/null; sleep 30
   xcrun simctl io "$id" screenshot "$out/pics/$name-safari.png" > /dev/null 2>&1 < /dev/null
   xcrun simctl shutdown "$id" < /dev/null
