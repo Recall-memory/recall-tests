@@ -54,6 +54,20 @@ func microseconds(_ work: () -> Void) -> Int {
     return Int((DispatchTime.now().uptimeNanoseconds - began) / 1000)
 }
 
+func frame(_ element: AXUIElement) -> CGRect {
+    var place = CGPoint.zero
+    var size = CGSize.zero
+    if let at = value(element, "AXPosition"), let area = value(element, "AXSize") {
+        AXValueGetValue(at as! AXValue, .cgPoint, &place)
+        AXValueGetValue(area as! AXValue, .cgSize, &size)
+    }
+    return CGRect(origin: place, size: size)
+}
+
+func largest(_ windows: [AXUIElement]) -> AXUIElement? {
+    windows.max { frame($0).width * frame($0).height < frame($1).width * frame($1).height }
+}
+
 final class Reader {
     let app: AXUIElement
     var field: AXUIElement?
@@ -106,10 +120,11 @@ final class Reader {
 
     func read() -> [String: Any] {
         let began = Date()
-        guard let windows = value(app, "AXWindows") as? [AXUIElement], let window = windows.first else {
+        guard let windows = value(app, "AXWindows") as? [AXUIElement], let window = largest(windows) else {
             return ["error": "no window"]
         }
         var answer: [String: Any] = [
+            "windows": windows.count,
             "title": text(value(window, "AXTitle")), "document": text(value(window, "AXDocument")),
         ]
         if fieldWindow.map({ !CFEqual($0, window) }) ?? true { find(in: window) }
@@ -183,20 +198,17 @@ final class Reader {
     }
 
     func about() -> [String: Any] {
-        guard let window = (value(app, "AXWindows") as? [AXUIElement])?.first else { return ["error": "no window"] }
-        find(in: window)
-        var place = CGPoint.zero
-        var size = CGSize.zero
-        if let at = value(window, "AXPosition"), let area = value(window, "AXSize") {
-            AXValueGetValue(at as! AXValue, .cgPoint, &place)
-            AXValueGetValue(area as! AXValue, .cgSize, &size)
+        guard let window = largest(value(app, "AXWindows") as? [AXUIElement] ?? []) else {
+            return ["error": "no window"]
         }
+        find(in: window)
+        let place = frame(window)
         let times = (0..<200).compactMap { _ in ask()?.2 }.sorted()
         return [
             "label": label, "elements_before": before, "walk_us": walk, "questions": times.count,
             "question_middle_us": times.isEmpty ? -1 : times[times.count / 2],
             "question_slowest_us": times.last ?? -1, "text_fields_elements_known": fields(in: window), "names": fieldNames(in: window),
-            "x": Int(place.x + size.width / 2), "y": Int(place.y + size.height / 2),
+            "x": Int(place.midX), "y": Int(place.maxY) - 30,
         ]
     }
 }
