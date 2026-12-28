@@ -344,6 +344,8 @@ struct AskQuestion: Equatable, Sendable {
         return pieces.dropFirst().allSatisfy(["m", "d", "ll", "re", "ve"].contains)
     }
 
+    static func isFiller(_ word: String) -> Bool { stopwords.contains(word) }
+
     static func isContent(_ word: String) -> Bool {
         !stopwords.contains(word) && !wordingWords.contains(word)
             && word.contains(where: \.isLetter)

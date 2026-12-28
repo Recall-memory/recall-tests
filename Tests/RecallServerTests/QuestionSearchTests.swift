@@ -171,7 +171,8 @@ func anAnswerSaysWhenAWordOfTheQuestionMayBeMissing(_ asked: String) async throw
     let asked: [String: JSONValue] = ["q": "What was the Supabase login error?"]
     let text = "\(await tools.call("search", arguments: asked))"
     #expect(text.contains(MCPSearchPreview.hint), "\(text)")
-    #expect(text.contains(ServiceSearch.missingWordNote), "\(text)")
+    let notes = ServiceSearch.missingWordNote + " Search warning omitted."
+    #expect(text.contains(notes), "\(text)")
 }
 
 @Test func quotedWordsMustAlwaysMatch() async throws {
@@ -215,6 +216,7 @@ func anAnswerSaysWhenAWordOfTheQuestionMayBeMissing(_ asked: String) async throw
     #expect(try await history.answer("harbor invoice").results.isEmpty)
     #expect(try await history.answer("harbor harbor invoice").results.isEmpty)
     #expect(try await history.answer("harbor's invoice").results.isEmpty)
+    #expect(try await history.answer("harbor window").results.isEmpty)
     #expect(try await history.answer("the harbor invoice").results.count == 1)
     #expect(try await history.answer("What did I just say?").results.isEmpty)
     #expect(try await history.answer("What did I say about unicorns?").results.isEmpty)

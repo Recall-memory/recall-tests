@@ -127,7 +127,7 @@ public struct ServiceSearch: SearchProviding {
         let question = AskQuestion(request.query, now: request.askedAt ?? Date(), zone: .current)
         let terms = question.phrases + question.terms
         let leftOut = AskQuestion.fold(request.query).contains { word in
-            word != "s"
+            word != "s" && AskQuestion.isFiller(word)
                 && !terms.contains { term in
                     term.pieces.contains(word)
                         || (term.prefix && term.pieces.contains(where: word.hasPrefix))
