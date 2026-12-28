@@ -8,11 +8,22 @@ enum ChangingTitle {
     }
 
     static func steadyPart(_ title: String) -> String {
+        let scalars = Array(title.unicodeScalars)
         var part = String.UnicodeScalarView()
         var inNumber = false
         var afterSpace = true
-        for scalar in title.unicodeScalars {
-            if isSpinner(scalar) { continue }
+        var index = 0
+        while index < scalars.count {
+            let scalar = scalars[index]
+            if isSpinner(scalar) || isLoneSign(at: index, in: scalars) {
+                index += 1
+                continue
+            }
+            if let end = endOfTrailingDots(from: index, in: scalars) {
+                index = end
+                continue
+            }
+            index += 1
             if isDigit(scalar) {
                 if !inNumber { part.append("0") }
                 inNumber = true
@@ -30,6 +41,23 @@ enum ChangingTitle {
         }
         if part.last == " " { part.removeLast() }
         return String(part)
+    }
+
+    private static func isLoneSign(at index: Int, in scalars: [Unicode.Scalar]) -> Bool {
+        guard "|/-\\+".unicodeScalars.contains(scalars[index]) else { return false }
+        return (index == 0 || scalars[index - 1] == " ")
+            && (index == scalars.count - 1 || scalars[index + 1] == " ")
+    }
+
+    private static func endOfTrailingDots(from index: Int, in scalars: [Unicode.Scalar]) -> Int? {
+        guard isDot(scalars[index]), index > 0, scalars[index - 1].properties.isAlphabetic
+        else { return nil }
+        let end = scalars[index...].firstIndex { !isDot($0) } ?? scalars.count
+        return end == scalars.count || scalars[end] == " " ? end : nil
+    }
+
+    private static func isDot(_ scalar: Unicode.Scalar) -> Bool {
+        scalar == "." || scalar == "\u{2026}"
     }
 
     private static func isDigit(_ scalar: Unicode.Scalar) -> Bool {

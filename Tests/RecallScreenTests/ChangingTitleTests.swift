@@ -36,11 +36,11 @@ private func plan(clearing title: String?) -> CaptureFilterPlan {
     return plan
 }
 
-private func makeFlow(_ screen: Terminal) -> FrameFlow {
+private func makeFlow(_ screen: Terminal, exclusions: ExclusionList = .defaults) -> FrameFlow {
     FrameFlow(
         maxFramesPerSecond: 1,
         displays: 1,
-        exclusions: .defaults,
+        exclusions: exclusions,
         ledger: FrameLedger(now: { screen.now }, write: { _ in }),
         listWindows: { screen.windows },
         now: { screen.now }
@@ -102,10 +102,15 @@ private func picturesKept(titles: (Int) -> String) async -> Int {
         ("⠋ codex", "⠙ codex"), ("codex", "⠙ codex"), ("✳ Fix it", "⠂ Fix it"),
         ("9% done", "10% done"), ("Timer 1:00", "Timer 0:59"),
         ("~ — ⠋ x — 80×24", "~ — ⠼ x — 80×24"),
+        ("| build", "/ build"), ("- build", "\\ build"), ("build +", "build"), ("a - b", "a b"),
+        ("Thinking", "Thinking."), ("Thinking..", "Thinking..."), ("Thinking…", "Thinking"),
+        ("Thinking.. — 80×24", "Thinking. — 80×24"), ("cd ..", "cd | .."),
     ]
     let different = [
         ("bash", "zsh"), ("notes 1", "Private 1"), ("⠋", "⠙"), ("", "⠙"), ("⠋ a", "⠋ A"),
-        ("1 a", "a"), ("a - b", "a b"),
+        ("1 a", "a"), ("a/b", "a b"), ("a-b", "a b"), ("a-b", "ab"), ("a /b", "a b"),
+        ("cd ..", "cd"), ("a.txt", "atxt"), ("a..b", "ab"), ("v1.", "v1"), ("...", ""),
+        ("|", "/"), ("-- a", "a"), ("(a)", "a"), ("a _ b", "a b"),
     ]
     for (title, checked) in same {
         #expect(ChangingTitle.onlySpinsOrCounts(title, since: checked))
@@ -121,6 +126,72 @@ private func picturesKept(titles: (Int) -> String) async -> Int {
 @Test func aFastSpinnerOrACountdownCostsNoPictures() async {
     #expect(await picturesKept { "\(frames[$0 % frames.count]) codex" } == 30)
     #expect(await picturesKept { "Tea in \((1_000 - $0) / 10)" } == 30)
+}
+
+@Test func growingDotsAndTurningLinesCostNoPictures() async {
+    let lines = Array("|/-\\")
+    #expect(await picturesKept { "\(lines[$0 % lines.count]) codex" } == 30)
+    #expect(await picturesKept { "Thinking" + String(repeating: ".", count: $0 % 4) } == 30)
+}
+
+private let signsThatHide = [
+    ("Private - Browsing", "Private Browsing", ExclusionList.defaults),
+    (
+        "Work secret", "Work - secret",
+        ExclusionList(bundleIDs: [], hosts: [], privateWindowMarkers: ["Work - secret"])
+    ),
+]
+
+@Test(arguments: signsThatHide)
+func aSignThatMakesATitlePrivateNeverGetsIn(
+    _ open: String,
+    _ hidden: String,
+    _ exclusions: ExclusionList
+) async {
+    #expect(ChangingTitle.onlySpinsOrCounts(hidden, since: open))
+    #expect(!exclusions.isPrivateWindow(title: open))
+    let screen = Terminal()
+    screen.show(open)
+    let flow = makeFlow(screen, exclusions: exclusions)
+    await flow.started(plan: plan(clearing: open), displays: [1])
+    screen.pass(.seconds(6))
+    #expect(flow.gate.ticket(onDisplay: 1, at: display, requestedAt: screen.now) != nil)
+    arrive(on: flow, screen)
+    #expect(flow.held.count == 1)
+
+    screen.pass(.milliseconds(100))
+    screen.show(hidden)
+    #expect(flow.gate.ticket(onDisplay: 1, at: display, requestedAt: screen.now) == nil)
+    arrive(on: flow, screen)
+    #expect(flow.held.count == 1)
+    #expect(flow.ledger.snapshot.drops[.unjudgedWindow] == 1)
+}
+
+@Test func aSignInFrontDoesNotCoverAPrivateTitle() {
+    let shown = OnScreenWindow(windowID: 400, processID: terminal, title: "| a", frame: place)
+    var now = shown
+    now.title = "/ a"
+    func verdict(_ read: String) -> FrontWindowVerdict {
+        FrontWindowJudge.verdict(
+            windows: [now],
+            ownProcessID: 1,
+            filter: nil,
+            exclusions: .defaults,
+            unreadAddress: .leaveOut,
+            app: {
+                FrontApp(
+                    processID: $0,
+                    bundleID: "com.example.terminal",
+                    name: "Terminal",
+                    isBrowser: false
+                )
+            },
+            read: { _, _ in FrontWindowRead(title: read, page: nil) },
+            arrived: FrontWindowStamp(shown, ordinary: [terminal])
+        )
+    }
+    #expect(verdict("/ a") == .eligible)
+    #expect(verdict("a Private Browsing") != .eligible)
 }
 
 @Test func aTitleWithNewWordsEveryTimeStillCostsPictures() async {
