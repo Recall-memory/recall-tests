@@ -391,6 +391,11 @@ def coming_and_going(name):
     if finish(recall, first):
         say("  ROWS", recall.total(began, until))
         judge(recall, f"{name}, main display all the time", main, "red", began, until, longest=15)
+        times = [at for at, _ in recall.pictures(main, began, until)]
+        for turn, _, asked, left in turns:
+            for word, moment in (("added", asked), ("removed", left)):
+                near = [(before, after) for before, after in zip(times, times[1:]) if after > moment - 1 and before < moment + 20]
+                say(f"  TURN {turn} {word}, main display without a picture for over 2 s:", [f"{after - before:.0f} s at {before - moment:.0f} s" for before, after in near if after - before > 2])
         for turn, number, asked, left in turns:
             shown = recall.pictures(number, asked, left)
             say(f"  TURN {turn} display {number}, first picture", f"{shown[0][0] - asked:.0f} s after it was asked for" if shown else "never")
