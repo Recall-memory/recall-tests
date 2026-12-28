@@ -1,0 +1,28 @@
+name: Picture speed
+
+on:
+  push:
+    branches: [test/picture-speed]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.repository == 'Recall-memory/recall-tests'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build
+        run: xcrun swiftc -swift-version 5 -O bench/picture-speed/main.swift -o picture-speed
+
+      - name: Compare
+        run: ./picture-speed
