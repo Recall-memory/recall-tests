@@ -30,6 +30,15 @@ enum PiecePlace: String, CaseIterable {
     }
 }
 
+enum OpeningWay: String, CaseIterable {
+    case memory, file
+}
+
+struct Tally {
+    var tried: [PiecePlace: Int] = [:]
+    var closed: [PiecePlace: Int] = [:]
+}
+
 struct LoosePicture: Sendable {
     var image: CGImage
     var milliseconds: Double
@@ -96,8 +105,8 @@ struct KeptPicturesCommand: ParsableCommand {
             .mapValues { $0.map(\.offset).sorted() }
         print("PIECES \(offsets.count)")
         let reader = FrameReader(database: database, files: try files.store())
-        var triedIn: [PiecePlace: Int] = [:]
-        var closedIn: [PiecePlace: Int] = [:]
+        var tallies: [OpeningWay: Tally] = [:]
+        var held: (name: String, bytes: Data)?
         var tried = gone
         var closed = gone
         for (display, all) in Dictionary(grouping: pictures, by: \.display) {
@@ -106,24 +115,44 @@ struct KeptPicturesCommand: ParsableCommand {
                 tried += 1
                 let siblings = offsets[picture.movie] ?? []
                 let place = PiecePlace(offset: picture.offset, among: siblings)
-                triedIn[place, default: 0] += 1
                 if tried.isMultiple(of: 50) {
                     print("SO FAR \(tried) tried, \(closed) closed")
                     fflush(nil)
                 }
-                let movie = { try bytes(of: picture, files: files, coverage: coverage) }
-                let open = { try image(of: picture, reader: reader, movie: movie) }
-                let opened: CGImage
-                do {
-                    opened = try open()
-                } catch {
+                let movie = { () throws -> Data in
+                    if let held, held.name == picture.movie { return held.bytes }
+                    let found = try bytes(of: picture, files: files, coverage: coverage)
+                    held = (picture.movie, found)
+                    return found
+                }
+                var ways: [(way: OpeningWay, open: () throws -> CGImage)] = [
+                    (.memory, { try fromMemory(picture, movie: try movie()) })
+                ]
+                if let record = picture.record {
+                    ways.append(
+                        (.file, { try RunLoopWait.run { try await reader.image(of: record) } })
+                    )
+                }
+                var opened: CGImage?
+                var refused: [String] = []
+                for (way, open) in ways {
+                    tallies[way, default: Tally()].tried[place, default: 0] += 1
+                    do {
+                        opened = try open()
+                    } catch {
+                        tallies[way, default: Tally()].closed[place, default: 0] += 1
+                        let again = (1...3).filter { _ in (try? open()) != nil }.count
+                        refused.append(
+                            "from \(way.rawValue): \(again) of 3 more tries open, \(error)"
+                        )
+                    }
+                }
+                guard refused.isEmpty, let opened else {
                     closed += 1
-                    closedIn[place, default: 0] += 1
-                    let again = (1...3).filter { _ in (try? open()) != nil }.count
                     let words = Self.words(for: picture, among: siblings)
                     print(
                         "CLOSED \(display) \(picture.capturedAt.timeIntervalSince1970)",
-                        "\(place.rawValue), \(words), \(again) of 3 more tries open, \(error)"
+                        "\(place.rawValue), \(words), \(refused.joined(separator: ", "))"
                     )
                     if closed <= 60 { explain(picture, movie: movie, number: closed) }
                     fflush(nil)
@@ -137,8 +166,18 @@ struct KeptPicturesCommand: ParsableCommand {
                 print("FILE \(display) \(picture.capturedAt.timeIntervalSince1970) \(file.path)")
             }
         }
-        for place in PiecePlace.allCases {
-            print("GROUP \(place.rawValue) \(triedIn[place] ?? 0) \(closedIn[place] ?? 0)")
+        for way in OpeningWay.allCases {
+            let tally = tallies[way] ?? Tally()
+            for place in PiecePlace.allCases {
+                print(
+                    "GROUP \(way.rawValue) \(place.rawValue)",
+                    "\(tally.tried[place] ?? 0) tried \(tally.closed[place] ?? 0) closed"
+                )
+            }
+            print(
+                "WAY \(way.rawValue) \(tally.tried.values.reduce(0, +)) tried",
+                "\(tally.closed.values.reduce(0, +)) closed"
+            )
         }
         print("ALL TRIED \(tried), closed \(closed)")
         fflush(nil)
@@ -165,17 +204,6 @@ struct KeptPicturesCommand: ParsableCommand {
             picture.movie,
             sealedSHA256: local.movie.sealedSHA256
         )
-    }
-
-    private func image(
-        of picture: KeptPicture,
-        reader: FrameReader,
-        movie: () throws -> Data
-    ) throws -> CGImage {
-        guard let record = picture.record else {
-            return try fromMemory(picture, movie: try movie())
-        }
-        return try RunLoopWait.run { try await reader.image(of: record) }
     }
 
     private func fromMemory(_ picture: KeptPicture, movie: Data) throws -> CGImage {

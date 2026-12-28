@@ -392,19 +392,26 @@ def open_all(recall, name, since, until):
     log = KEPT / f"{name}-pictures.txt"
     command = [str(word) for word in (READER, "debug", "kept-pictures", since - 3600, until + 3600, folder)]
     tried = closed = None
+    ways = {}
     with open(log, "w") as out:
         reading = subprocess.Popen(command, env=recall.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         children.append(reading)
         for line in reading.stdout:
             out.write(line)
-            if line.startswith(("CLOSED", "    ", "GROUP", "PIECES", "ORDINARY", "SO FAR", "ALL TRIED", "Error")):
+            if line.startswith(("CLOSED", "    ", "GROUP", "WAY", "PIECES", "ORDINARY", "SO FAR", "ALL TRIED", "Error")):
                 say("  ", line.rstrip()[:1400])
+            if line.startswith("WAY"):
+                words = line.split()
+                ways[words[1]] = (int(words[2]), int(words[4]))
             if line.startswith("ALL TRIED"):
                 words = line.replace(",", "").split()
                 tried, closed = int(words[2]), int(words[4])
         reading.wait()
     check(f"{name}: every saved picture was tried", reading.returncode == 0 and tried, f"{tried} tried, code {reading.returncode}")
-    check(f"{name}: every saved picture opens", tried and closed == 0, f"{closed} of {tried} stay closed")
+    for way in ("memory", "file"):
+        count, shut = ways.get(way, (0, 0))
+        check(f"{name}: every saved picture opens from {way}", count and shut == 0, f"{shut} of {count} stay closed at the first try")
+    check(f"{name}: no saved picture stays closed either way", tried and closed == 0, f"{closed} of {tried}")
 
 
 def count_all(name, pieces, alone, turns, together, every=False):
