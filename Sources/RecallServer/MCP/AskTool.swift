@@ -403,7 +403,7 @@ enum AskTool {
         let end = result.startedAt.addingTimeInterval(0.001)
         switch result.kind {
         case .screen:
-            let rows = try database.moments.moments(from: result.startedAt, to: end).filter {
+            let rows = try pages(startedAt: result.startedAt, in: database).filter {
                 $0.timestamp == result.startedAt && $0.appName == result.app
                     && $0.windowTitle == result.windowTitle && $0.url == result.url
                     && $0.updatedAt == result.endedAt
@@ -792,11 +792,21 @@ enum AskTool {
         return answer
     }
 
+    private static func pages(startedAt time: Date, in database: RecallDatabase) throws
+        -> [Moment]
+    {
+        try database.moments.recentMoments(
+            from: time.addingTimeInterval(-0.001),
+            to: time.addingTimeInterval(0.001),
+            limit: .max
+        )
+    }
+
     static func current(_ record: Record, in database: RecallDatabase) throws -> Record? {
         let end = record.time.addingTimeInterval(0.001)
         switch record {
         case .screen(let moment):
-            return try database.moments.moments(from: moment.timestamp, to: end)
+            return try pages(startedAt: moment.timestamp, in: database)
                 .first { $0.id == moment.id }.map { .screen($0) }
         case .audio(let segment):
             guard let id = segment.id else { return nil }
