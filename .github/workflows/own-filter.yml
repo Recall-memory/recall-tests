@@ -1,0 +1,28 @@
+name: Own filter
+
+on:
+  push:
+    branches: [test/own-filter]
+
+concurrency:
+  group: own-filter
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [xcode-27, macos-26, macos-15]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Count windows
+        run: scripts/own-filter.sh
