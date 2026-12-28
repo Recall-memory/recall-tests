@@ -7,6 +7,10 @@ private let scripts = ["install.sh", "uninstall.sh", "lib/app-process.sh", "buil
 private let shellcheck = ["/opt/homebrew/bin/shellcheck", "/usr/local/bin/shellcheck"]
     .first { FileManager.default.isExecutableFile(atPath: $0) }
 
+private let isGitHubsMac =
+    ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+    && ProcessInfo.processInfo.environment["RUNNER_ENVIRONMENT"] == "github-hosted"
+
 private func runTool(_ path: String, _ arguments: [String]) async throws -> Int32 {
     let result = try await runProcess(
         URL(fileURLWithPath: path),
@@ -662,7 +666,7 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
     #expect(try await sandbox.install().status == 0)
-    try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
+    try sandbox.makeHistory(in: sandbox.dataDir)
     try Data().write(to: sandbox.dataDir.appendingPathComponent("full-backup.json"))
 
     let result = try await sandbox.uninstall(["--delete-data"])
@@ -676,20 +680,741 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
             "security delete-generic-password -s \(service) -a database-key",
             "security delete-generic-password -s \(service) -a media-key",
             "security delete-generic-password -s \(service) -a google-refresh-token",
+            "security find-generic-password -s \(service)",
         ]
     )
+}
+
+private let remoteKeys = (1...3).map { _ in "remote-authorization-\(UUID().uuidString)" }
+
+@Test func deletingTheHistoryAlsoDeletesEverySavedRemoteKey() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try sandbox.makeHistory(in: sandbox.dataDir)
+    try sandbox.keepKeychainItems(["database-key", "media-key"] + remoteKeys)
+
+    let preview = try await sandbox.uninstall(["--delete-data", "--dry-run"])
+    #expect(preview.status == 0, "\(preview.output)")
+    #expect(preview.output.contains("Would look for Keychain items"))
+    #expect(sandbox.keychainItems() == ["database-key", "media-key"] + remoteKeys)
+
+    let kept = try await sandbox.uninstall(["--keep-data"])
+    #expect(kept.status == 0, "\(kept.output)")
+    #expect(!sandbox.calls().contains { $0.hasPrefix("security") })
+
+    let result = try await sandbox.uninstall(["--delete-data"])
+    #expect(result.status == 0, "\(result.output)")
+    #expect(!sandbox.exists(sandbox.dataDir) && sandbox.keychainItems().isEmpty)
+    #expect(!result.output.contains("Some keys may be left."))
+}
+
+@Test func anotherKeychainItemEndsTheSearchForRemoteKeys() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let others = ["something-else", "remote-authorization-x y"]
+    for other in others {
+        try sandbox.makeHistory(in: sandbox.dataDir)
+        try sandbox.keepKeychainItems(["database-key", other])
+        let result = try await sandbox.uninstall(["--delete-data"])
+        #expect(result.status == 0, "\(result.output)")
+        #expect(sandbox.keychainItems() == [other])
+        #expect(result.output.contains("Some keys may be left."))
+    }
+}
+
+@Test func aHistoryKeyThatCannotBeDeletedIsNotCalledMissing() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try sandbox.makeHistory(in: sandbox.dataDir)
+    try sandbox.keepKeychainItems(["database-key"] + remoteKeys, refusing: "database-key")
+
+    let result = try await sandbox.uninstall(["--delete-data"])
+
+    #expect(result.status == 0, "\(result.output)")
+    let lines = result.output.split(whereSeparator: \.isNewline).map(String.init)
+    let line = try #require(lines.firstIndex { $0.hasSuffix(" / database-key") })
+    #expect(lines[line + 1] == "    (could not be deleted)")
+    #expect(result.output.contains("Some keys may be left."))
+}
+
+@Test func theMadeUpMacStopsCommandsThatReachOutsideIt() async throws {
+    let sandbox = try ScriptSandbox()
+    let outside = try ScriptSandbox()
+    defer {
+        sandbox.remove()
+        outside.remove()
+    }
+    let kept = outside.dataDir
+    try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+    let service = ScriptSandbox.usualKeychainService
+    for line in [
+        "rm -rf '\(kept.path)'", "rmdir '\(kept.path)'",
+        "rm -rf '\(sandbox.root.path)/../\(outside.root.lastPathComponent)'",
+        "security delete-generic-password -s \(service) -a made-up",
+    ] {
+        let result = try await sandbox.runLine(line + "; echo went on")
+        #expect(result.status == 97 && !result.output.contains("went on"), "\(line)")
+        #expect(sandbox.exists(kept))
+    }
+    #expect(sandbox.calls().count == 4)
+    #expect(sandbox.calls().allSatisfy { $0.hasPrefix("stopped ") })
+}
+
+@Test(
+    arguments: [
+        ("/HOME", "holds your home folder"), ("HOME", "holds your home folder"),
+        ("HOME/Library", "holds more than Recall's own folder"),
+        ("HOME/Library/Application Support/", "holds more than Recall's own folder"),
+        ("ROOT/elsewhere", "holds more than Recall's own folder"),
+        ("HOME/Library/Application Support/Recall", "is a link"), ("ROOT/link/", "is a link"),
+        ("ROOT/nowhere", "isn't there"),
+        ("ROOT/elsewhere/Recall/media/..", "has .. in it"),
+        ("HOME/Documents", "also holds things this script doesn't know"),
+        ("ROOT/mixed", "also holds things this script doesn't know"),
+        ("ROOT/photos", "also holds things this script doesn't know"),
+        ("ROOT/unmarked", "doesn't look like a Recall data folder"),
+        ("ROOT/empty", "doesn't look like a Recall data folder"),
+    ],
+    [nil, ScriptSandbox.testKeychainService]
+)
+func onlyARecallDataFolderIsEverDeleted(
+    folder: (String, String),
+    service: String?
+) async throws {
+    let (named, message) = folder
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    #expect(try await sandbox.install().status == 0)
+    let files = FileManager.default
+    let elsewhere = sandbox.root.appendingPathComponent("elsewhere/Recall")
+    let documents = sandbox.home.appendingPathComponent("Documents")
+    let mixed = sandbox.root.appendingPathComponent("mixed")
+    let photos = sandbox.root.appendingPathComponent("photos")
+    let unmarked = sandbox.root.appendingPathComponent("unmarked")
+    let empty = sandbox.root.appendingPathComponent("empty")
+    let support = sandbox.home.appendingPathComponent("Library/Application Support")
+    for place in [
+        documents, mixed, photos.appendingPathComponent("media"), unmarked, empty, support,
+    ] {
+        try files.createDirectory(at: place, withIntermediateDirectories: true)
+    }
+    try sandbox.makeHistory(in: elsewhere)
+    try sandbox.makeHistory(in: mixed)
+    try sandbox.makeHistory(in: photos)
+    let own = [
+        documents.appendingPathComponent("letter.txt"), mixed.appendingPathComponent("letter.txt"),
+        photos.appendingPathComponent("media/holiday.jpg"),
+        unmarked.appendingPathComponent("config.json"),
+    ]
+    for file in own { try Data([1]).write(to: file) }
+    for link in [
+        support.appendingPathComponent("Recall"), sandbox.root.appendingPathComponent("link"),
+    ] {
+        try files.createSymbolicLink(at: link, withDestinationURL: elsewhere)
+    }
+    let before = sandbox.calls()
+    let value = named.replacingOccurrences(of: "HOME", with: sandbox.home.path)
+        .replacingOccurrences(of: "ROOT", with: sandbox.root.path)
+    let usesUsualFolder =
+        service != nil && ["/Recall", "/link/", "/media/.."].contains(where: named.hasSuffix)
+
+    let result = try await sandbox.uninstall(
+        ["--delete-data"],
+        keychainService: service,
+        dataDirectory: value
+    )
+
+    #expect(result.status == 1, "\(result.output)")
+    #expect(result.output.contains("Nothing was deleted: "))
+    #expect(usesUsualFolder || result.output.contains(message), "\(result.output)")
+    #expect(own.allSatisfy(sandbox.exists) && sandbox.exists(sandbox.installedApp))
+    #expect(sandbox.exists(elsewhere.appendingPathComponent("recall.db")))
+    #expect(sandbox.exists(mixed.appendingPathComponent("recall.db")))
+    #expect(sandbox.calls() == before)
+}
+
+@Test func everyFileRecallMakesGoesWithItsFolder() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try sandbox.makeHistory(in: sandbox.dataDir)
+    let id = UUID().uuidString
+    let copy = "recall.db-backup-20260102-030405"
+    for name in [
+        "recall.db-wal", "recall.db-shm", "recall.db-schema.lock", "recall.db-purge-pending",
+        "recall.db-upgrading.json", copy, copy + "-wal", "settings-mark.json", "config.json",
+        "config.json.lock", ".control.json.\(id)", ".retiring-\(id)", ".server-token.\(id).partial",
+        "google-drive-forget-\(id)", "personal-remote-mcp.json", "mcp-claudeDesktop.json",
+        "mcp-claudeDesktop-initialized.json", "visual-t3-connected.json", "updates.sealed",
+        ".dat.nosync1a2b.c3D4", "._recall.db", ".server-token.partial",
+        "media-lost.log", ".DS_Store", "coverage/media/page/2026-01-02/made-up.cov.enc",
+        "media/video/2026-01-02/.made-up.row", "media/video/2026-01-02/.made-up.partial",
+        "models/made-up.db", "Current.app/Contents/made-up.txt", "sessions/made-up.json",
+        "backup-staging/recall.db", ".pending-\(id)/Alternate.app/made-up.txt",
+    ] {
+        let file = sandbox.dataDir.appendingPathComponent(name)
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data([1]).write(to: file)
+    }
+
+    let result = try await sandbox.uninstall(["--delete-data"])
+
+    #expect(result.status == 0, "\(result.output)")
+    #expect(!sandbox.exists(sandbox.dataDir))
+}
+
+@Test func similarNamesAreNotTakenForRecallsFiles() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let history = try sandbox.makeHistory(in: sandbox.dataDir)
+    let folder = ".my-project-\(UUID().uuidString)"
+    for name in ["mcp-servers.json", "visual-notes.json", "recall.db.old", " ", folder] {
+        let file = sandbox.dataDir.appendingPathComponent(name)
+        if name == folder {
+            try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
+        } else {
+            try Data([1]).write(to: file)
+        }
+        let result = try await sandbox.uninstall(["--delete-data"])
+        #expect(result.status == 1 && sandbox.exists(history), "\(name): \(result.output)")
+        #expect(sandbox.exists(file))
+        try FileManager.default.removeItem(at: file)
+    }
+}
+
+@Test func aProjectInsideAUsualFolderIsNotAHistory() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let project = sandbox.home.appendingPathComponent("Recall/project")
+    let models = project.appendingPathComponent("models")
+    try FileManager.default.createDirectory(at: models, withIntermediateDirectories: true)
+
+    let result = try await sandbox.uninstall(
+        ["--delete-data"],
+        keychainService: nil,
+        dataDirectory: project.path
+    )
+
+    #expect(result.status == 1 && sandbox.exists(models), "\(result.output)")
+    #expect(result.output.contains("doesn't look like a Recall data folder"))
+}
+
+@Test func aUsualFolderWithOnlyModelsCanGo() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let usual = sandbox.home.appendingPathComponent(usualFolder)
+    let models = usual.appendingPathComponent("models")
+    try FileManager.default.createDirectory(at: models, withIntermediateDirectories: true)
+
+    let result = try await sandbox.uninstall(
+        ["--delete-data"],
+        keychainService: nil,
+        dataDirectory: usual.path
+    )
+
+    #expect(result.status == 0 && !sandbox.exists(usual), "\(result.output)")
+}
+
+@Test func aDeleteThatCannotFinishKeepsTheKeysAndCanGoOn() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let history = try sandbox.makeHistory(in: sandbox.dataDir)
+
+    let stopped = try await sandbox.uninstall(
+        ["--delete-data"],
+        changing: ["FAKE_FILES_THAT_STAY": "yes"]
+    )
+    #expect(stopped.status == 1 && sandbox.exists(history), "\(stopped.output)")
+    #expect(stopped.output.contains("can't be deleted or keep coming back"))
+    #expect(sandbox.calls().isEmpty)
+
+    for name in ["media", "recall.db-keys.lock"] {
+        try FileManager.default.removeItem(at: sandbox.dataDir.appendingPathComponent(name))
+    }
+    let result = try await sandbox.uninstall(["--delete-data"])
+    #expect(result.status == 0 && !sandbox.exists(sandbox.dataDir), "\(result.output)")
+    #expect(sandbox.calls().contains { $0.hasSuffix(" -a database-key") })
+}
+
+@Test(arguments: ["Library/Application Support", "Library"])
+func aFolderThatCannotBeLookedIntoMayHoldAHistory(closed: String) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let files = FileManager.default
+    let usual = try sandbox.makeHistory(in: sandbox.home.appendingPathComponent(usualFolder))
+    let other = try sandbox.makeHistory(in: sandbox.home.appendingPathComponent("Recall"))
+    let folder = sandbox.home.appendingPathComponent(closed).path
+    try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: folder)
+    defer { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
+
+    let both = try await sandbox.uninstall(
+        ["--delete-data"],
+        keychainService: nil,
+        changing: noFolder
+    )
+    #expect(both.status == 1 && sandbox.exists(other), "\(both.output)")
+
+    try files.removeItem(at: other.deletingLastPathComponent())
+    let one = try await sandbox.uninstall(
+        ["--delete-data"],
+        keychainService: nil,
+        changing: noFolder
+    )
+    #expect(one.status == 1 && one.output.contains("can't be looked into"), "\(one.output)")
+    #expect(sandbox.calls().isEmpty)
+
+    try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder)
+    #expect(sandbox.exists(usual))
+}
+
+@Test func aLinkThatLeadsNowhereMayHideAHistory() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let library = sandbox.home.appendingPathComponent("Library")
+    try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(
+        at: library.appendingPathComponent("Application Support"),
+        withDestinationURL: sandbox.root.appendingPathComponent("a drive that is not connected")
+    )
+
+    let one = try await sandbox.uninstall(
+        ["--delete-data"],
+        keychainService: nil,
+        changing: noFolder
+    )
+    #expect(one.status == 1 && one.output.contains("links that lead nowhere"), "\(one.output)")
+
+    let history = try sandbox.makeHistory(in: sandbox.home.appendingPathComponent("Recall"))
+    let both = try await sandbox.uninstall(
+        ["--delete-data"],
+        keychainService: nil,
+        changing: noFolder
+    )
+    #expect(both.status == 1 && both.output.contains("in both of these folders"), "\(both.output)")
+    #expect(sandbox.exists(history) && sandbox.calls().isEmpty)
+}
+
+@Test func aDryRunWithTwoHistoriesDoesNotSayItWouldAsk() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let folders = [usualFolder, "Recall"].map(sandbox.home.appendingPathComponent)
+    let histories = try folders.map(sandbox.makeHistory)
+
+    let result = try await sandbox.uninstall(
+        ["--dry-run"],
+        keychainService: nil,
+        changing: noFolder
+    )
+
+    #expect(result.status == 0 && !result.output.contains("Would ask"), "\(result.output)")
+    #expect(histories.allSatisfy(sandbox.exists) && sandbox.calls().isEmpty)
+}
+
+@Test func anotherRunningRecallStopsTheUninstall() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    #expect(try await sandbox.install().status == 0)
+    let history = try sandbox.makeHistory(in: sandbox.dataDir)
+    try sandbox.addFakeTool(
+        "pgrep",
+        "#!/bin/sh\n[ \"$3\" = '/Contents/MacOS/RecallApp( |$)' ] && echo 999999902\n"
+    )
+
+    let result = try await sandbox.uninstall(["--delete-data"])
+
+    #expect(result.status == 1 && result.output.contains("Another Recall is running"))
+    #expect(sandbox.exists(history) && sandbox.exists(sandbox.installedApp))
+}
+
+@Test(arguments: [["--delete-data"], ["--delete-data", "--dry-run"], []])
+func twoHistoriesStopTheUninstallAndKeepTheirKeys(options: [String]) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    #expect(try await sandbox.install().status == 0)
+    let folders = [usualFolder, "Recall"].map(sandbox.home.appendingPathComponent)
+    let histories = try folders.map(sandbox.makeHistory)
+    let before = sandbox.calls()
+
+    let result = try await sandbox.uninstall(
+        options,
+        keychainService: nil,
+        changing: noFolder,
+        inTerminal: options.isEmpty
+    )
+
+    #expect(result.status == 1, "\(result.output)")
+    #expect(folders.allSatisfy { result.output.contains($0.path) })
+    #expect(histories.allSatisfy(sandbox.exists) && sandbox.exists(sandbox.installedApp))
+    #expect(sandbox.calls() == before)
+}
+
+@Test(
+    arguments: [usualFolder, "Recall", "third"],
+    [nil, ScriptSandbox.usualKeychainService]
+)
+func deletingOneHistoryKeepsTheKeysAnotherNeeds(place: String, service: String?) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let histories = try [usualFolder, "Recall", "third"].map {
+        try sandbox.makeHistory(in: sandbox.home.appendingPathComponent($0))
+    }
+    let named = sandbox.home.appendingPathComponent(place)
+
+    let result = try await sandbox.uninstall(
+        ["--delete-data"],
+        keychainService: service,
+        dataDirectory: named.path
+    )
+
+    #expect(result.status == 0, "\(result.output)")
+    #expect(!sandbox.exists(named) && histories.filter(sandbox.exists).count == 2)
+    #expect(result.output.contains("Keeping the Keychain keys"))
+    #expect(sandbox.calls().isEmpty)
+}
+
+@Test func testKeysNeverDeleteAFolderInsideTheUsualOne() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let media = sandbox.home.appendingPathComponent("\(usualFolder)/media")
+    try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+
+    let result = try await sandbox.uninstall(["--delete-data"], dataDirectory: media.path)
+
+    #expect(result.status == 1 && sandbox.exists(media), "\(result.output)")
+    #expect(result.output.contains("Nothing was deleted: RECALL_KEYCHAIN_SERVICE is set"))
+    #expect(sandbox.calls().isEmpty)
+}
+
+@Test func aRemoteKeyThatCannotBeDeletedDoesNotHoldUpTheUninstall() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try sandbox.makeHistory(in: sandbox.dataDir)
+    try sandbox.keepKeychainItems(remoteKeys, refusing: remoteKeys[0])
+
+    let result = try await sandbox.uninstall(["--delete-data"])
+
+    #expect(result.status == 0, "\(result.output)")
+    #expect(result.output.contains("(could not be deleted)") && result.output.contains("Done."))
+    #expect(result.output.contains("Some keys may be left."))
+    #expect(sandbox.keychainItems() == remoteKeys)
 }
 
 @Test func aCustomDataFolderAloneNeverDeletesTheKeys() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
-    try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
+    try sandbox.makeHistory(in: sandbox.dataDir)
 
     let result = try await sandbox.uninstall(["--delete-data"], keychainService: nil)
     #expect(result.status == 0, "\(result.output)")
     #expect(!sandbox.exists(sandbox.dataDir))
     #expect(sandbox.calls().isEmpty)
     #expect(result.output.contains("Keeping the Keychain keys"))
+}
+
+private let usualFolder = "Library/Application Support/Recall"
+private let noFolder: [String: String?] = ["RECALL_DATA_DIR": nil]
+
+@Test(
+    arguments: ["", "  ", "\t\n"],
+    [["--delete-data"], ["--delete-data", "--dry-run"], ["--keep-data"], ["--dry-run"], []]
+)
+func anEmptyFolderNameStopsTheUninstallBeforeAnything(
+    value: String,
+    options: [String]
+) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    #expect(try await sandbox.install().status == 0)
+    let usual = sandbox.home.appendingPathComponent(usualFolder)
+    let history = usual.appendingPathComponent("recall.db")
+    try FileManager.default.createDirectory(at: usual, withIntermediateDirectories: true)
+    try Data([1]).write(to: history)
+    try sandbox.addFakeTool("pgrep", "#!/bin/sh\necho 999999901\n")
+    let before = sandbox.calls()
+
+    for service in [nil, "", ScriptSandbox.testKeychainService] {
+        let result = try await sandbox.uninstall(
+            options,
+            keychainService: service,
+            dataDirectory: value,
+            inTerminal: options.isEmpty
+        )
+
+        #expect(result.status == 1, "\(result.output)")
+        #expect(
+            result.output.contains(
+                "Nothing was changed: RECALL_DATA_DIR is set, but empty. Set it to the folder you mean."
+            )
+        )
+        #expect(!result.output.contains("==>") && !result.output.contains("Type yes"))
+        #expect(sandbox.exists(history) && sandbox.exists(sandbox.installedApp))
+        #expect(sandbox.exists(sandbox.link))
+        #expect(sandbox.calls() == before)
+    }
+}
+
+@Test(
+    arguments: ["", "  ", "\t\n"],
+    [["--keep-data"], ["--dry-run"], ["--delete-data", "--dry-run"]]
+)
+func anEmptyHomeStopsTheUninstallBeforeAnything(value: String, options: [String]) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    #expect(try await sandbox.install().status == 0)
+    let before = sandbox.calls()
+
+    let result = try await sandbox.uninstall(options, changing: ["HOME": value])
+
+    #expect(result.status == 1, "\(result.output)")
+    #expect(result.output.contains("Nothing was changed: HOME is set, but empty."))
+    #expect(sandbox.exists(sandbox.installedApp) && sandbox.exists(sandbox.link))
+    #expect(sandbox.calls() == before)
+}
+
+@Test(
+    arguments: ["--prefix", "--bin-dir"],
+    [["--dry-run"], ["--keep-data"], ["-h"], [""], ["  ", "--dry-run"], []]
+)
+func anOptionWithoutItsFolderStopsTheUninstallBeforeAnything(
+    option: String,
+    next: [String]
+) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    #expect(try await sandbox.install().status == 0)
+    let usual = sandbox.home.appendingPathComponent(usualFolder)
+    let history = usual.appendingPathComponent("recall.db")
+    try FileManager.default.createDirectory(at: usual, withIntermediateDirectories: true)
+    try Data([1]).write(to: history)
+    let before = sandbox.calls()
+
+    let result = try await sandbox.uninstall(
+        ["--delete-data", option] + next,
+        keychainService: nil,
+        changing: noFolder
+    )
+
+    #expect(result.status == 2, "\(result.output)")
+    #expect(result.output.contains("Nothing was changed: \(option) needs a folder."))
+    #expect(sandbox.exists(history) && sandbox.exists(sandbox.installedApp))
+    #expect(sandbox.exists(sandbox.link))
+    #expect(sandbox.calls() == before)
+}
+
+@Test(
+    arguments: [
+        ("not set", usualFolder), ("not set", "Recall"), ("~/\(usualFolder)", usualFolder),
+        ("~/\(usualFolder)//", usualFolder), ("~/Recall", "Recall"), ("link", usualFolder),
+        ("~/Library/../\(usualFolder)/.", usualFolder),
+    ],
+    [["--delete-data"], ["--delete-data", "--dry-run"], ["--dry-run"], []]
+)
+func testKeysNeverDeleteTheUsualHistory(
+    folder: (String, String),
+    options: [String]
+) async throws {
+    let (named, place) = folder
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    #expect(try await sandbox.install().status == 0)
+    let usual = sandbox.home.appendingPathComponent(place)
+    let history = usual.appendingPathComponent("recall.db")
+    try FileManager.default.createDirectory(at: usual, withIntermediateDirectories: true)
+    try Data([1]).write(to: history)
+    let link = sandbox.root.appendingPathComponent("link")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: usual)
+    try sandbox.addFakeTool("pgrep", "#!/bin/sh\necho 999999901\n")
+    let before = sandbox.calls()
+    let value: String? = named == "not set" ? nil : named == "link" ? link.path : named
+
+    let result = try await sandbox.uninstall(
+        options,
+        changing: ["RECALL_DATA_DIR": value],
+        inTerminal: !options.contains("--delete-data")
+    )
+
+    #expect(result.status == 1, "\(result.output)")
+    #expect(result.output.contains("Nothing was deleted: RECALL_KEYCHAIN_SERVICE is set"))
+    #expect(!result.output.contains("Type yes to delete"))
+    #expect(sandbox.exists(history) && sandbox.exists(sandbox.installedApp))
+    #expect(sandbox.exists(sandbox.link))
+    #expect(sandbox.calls() == before)
+}
+
+@Test func anEmptyKeyNameWithoutAFolderDeletesNothing() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let usual = sandbox.home.appendingPathComponent(usualFolder)
+    try FileManager.default.createDirectory(at: usual, withIntermediateDirectories: true)
+
+    let result = try await sandbox.uninstall(
+        ["--delete-data"],
+        keychainService: "",
+        changing: noFolder
+    )
+
+    #expect(result.status == 1 && sandbox.exists(usual), "\(result.output)")
+    #expect(result.output.contains("Nothing was deleted: RECALL_KEYCHAIN_SERVICE is set"))
+    #expect(sandbox.calls().isEmpty)
+
+    let kept = try await sandbox.uninstall(
+        ["--keep-data"],
+        keychainService: "",
+        changing: noFolder
+    )
+    #expect(kept.status == 0 && !kept.output.contains("--delete-data"), "\(kept.output)")
+
+    let named = try await sandbox.uninstall(
+        ["--delete-data"],
+        keychainService: "",
+        dataDirectory: usual.path
+    )
+    #expect(named.status == 0 && !sandbox.exists(usual), "\(named.output)")
+    #expect(sandbox.calls().isEmpty)
+}
+
+@Test func aDryRunThatWouldNotAskGoesOnWithTestKeys() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    #expect(try await sandbox.install().status == 0)
+    let usual = sandbox.home.appendingPathComponent(usualFolder)
+    try FileManager.default.createDirectory(at: usual, withIntermediateDirectories: true)
+
+    let result = try await sandbox.uninstall(["--dry-run"], changing: noFolder)
+
+    #expect(result.status == 0 && !result.output.contains("Would ask"), "\(result.output)")
+    #expect(sandbox.exists(usual) && sandbox.exists(sandbox.installedApp))
+}
+
+@Test func theUninstallNeverCallsTheKeychainToolByItsFullPath() throws {
+    for name in ["uninstall.sh", "lib/app-process.sh"] {
+        let script = ScriptSandbox.repoRoot.appendingPathComponent("scripts/\(name)")
+        let text = try String(contentsOf: script, encoding: .utf8)
+        #expect(!text.contains("/security"), "\(name)")
+        #expect(!text.split(whereSeparator: \.isWhitespace).contains { $0.hasPrefix("PATH=") })
+    }
+}
+
+@Test(
+    .enabled(
+        if: isGitHubsMac,
+        "Names the usual Keychain service, so it never runs on a Mac that may hold a real history"
+    )
+)
+func withoutTheMadeUpKeychainNothingIsProven() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let usual = sandbox.home.appendingPathComponent(usualFolder)
+    try FileManager.default.createDirectory(at: usual, withIntermediateDirectories: true)
+    func isProven() async throws -> Bool {
+        try await sandbox.provesItIsMadeUp(
+            usualFolder: usualFolder,
+            keychainService: nil,
+            changing: noFolder
+        )
+    }
+
+    #expect(try await isProven())
+    try sandbox.takeAwayTheMadeUpKeychain()
+    #expect(try await !isProven())
+}
+
+@Test(
+    .enabled(
+        if: isGitHubsMac,
+        "Names the usual Keychain service, so it never runs on a Mac that may hold a real history"
+    ),
+    arguments: [usualFolder, "Recall"],
+    [nil, "io.github.harsha0912.recall"]
+)
+func anOrdinaryUninstallStillDeletesTheHistoryAndItsKeys(
+    place: String,
+    service: String?
+) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let usual = sandbox.home.appendingPathComponent(place)
+    try FileManager.default.createDirectory(at: usual, withIntermediateDirectories: true)
+    try Data([1]).write(to: usual.appendingPathComponent("recall.db"))
+    let withUsualKeys = noFolder.merging(["FAKE_KEYCHAIN_HAS_USUAL_KEYS": "yes"]) { $1 }
+    for changing in [noFolder, withUsualKeys] {
+        let isMadeUp = try await sandbox.provesItIsMadeUp(
+            usualFolder: place,
+            keychainService: service,
+            changing: changing
+        )
+        try #require(isMadeUp, "The script was not started")
+    }
+
+    let kept = try await sandbox.uninstall(
+        ["--keep-data"],
+        keychainService: service,
+        changing: noFolder
+    )
+    #expect(kept.output.contains("Delete them later with: scripts/uninstall.sh --delete-data"))
+    let result = try await sandbox.uninstall(
+        ["--delete-data"],
+        keychainService: service,
+        changing: withUsualKeys
+    )
+
+    #expect(result.status == 0 && !sandbox.exists(usual), "\(result.output)")
+    let keys = sandbox.calls().filter { $0.hasPrefix("security delete") }
+    #expect(keys.count == 3)
+    #expect(keys.allSatisfy { $0.contains(" -s io.github.harsha0912.recall -a ") })
+}
+
+@Test(arguments: [nil, ScriptSandbox.testKeychainService])
+func keepingATestHistoryNamesNoLineThatDeletesTheUsualOne(service: String?) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
+
+    let result = try await sandbox.uninstall(["--keep-data"], keychainService: service)
+
+    #expect(result.status == 0 && sandbox.exists(sandbox.dataDir), "\(result.output)")
+    #expect(!result.output.contains("--delete-data"))
+}
+
+@Test(arguments: [["--keep-data"], []])
+func removingOnlyTheAppWithTestKeysNamesNoLineToDeleteTheUsualHistory(
+    options: [String]
+) async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    #expect(try await sandbox.install().status == 0)
+    let usual = sandbox.home.appendingPathComponent(usualFolder)
+    let history = usual.appendingPathComponent("recall.db")
+    try FileManager.default.createDirectory(at: usual, withIntermediateDirectories: true)
+    try Data([1]).write(to: history)
+
+    let result = try await sandbox.uninstall(options, changing: noFolder)
+
+    #expect(result.status == 0, "\(result.output)")
+    #expect(sandbox.exists(history) && !sandbox.exists(sandbox.installedApp))
+    #expect(!result.output.contains("--delete-data"))
+    #expect(!sandbox.calls().contains { $0.hasPrefix("security") })
+}
+
+@Test func aTestHistoryGoesWithItsKeysBesideTheUsualOne() async throws {
+    let sandbox = try ScriptSandbox()
+    defer { sandbox.remove() }
+    let usual = sandbox.home.appendingPathComponent(usualFolder)
+    let history = usual.appendingPathComponent("recall.db")
+    for folder in [usual, sandbox.dataDir] {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data([1]).write(to: folder.appendingPathComponent("recall.db"))
+    }
+
+    let result = try await sandbox.uninstall(["--delete-data"])
+
+    #expect(result.status == 0, "\(result.output)")
+    #expect(sandbox.exists(history) && !sandbox.exists(sandbox.dataDir))
+    let keys = sandbox.calls().filter { $0.hasPrefix("security delete") }
+    #expect(keys.count == 3)
+    #expect(keys.allSatisfy { $0.contains(" -s \(ScriptSandbox.testKeychainService) ") })
 }
 
 @Test func deleteDataWillNotDeleteAGitCheckout() async throws {
@@ -728,7 +1453,7 @@ func updateAsksOnlyItsOwnRecallToQuitAndReopensOnlyTheCopyItReplaced(
 func uninstallSaysWhatStaysOnGoogleDrive(file: String, text: String) async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
-    try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
+    try sandbox.makeHistory(in: sandbox.dataDir)
     #expect(try await !sandbox.uninstall(["--keep-data"]).output.contains("Google Drive"))
     try Data().write(to: sandbox.dataDir.appendingPathComponent(file))
     for choice in ["--keep-data", "--delete-data"] {
@@ -759,7 +1484,7 @@ func uninstallSaysWhatStaysOnGoogleDrive(file: String, text: String) async throw
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
     #expect(try await sandbox.install().status == 0)
-    try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
+    try sandbox.makeHistory(in: sandbox.dataDir)
 
     let result = try await sandbox.uninstall(["--delete-data", "--dry-run"])
     #expect(result.status == 0, "\(result.output)")
@@ -767,7 +1492,7 @@ func uninstallSaysWhatStaysOnGoogleDrive(file: String, text: String) async throw
     #expect(sandbox.exists(sandbox.link))
     #expect(sandbox.exists(sandbox.dataDir))
     #expect(sandbox.calls() == ["recall permissions"], "only install.sh may have called anything")
-    #expect(result.output.contains("would run: rm -rf \(sandbox.dataDir.path)"))
+    #expect(result.output.contains("would run: rm -f \(sandbox.dataDir.path)/recall.db"))
 }
 
 @Test func uninstallLeavesARecallLinkThatPointsElsewhere() async throws {
@@ -789,7 +1514,7 @@ func uninstallSaysWhatStaysOnGoogleDrive(file: String, text: String) async throw
 @Test func uninstallHelpPrintsUsageNotCode() async throws {
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
-    let result = try await sandbox.uninstall(["--help"])
+    let result = try await sandbox.uninstall(["--help"], dataDirectory: "")
     #expect(result.status == 0)
     #expect(result.output.hasPrefix("Removes Recall.app"))
     #expect(result.output.contains("--dry-run"))
@@ -801,12 +1526,12 @@ func uninstallSaysWhatStaysOnGoogleDrive(file: String, text: String) async throw
     let sandbox = try ScriptSandbox()
     defer { sandbox.remove() }
     #expect(try await sandbox.install().status == 0)
-    try FileManager.default.createDirectory(at: sandbox.dataDir, withIntermediateDirectories: true)
+    try sandbox.makeHistory(in: sandbox.dataDir)
 
     let result = try await sandbox.uninstall(["--dry-run"], inTerminal: true)
     #expect(result.status == 0, "\(result.output)")
     #expect(!result.output.contains("Type yes"))
-    #expect(result.output.contains("Would ask whether to delete"))
+    #expect(result.output.contains("Would ask: Delete all recorded history"))
     #expect(sandbox.exists(sandbox.installedApp))
     #expect(sandbox.exists(sandbox.dataDir))
     #expect(sandbox.calls() == ["recall permissions"], "only install.sh may have called anything")
