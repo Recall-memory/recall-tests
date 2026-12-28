@@ -16,46 +16,47 @@ jobs:
   turns:
     strategy:
       fail-fast: false
+      max-parallel: 6
       matrix:
         include:
           - mac: 1
-            seed: 114
+            seed: 15114
             order: old new
           - mac: 2
-            seed: 214
+            seed: 15214
             order: new old
           - mac: 3
-            seed: 314
+            seed: 15314
             order: old new
           - mac: 4
-            seed: 414
+            seed: 15414
             order: new old
           - mac: 5
-            seed: 514
+            seed: 15514
             order: old new
           - mac: 6
-            seed: 614
+            seed: 15614
             order: new old
           - mac: 7
-            seed: 714
+            seed: 15714
             order: old new
           - mac: 8
-            seed: 814
+            seed: 15814
             order: new old
           - mac: 9
-            seed: 914
+            seed: 15914
             order: old new
           - mac: 10
-            seed: 1014
+            seed: 16014
             order: new old
           - mac: 11
-            seed: 1114
+            seed: 16114
             order: old new
           - mac: 12
-            seed: 1214
+            seed: 16214
             order: new old
     name: turns-${{ matrix.mac }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
@@ -65,13 +66,13 @@ jobs:
         with:
           name: app-use
           path: zips/old
-          run-id: 51844705177
+          run-id: 52043339462
           github-token: ${{ github.token }}
       - uses: actions/download-artifact@v8
         with:
           name: app-use
           path: zips/new
-          run-id: 52025045629
+          run-id: 52181950038
           github-token: ${{ github.token }}
       - name: Take turns
         timeout-minutes: 110
