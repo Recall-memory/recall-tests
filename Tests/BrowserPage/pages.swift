@@ -90,6 +90,21 @@ func windows() -> [Int: String] {
 func shows(_ words: String) -> Bool { windows().values.contains { $0.contains(words) } }
 func listed() -> String { "\(windows().count) windows, titles \(windows().values.sorted())" }
 
+func follow(_ numbers: [Int], _ what: String) {
+    var past = 0
+    for seconds in [0, 1, 2, 3] {
+        wait(Double(seconds))
+        past += seconds
+        let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+        for number in numbers {
+            let own = list.first { ($0[kCGWindowNumber as String] as? NSNumber)?.intValue == number }
+            let isShown = (own?[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true
+            let title = own?[kCGWindowName as String] as? String ?? "none"
+            print("list   \(what), \(past) s later: \(own == nil ? "not listed" : isShown ? "listed, on the screen" : "listed, not on the screen"), title \(title), memory \(own?[kCGWindowMemoryUsage as String] ?? "none"), alpha \(own?[kCGWindowAlpha as String] ?? "none")")
+        }
+    }
+}
+
 func application() -> AXUIElement { AXUIElementCreateApplication(browser()?.processIdentifier ?? -1) }
 
 func start(_ number: Int) {
@@ -136,9 +151,10 @@ say("page 2 opens", until(15) { shows("Page 2") }, listed())
 wait(2)
 start(2)
 
+let first = windows().keys.sorted()
 say("click the yellow button", corner("AXMinimizeButton"))
 say("the window leaves the screen", until(8) { windows().isEmpty }, listed())
-wait(5)
+follow(first, "after yellow")
 let titles = (value(application(), "AXWindows") as? [AXUIElement] ?? []).map { text($0, "AXTitle") }
 say("the page goes on in the Dock", titles.contains { $0.contains("Page 2 running") }, "\(titles)")
 let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first
@@ -146,8 +162,11 @@ let picture = find(AXUIElementCreateApplication(dock?.processIdentifier ?? -1)) 
 say("click the picture in the Dock", click(picture))
 say("the window comes back", until(8) { shows("Page 2") }, listed())
 wait(1)
+let second = windows().keys.sorted()
+say("it kept its number", first == second)
 say("click the red button", corner("AXCloseButton"))
 say("no window is left", until(8) { windows().isEmpty }, listed())
+follow(second, "after red")
 
 browser()?.activate()
 wait(1)
@@ -170,8 +189,10 @@ say("page 3 opens", until(15) { shows("Page 3") }, listed())
 say("it is in the same window, the only one", windows().count == 1 && windows().keys.first == own)
 wait(2)
 start(3)
+let third = windows().keys.sorted()
 say("click the red button", corner("AXCloseButton"))
 say("no window is left", until(8) { windows().isEmpty }, listed())
+follow(third, "after red, private")
 say("Safari, Quit Safari", menu("Safari", "Quit Safari"))
 say("Safari is gone", until(15) { browser() == nil })
 print(failed == 0 ? "ALL STEPS WORKED" : "\(failed) steps failed")
