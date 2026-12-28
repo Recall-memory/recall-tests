@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Is a page that doesn't change saved again when somebody goes to another window and back?
 Made-up page and notes, only for a throwaway cloud Mac. Usage: still.py ZIP TURN"""
-import http.server, json, pathlib, queue, random, subprocess, sys, threading, time
+import http.server, json, pathlib, queue, random, shutil, subprocess, sys, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "BothDisplays"))
@@ -110,7 +110,10 @@ def visit(stay):
 
 def settings(recall, stay):
     said = kit.run(kit.WORK / "helper", "menu", recall.process.pid, "Settings", limit=40)[1]
-    time.sleep(0.7)
+    for _ in range(40):
+        if '"Recall"' in front():
+            break
+        time.sleep(0.05)
     since, seen = time.time(), front()
     busy(stay)
     arrived = go("Google Chrome")
@@ -133,10 +136,13 @@ def main():
     kit.prepare()
     for source, name in (("board", "board"), ("helper", "helper")):
         subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-O", str(HERE / f"{source}.swift"), "-o", str(kit.WORK / name)], check=True)
+    (kit.WORK / "work").unlink(missing_ok=True)
+    shutil.copy2(kit.WORK / "helper", kit.WORK / "work")
     kit.run("/usr/bin/pkill", "-9", "-x", "Safari")
     kit.run("/usr/bin/sudo", "-n", "/usr/bin/xattr", "-dr", "com.apple.quarantine", CHROME)
     tools["mouse"] = Talker("mouse", kit.WORK / "board", "mouse")
     recall = kit.Recall("still", None)
+    kit.say("STARTED", [line[:90] for line in recall.state().get("sources") or [] if line.startswith(("Screen text", "Visual"))])
     notes = kit.WORK / "Shopping notes.txt"
     notes.write_text("Made-up shopping notes. Buy seeds, gloves and a small shovel for the garden.\n")
     kit.run("/usr/bin/open", "-a", "TextEdit", notes)

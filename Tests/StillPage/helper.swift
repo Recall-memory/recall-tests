@@ -41,6 +41,24 @@ func menu(_ pid: Int32, _ wanted: String) {
     }
 }
 
+func button(_ pid: Int32, _ wanted: String) {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 5)
+    var queue = attribute(app, "AXWindows") as? [AXUIElement] ?? []
+    var index = 0
+    while index < queue.count, index < 1500 {
+        let item = queue[index]
+        if attribute(item, "AXRole") as? String == "AXButton",
+            title(item) == wanted || attribute(item, "AXDescription") as? String == wanted
+        {
+            return print("PRESS \(wanted) \(AXUIElementPerformAction(item, "AXPress" as CFString).rawValue)")
+        }
+        queue += kids(item)
+        index += 1
+    }
+    print("PRESS missing \(wanted) in \(queue.count), trusted \(AXIsProcessTrusted())")
+}
+
 func press(_ code: CGKeyCode, _ flags: CGEventFlags = []) {
     for down in [true, false] {
         let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
@@ -166,6 +184,8 @@ final class Crowd: NSObject, NSApplicationDelegate {
 
 if args.count == 4, args[1] == "menu", let pid = Int32(args[2]) {
     menu(pid, args[3])
+} else if args.count == 4, args[1] == "press", let pid = Int32(args[2]) {
+    button(pid, args[3])
 } else if args.count == 3, args[1] == "type" {
     type(args[2])
 } else if args.count == 3, args[1] == "keys" {

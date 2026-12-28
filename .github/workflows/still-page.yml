@@ -21,8 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { mac: macos-26, turn: 1 }
-          - { mac: macos-26, turn: 2 }
+          - { mac: xcode-27, turn: 4 }
+          - { mac: xcode-27, turn: 5 }
           - { mac: macos-15, turn: 3 }
     env:
       APP_COMMIT: 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
