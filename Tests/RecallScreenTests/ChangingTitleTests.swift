@@ -106,13 +106,18 @@ private func picturesKept(titles: (Int) -> String) async -> Int {
         ("Thinking", "Thinking."), ("Thinking..", "Thinking..."), ("Thinking…", "Thinking"),
         ("Thinking.. — 80×24", "Thinking. — 80×24"), ("cd ..", "cd | .."),
         ("Building…⠋", "Building…"), ("Thinking⠋...", "Thinking..."), ("⠋- x", "- x"),
-        ("⠋ |", "⠙ |"), ("⠋ -", "⠙ -"),
+        ("⠋ |", "⠙ |"), ("⠋ -", "⠙ -"), ("cd .", "cd"),
+        ("[ ! ] Action Required | Fix it | app", "[ . ] Action Required | Fix it | app"),
+        ("~ — [ ! ] Fix it — 80×24", "~ — [ . ] Fix it — 80×24"),
     ]
     let different = [
         ("bash", "zsh"), ("notes 1", "Private 1"), ("⠋", "⠙"), ("", "⠙"), ("⠋ a", "⠋ A"),
         ("1 a", "a"), ("a/b", "a b"), ("a-b", "a b"), ("a-b", "ab"), ("a /b", "a b"),
         ("cd ..", "cd"), ("a.txt", "atxt"), ("a..b", "ab"), ("v1.", "v1"), ("...", ""),
-        ("|", "/"), ("-- a", "a"), ("(a)", "a"), ("a _ b", "a b"),
+        ("|", "/"), ("-- a", "a"), ("(a)", "a"), ("[ ! ] a", "a"), ("[!] a", "[.] a"),
+        ("Wow!", "Wow"), ("a!b", "ab"), ("!! a", "a"), ("!", "."), ("a ..", "a"),
+        ("a !b", "a b"), ("cd ..", "cd ."), ("[ ! ] a", "( ! ) a"), ("[ ! ] a", "[ x ] a"),
+        ("a _ b", "a b"),
     ]
     for (title, checked) in same {
         #expect(ChangingTitle.onlySpinsOrCounts(title, since: checked))
@@ -134,6 +139,11 @@ private func picturesKept(titles: (Int) -> String) async -> Int {
     let lines = Array("|/-\\")
     #expect(await picturesKept { "\(lines[$0 % lines.count]) codex" } == 30)
     #expect(await picturesKept { "Thinking" + String(repeating: ".", count: $0 % 4) } == 30)
+    #expect(
+        await picturesKept {
+            "[ \($0 / 10 % 2 == 0 ? "!" : ".") ] Action Required | Fix login bug | app"
+        } == 30
+    )
 }
 
 private let signsThatHide = [
@@ -183,6 +193,8 @@ private let signsNearAPrivateWord = [
     ("secret\u{2026}", "a secret.", "a secret"),
     (". b", "a b", "a\u{2026} b"),
     ("-", "a | b", "a / b"),
+    ("[ ! ] secret", "[ . ] secret", "[ | ] secret"),
+    ("Room!", "Room | a", "Room . a"),
 ]
 
 @Test(arguments: signsNearAPrivateWord)

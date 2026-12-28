@@ -75,7 +75,7 @@ enum ChangingTitle {
     }
 
     private static func isLoneSign(at index: Int, in scalars: [Unicode.Scalar]) -> Bool {
-        guard isSign(scalars[index]) else { return false }
+        guard isSign(scalars[index]) || scalars[index] == "." else { return false }
         return (index == 0 || scalars[index - 1] == " ")
             && (index == scalars.count - 1 || scalars[index + 1] == " ")
     }
@@ -88,7 +88,7 @@ enum ChangingTitle {
     }
 
     private static func isSign(_ scalar: Unicode.Scalar) -> Bool {
-        "|/-\\+".unicodeScalars.contains(scalar)
+        "|/-\\+!".unicodeScalars.contains(scalar)
     }
 
     private static func isDot(_ scalar: Unicode.Scalar) -> Bool {
