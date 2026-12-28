@@ -1,0 +1,24 @@
+name: Cuts
+
+on:
+  push:
+    branches: [test/pause-pages]
+
+permissions:
+  contents: read
+
+jobs:
+  cuts:
+    runs-on: macos-26
+    timeout-minutes: 42
+    env:
+      RECALL_CLOUD_JOB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          export OUT="$RUNNER_TEMP/cuts"
+          mkdir "$OUT"
+          cp -R Tests/Cuts "$OUT/tool"
+          /usr/bin/python3 -B "$OUT/tool/interrupt.py" stop 36
