@@ -21,6 +21,7 @@ jobs:
       matrix:
         include:
           - {mac: macos-15, run: live.sh}
+          - {mac: xcode-27, run: site.sh}
     steps:
       - uses: actions/checkout@v7
         with:
