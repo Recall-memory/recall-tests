@@ -28,13 +28,15 @@ final class Holder: NSObject, NSApplicationDelegate {
     let display: UInt32
     let color: NSColor
     let isFull: Bool
+    let isStill: Bool
     var window: NSWindow?
     var signals: (any DispatchSourceSignal)?
 
-    init(display: UInt32, color: NSColor, isFull: Bool) {
+    init(display: UInt32, color: NSColor, isFull: Bool, isStill: Bool) {
         self.display = display
         self.color = color
         self.isFull = isFull
+        self.isStill = isStill
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) { place(tries: 50) }
@@ -77,6 +79,7 @@ final class Holder: NSObject, NSApplicationDelegate {
         source.resume()
         signals = source
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+            guard !self.isStill else { return }
             page.step = Int(Date().timeIntervalSince1970 * 2)
             page.needsDisplay = true
         }
@@ -182,7 +185,12 @@ if words.count == 3, words[1] == "look" {
         words[3] == "red"
         ? NSColor(srgbRed: 0.9, green: 0.1, blue: 0.1, alpha: 1)
         : NSColor(srgbRed: 0.9, green: 0.1, blue: 0.9, alpha: 1)
-    let holder = Holder(display: display, color: color, isFull: words[4] == "full")
+    let holder = Holder(
+        display: display,
+        color: color,
+        isFull: words[4] == "full",
+        isStill: words[4] == "still"
+    )
     app.delegate = holder
     app.setActivationPolicy(.regular)
     app.run()

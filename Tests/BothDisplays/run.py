@@ -446,6 +446,29 @@ def count_all(name, pieces, alone, turns, together, every=False):
     open_all(recall, name, since, until)
 
 
+def replay_still(name):
+    recall = Recall(name, 10)
+    recall.save_every_window()
+    page = show_page("first", main_display(), "still")
+    check(f"{name}: video starts", recall.wait_until_filming(), recall.video())
+    time.sleep(480)
+    say("  RECORDED", recall.video())
+    check(f"{name}: the choice is still on at the end", recall.saves_every_window())
+    subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-O", str(HERE.parent / "ReplayStill/hand.swift"), "-o", str(WORK / "hand")], check=True)
+    env = dict(os.environ, HAND_PID=str(recall.process.pid))
+    told = subprocess.run(["/usr/bin/python3", "-B", str(HERE.parent / "ReplayStill/replay.py"), "Recall", str(WORK / "hand")], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1500)
+    for line in (told.stdout + told.stderr).splitlines():
+        say("  ", line)
+    if told.returncode == 2:
+        say(run(WORK / "hand", "list", "Recall", env=env)[1][:6000])
+        run("/usr/sbin/screencapture", "-x", KEPT / f"{name}.png")
+    wanted = os.environ["REPLAY_SHOULD_BE"]
+    last = (told.stdout.strip().splitlines() or ["nothing"])[-1]
+    check(f"{name}: the answer is {wanted}", last.startswith(wanted + ":"), last)
+    recall.quit()
+    end(page)
+
+
 def main_display():
     return next(number for number, place in displays().items() if place == "main")
 
@@ -535,6 +558,7 @@ CASE = {
     "short-every": lambda: count_all("short-every", 10, 30, 1, 210, every=True),
     "count-every": lambda: count_all("count-every", 30, 45, 2, 220, every=True),
     "normal-every": lambda: count_all("normal-every", None, 10, 1, 330, every=True),
+    "replay-still": lambda: replay_still("replay-still"),
     "full": lambda: two_displays("full", 1600, 1000, 5000, 0, "full", 80),
 }
 
@@ -543,12 +567,13 @@ try:
     for case in CASES:
         say("CASE", case)
         mouse = WORK / f"mouse-{case}.log"
-        spawn(mouse, WORK / "page", "mouse")
+        if case != "replay-still":
+            spawn(mouse, WORK / "page", "mouse")
         try:
             CASE[case]()
         except Exception as error:
             check(f"{case}: ran to its end", False, f"{type(error).__name__} {error}")
-        say(" ", mouse.read_text().strip().splitlines()[-1:])
+        say(" ", mouse.read_text().strip().splitlines()[-1:] if mouse.exists() else "no mouse")
         for child in children:
             end(child)
 finally:

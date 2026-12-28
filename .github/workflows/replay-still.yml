@@ -1,0 +1,98 @@
+name: Replay on a still screen
+
+on:
+  push:
+    branches: [test/replay-first-picture-27]
+
+concurrency:
+  group: replay-still-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  RECALL_CLOUD_JOB: "1"
+  BEFORE: cea044fd280720a3278322b077aced658f5b3e98
+  BUILD_TOOLS: 56ffd83d9040aea48a72af6d3726ab4aca85620d
+
+jobs:
+  build-app:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 20
+      - name: Build the app with the repair, with the same tools as the one before
+        run: |
+          set -o pipefail
+          test "$(git diff --name-only "$BEFORE" HEAD -- Sources Package.swift Package.resolved scripts)" = Sources/RecallStorage/CoverageReader.swift
+          git fetch -q --depth 1 origin "$BUILD_TOOLS"
+          git worktree add -q --detach "$RUNNER_TEMP/tools" "$BUILD_TOOLS"
+          "$RUNNER_TEMP/tools/Tests/CrashRun/crash.sh" build "$GITHUB_SHA" /private/tmp/recallcrash 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-with-repair
+          path: /private/tmp/recallcrash/Recall-test-only.zip
+          if-no-files-found: error
+          retention-days: 2
+
+  before:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      APP_COMMIT: cea044fd280720a3278322b077aced658f5b3e98
+      REPLAY_SHOULD_BE: BAD
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: zip
+          run-id: 52141886736
+          github-token: ${{ github.token }}
+      - name: Replay with the app before the repair
+        run: |
+          set -o pipefail
+          caffeinate -d -i /usr/bin/python3 -B Tests/BothDisplays/run.py zip/Recall-test-only.zip replay-still 2>&1 | tee "$RUNNER_TEMP/replay.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: replay-before
+          path: |
+            ${{ runner.temp }}/replay.txt
+            ${{ runner.temp }}/kept
+          retention-days: 7
+
+  repaired:
+    needs: build-app
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      APP_COMMIT: ${{ github.sha }}
+      REPLAY_SHOULD_BE: GOOD
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-with-repair
+          path: zip
+      - name: Replay with the repaired app
+        run: |
+          set -o pipefail
+          caffeinate -d -i /usr/bin/python3 -B Tests/BothDisplays/run.py zip/Recall-test-only.zip replay-still 2>&1 | tee "$RUNNER_TEMP/replay.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: replay-repaired
+          path: |
+            ${{ runner.temp }}/replay.txt
+            ${{ runner.temp }}/kept
+          retention-days: 7
