@@ -64,7 +64,7 @@ ALLOW
   drive open 240; status "before start" paused; left_mic=0
   if ! tail -2 "$log" | grep "^STATUS $n before start" | grep -q "'microphone': 'not-asked'" && [ "$broken" = 0 ]; then if [ "$n" = 1 ]; then fault "the microphone was already answered"; else left_mic=1; say "LEFT round $n: the microphone was still allowed, its question isn't tested"; fi; fi
   if [ "$kind" = panel ]; then drive first 300; else
-    drive allow 420; status "after permissions" paused
+    drive allow 600; status "after permissions" paused
     drive start 120; status "after start" recording
     drive find 300; status "after the first words" recording
     drive again 240; status "after the second start" recording
@@ -73,4 +73,8 @@ ALLOW
   if [ "$broken" = 1 ] && [ "$bad" = "$before" ]; then script=$((script+1)); say "ROUND $n SCRIPT"; elif [ "$bad" = "$before" ]; then good=$((good+1)); say "ROUND $n GOOD"; [ "$n" = 1 ] || rm -rf "$p/pics"; else red=$((red+1)); say "ROUND $n RED"; fi
 done
 say "RESULT $kind macOS $(sw_vers -productVersion): $((good+red)) first starts, $good good, $red red, $script broken off by the script"
+if [ "$kind" = start ] && [ "${PART:-1}" = 1 ]; then
+  n=trial; p="$top/trial"; mkdir -p "$p/pics"; : > "$p/driver.txt"; touch "$p/start"; broken=0
+  cp "$top/r1/allow.sh" "$p/allow.sh"; clear_mac; say "== TRIAL, not counted"; drive open 240; drive probe 240
+fi
 [ "$red" = 0 ] && [ "$good" -gt 0 ]

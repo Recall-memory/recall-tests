@@ -232,13 +232,19 @@ func give(_ permission: String, _ service: String, done: () -> Bool) {
     guard pressRecall("\(permission): Allow") else { event("miss", "No button for \(permission)"); return allowByScript(service) }
     guard patient("System Settings opens", 25, { settingsPane() != nil }) else { event("miss", "System Settings didn't open"); return allowByScript(service) }
     let tile = { recallHas { e in words(e).contains { $0.hasSuffix("drag into the list") } }.flatMap(frame) }
-    wait(12) { tile() != nil }; spin(2.5)
+    let pressed = Date()
+    var before = ""
+    let watch = {
+        let now = "panel \(helper() != nil), \(everything())"
+        if now != before { say("WATCH \(permission.prefix(6)) \(String(format: "%.2f", Date().timeIntervalSince(pressed))): \(now)"); before = now }
+    }
+    wait(12) { watch(); return tile() != nil }; wait(2.5) { watch(); return false }
     survey("\(permission) settings"); if let p = settingsPane() { tree(p.pid, "\(permission) settings") }
     picture("\(permission.prefix(6))-panel")
     if let from = tile(), let s = settingsPane() {
         let to = dropPlace(s)
         say("DRAG from \(center(from)) to \(to)"); drag(center(from), to)
-    } else { event("miss", "Recall's drag panel wasn't there") }
+    } else { event("miss", "Recall's drag panel wasn't there"); lost(permission) }
     wait(8) { passwordPid() != nil || reopenQuestion() != nil || done() }
     let locked = passwordPid() != nil
     if locked { leavePassword(); spin(1) }
@@ -554,6 +560,43 @@ func everything() -> String {
     let list = panes().map { "\($0.owner)|\($0.title.prefix(30))|\($0.layer)|\(Int($0.frame.minX)),\(Int($0.frame.minY)) \(Int($0.frame.width))x\(Int($0.frame.height))" }.joined(separator: " ; ")
     return "front \(front), Settings running \(count), \(list)"
 }
+func recallWindows() -> String {
+    let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+    let own = recallPid()
+    return list.filter { $0["kCGWindowOwnerPID"] as? pid_t == own }.map { w in
+        "\(w["kCGWindowName"] as? String ?? "")|\(w["kCGWindowLayer"] as? Int ?? 0)|shown \(w["kCGWindowIsOnscreen"] as? Bool ?? false)|alpha \(w["kCGWindowAlpha"] as? Double ?? -1)"
+    }.joined(separator: " ; ")
+}
+func lost(_ permission: String) {
+    say("LOST \(everything())"); say("LOST Recall's windows: \(recallWindows())"); say("LOST granted \(allowed(permission))")
+    picture("\(permission.prefix(6))-lost")
+    func back(_ how: String, _ limit: Double) -> Bool {
+        let came = wait(limit) { helper() != nil }
+        event("note", "\(permission.prefix(6)) panel, \(how): \(came ? "it is there" : "it isn't there")")
+        say("LOST \(how): \(everything())")
+        return came
+    }
+    if back("after 8 more seconds", 8) { return }
+    if let s = settingsPane() { click(CGPoint(x: s.frame.maxX - 90, y: s.frame.minY + 26)) }
+    if back("after a click on System Settings", 4) { return }
+    show(welcome()); spin(1.5); say("LOST Recall in front: \(everything())")
+    tool("/usr/bin/open", ["-b", settingsApp])
+    if back("after Recall and System Settings came to the front again", 6) { return }
+    show(welcome()); spin(1)
+    guard pressRecall("\(permission): Allow") else { return event("note", "No Allow button to press again") }
+    if back("after Allow again", 12) { return }
+    say("LOST at the end, Recall's windows: \(recallWindows())")
+}
+func stepProbe() {
+    event("step", "Close the panel on purpose, then look for it")
+    closeSettings(); show(welcome()); spin(1)
+    guard pressRecall("Accessibility: Allow"), wait(25, { helper() != nil }) else { event("note", "The panel never came in the trial"); return lost("Accessibility") }
+    spin(2)
+    guard let x = helperButton({ $0 == "Close" }) else { return event("note", "No close button in the trial") }
+    press(x)
+    event("note", "Closed on purpose: \(wait(4) { helper() == nil })")
+    lost("Accessibility")
+}
 func openPanel() -> Bool {
     guard pressRecall("Screen & System Audio Recording: Allow") else { event("note", "No Allow button"); return false }
     wait(25) { settingsPane() != nil }
@@ -646,7 +689,7 @@ func stepFirstPanel() {
 }
 glide(CGPoint(x: 660, y: 540), 0.3); spin(1)
 let plans: [String: [() -> Void]] = [
-    "first": [stepAccessibility, stepFirstPanel], "panel": [stepAccessibility, stepPanel], "return": [stepAccessibility, stepReturn, stepPlus], "web": [stepWeb], "install": [stepInstall], "open": [stepOpen, stepWelcome, stepPaused],
+    "probe": [stepProbe], "first": [stepAccessibility, stepFirstPanel], "panel": [stepAccessibility, stepPanel], "return": [stepAccessibility, stepReturn, stepPlus], "web": [stepWeb], "install": [stepInstall], "open": [stepOpen, stepWelcome, stepPaused],
     "allow": [stepAccessibility, stepScreen, stepMicrophone, stepRest], "start": [stepStart],
     "find": [stepNote, stepSearch, stepMenu], "again": [stepAgain],
 ]
