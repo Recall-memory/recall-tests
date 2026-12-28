@@ -8,12 +8,13 @@ typealias Instant = ContinuousClock.Instant
 struct NotClear: Error {}
 
 enum Shape: String, Sendable {
-    case steady, marked, turning, filler
+    case steady, marked, unnamed, turning, filler
 
     var frame: CGRect {
         switch self {
         case .steady: CGRect(x: 100, y: 200, width: 300, height: 220)
         case .marked: CGRect(x: 500, y: 200, width: 300, height: 220)
+        case .unnamed: CGRect(x: 100, y: 20, width: 300, height: 150)
         case .turning: CGRect(x: 100, y: 200, width: 300, height: 220)
         case .filler: CGRect(x: 850, y: 100, width: 24, height: 24)
         }
@@ -24,6 +25,7 @@ enum Shape: String, Sendable {
         switch self {
         case .steady: return NSColor(srgbRed: 0, green: 0, blue: level, alpha: 1)
         case .marked: return NSColor(srgbRed: level, green: 0, blue: level, alpha: 1)
+        case .unnamed: return NSColor(srgbRed: level, green: 0, blue: 0, alpha: 1)
         case .turning: return NSColor(srgbRed: 0, green: level, blue: 0, alpha: 1)
         case .filler: return NSColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
         }
@@ -87,6 +89,7 @@ struct Points: Sendable {
 
     var one = 0
     var two = 0
+    var three = 0
 
     static func read(_ buffer: CVPixelBuffer) -> Points? {
         guard CVPixelBufferGetPixelFormatType(buffer) == format else { return nil }
@@ -102,6 +105,7 @@ struct Points: Sendable {
                 let red = row[2 * x + 1]
                 if blue >= 200, red <= 125 { found.one += 1 }
                 if blue >= 150, red >= 150 { found.two += 1 }
+                if blue <= 125, red >= 150 { found.three += 1 }
             }
         }
         return found
@@ -167,7 +171,9 @@ struct Block: Sendable {
     var frames: [Seen] = []
 
     var isClear: Bool {
-        frames.allSatisfy { frame in frame.points.map { $0.two < Points.trace } ?? false }
+        frames.allSatisfy { frame in
+            frame.points.map { $0.two < Points.trace && $0.three < Points.trace } ?? false
+        }
     }
 
     var inside: Int {
@@ -182,8 +188,14 @@ struct Block: Sendable {
         changes.map { Int(($0.to - $0.from) / Duration.milliseconds(1)) }.sorted()
     }
 
-    static func shows(_ frames: [Seen]) -> Bool {
-        frames.contains { ($0.points?.two ?? 0) >= Points.enough }
+    static func shows(
+        _ wanted: KeyPath<Points, Int>,
+        without other: KeyPath<Points, Int>,
+        in frames: [Seen]
+    ) -> Bool {
+        let points = frames.compactMap(\.points)
+        return points.contains { $0[keyPath: wanted] >= Points.enough }
+            && points.allSatisfy { $0[keyPath: other] < Points.trace }
     }
 }
 
@@ -273,16 +285,20 @@ struct Screens {
         }
     }
 
-    func change(except others: [Process]) async throws -> (from: Instant, to: Instant) {
+    func change(except others: [Process], adding more: [Process] = []) async throws
+        -> (from: Instant, to: Instant)
+    {
         let listed = try await content()
         let filters = try displays.map {
-            try filter($0, in: listed, including: programs, except: others)
+            try filter($0, in: listed, including: programs + more, except: others)
         }
-        let start = Instant.now
+        var time = (from: Instant.now, to: Instant.now)
         for (stream, filter) in zip(streams, filters) {
+            time.from = .now
             try await stream.updateContentFilter(filter)
+            time.to = .now
         }
-        return (start, .now)
+        return time
     }
 
     func stop() async {
@@ -292,24 +308,33 @@ struct Screens {
 
 struct Round {
     static let blocks = 4
-    static let changes = 40
+    static let changes = 60
 
     var name: String
     var screens: Screens
     var marked: Process
+    var unnamed: Process
     var turning: Process
 
     var second: Frames { screens.frames[1] }
 
     func control() async throws {
         _ = try await screens.change(except: [])
-        try await Task.sleep(for: .seconds(1))
-        _ = second.take()
-        try await Task.sleep(for: .seconds(1))
-        guard Block.shows(second.take()) else { throw NotClear() }
+        let withWindow = try await later()
+        guard Block.shows(\.two, without: \.three, in: withWindow) else { throw NotClear() }
+        _ = try await screens.change(except: [marked], adding: [unnamed])
+        let withProgram = try await later()
+        guard Block.shows(\.three, without: \.two, in: withProgram) else { throw NotClear() }
         _ = try await screens.change(except: [marked])
         try await Task.sleep(for: .seconds(2.5))
         _ = second.take()
+    }
+
+    private func later() async throws -> [Seen] {
+        try await Task.sleep(for: .seconds(2.5))
+        _ = second.take()
+        try await Task.sleep(for: .seconds(1))
+        return second.take()
     }
 
     func block(_ number: Int) async throws -> Block {
@@ -341,12 +366,17 @@ func end(_ process: Process) async {
     if process.isRunning { kill(process.processIdentifier, SIGKILL) }
 }
 
-func measure(program: String, isLoaded: Bool) async throws -> (changes: Int, inside: Int) {
+func measure(program: String, other: String, isLoaded: Bool) async throws
+    -> (changes: Int, inside: Int)
+{
     let displays = try await content().displays.sorted { $0.frame.minX < $1.frame.minX }
     guard displays.count == 2 else { throw NotClear() }
     let shifts = displays.map { String(Double($0.frame.minX)) }
     var running: [Process] = []
+    var hidden: [Process] = []
     do {
+        let unnamed = try started(other, ["window", Shape.unnamed.rawValue, shifts[1]])
+        hidden.append(unnamed)
         let steady = try started(program, ["window", Shape.steady.rawValue, shifts[1]])
         running.append(steady)
         let marked = try started(program, ["window", Shape.marked.rawValue, shifts[1]])
@@ -359,7 +389,7 @@ func measure(program: String, isLoaded: Bool) async throws -> (changes: Int, ins
                 running.append(try started(program, ["window", Shape.filler.rawValue, shift]))
             }
         }
-        for process in running {
+        for process in running + hidden {
             guard try await isListed(process) else { throw NotClear() }
         }
         let screens = try await Screens(displays, including: running, except: [marked])
@@ -372,6 +402,7 @@ func measure(program: String, isLoaded: Bool) async throws -> (changes: Int, ins
             name: isLoaded ? "2" : "1",
             screens: screens,
             marked: marked,
+            unnamed: unnamed,
             turning: turning
         )
         var total = (changes: 0, inside: 0)
@@ -383,10 +414,10 @@ func measure(program: String, isLoaded: Bool) async throws -> (changes: Int, ins
         }
         try await round.control()
         await screens.stop()
-        for process in running { await end(process) }
+        for process in running + hidden { await end(process) }
         return total
     } catch {
-        for process in running { await end(process) }
+        for process in running + hidden { await end(process) }
         throw error
     }
 }
@@ -396,13 +427,13 @@ func say(_ line: String) {
     fflush(stdout)
 }
 
-func run(program: String) async -> Bool {
+func run(program: String, other: String) async -> Bool {
     _ = await MainActor.run { NSApplication.shared }
     do {
         guard CGPreflightScreenCaptureAccess() else { throw NotClear() }
         var total = (changes: 0, inside: 0)
         for isLoaded in [false, true] {
-            let part = try await measure(program: program, isLoaded: isLoaded)
+            let part = try await measure(program: program, other: other, isLoaded: isLoaded)
             total.changes += part.changes
             total.inside += part.inside
         }
@@ -418,29 +449,37 @@ func run(program: String) async -> Bool {
 func check() -> Bool {
     let one = Points.made(blue: 240, red: 110).flatMap(Points.read)
     let two = Points.made(blue: 202, red: 222).flatMap(Points.read)
+    let three = Points.made(blue: 90, red: 240).flatMap(Points.read)
     let green = Points.made(blue: 44, red: 32).flatMap(Points.read)
     let now = Instant.now
     func seen(_ points: Points?, after seconds: Double = 0) -> Seen {
         Seen(at: now + .milliseconds(Int(seconds * 1_000)), points: points)
     }
     let clean = seen(Points(one: 900))
+    let marked = seen(Points(one: 900, two: Points.enough))
+    let unnamed = seen(Points(one: 900, three: Points.enough))
     let changes = [(from: now, to: now + .seconds(1))]
     let timed = Block(
         changes: changes,
         frames: [seen(Points(one: 900), after: 0.5), seen(Points(), after: 1.5)]
     )
     let checks = [
-        one?.one == 200 && one?.two == 0,
-        two?.one == 0 && two?.two == 200,
-        green?.one == 0 && green?.two == 0,
+        one?.one == 200 && one?.two == 0 && one?.three == 0,
+        two?.one == 0 && two?.two == 200 && two?.three == 0,
+        three?.one == 0 && three?.two == 0 && three?.three == 200,
+        green?.one == 0 && green?.two == 0 && green?.three == 0,
         Block(frames: [clean, clean]).isClear,
         !Block(frames: [clean, seen(Points(one: 900, two: Points.trace))]).isClear,
+        !Block(frames: [clean, seen(Points(one: 900, three: Points.trace))]).isClear,
         !Block(frames: [clean, seen(nil)]).isClear,
         timed.inside == 1,
         timed.bare == 1,
         timed.times == [1_000],
-        Block.shows([clean, seen(Points(two: Points.enough))]),
-        !Block.shows([clean, seen(Points(two: Points.enough - 1))]),
+        Block.shows(\.two, without: \.three, in: [clean, marked]),
+        !Block.shows(\.three, without: \.two, in: [clean, marked]),
+        !Block.shows(\.two, without: \.three, in: [clean, marked, unnamed]),
+        Block.shows(\.three, without: \.two, in: [clean, unnamed]),
+        !Block.shows(\.two, without: \.three, in: [seen(Points(two: Points.enough - 1))]),
     ]
     say("check \(checks.count { $0 }) of \(checks.count)")
     return checks.allSatisfy { $0 }
@@ -463,7 +502,7 @@ if words.count == 3, words[0] == "window", let shape = Shape(rawValue: words[1])
     let limit = Instant.now + .seconds(1_500)
     while Instant.now < limit, getppid() != 1 {}
     exit(0)
-} else if words.count == 2, words[0] == "run" {
-    exit(await run(program: words[1]) ? 0 : 5)
+} else if words.count == 3, words[0] == "run" {
+    exit(await run(program: words[1], other: words[2]) ? 0 : 5)
 }
 exit(2)
