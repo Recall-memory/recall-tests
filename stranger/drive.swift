@@ -1032,6 +1032,62 @@ func wayReady() {
     begin("Set up for an AI app"); allowAll(); let pressed = Date(); startNow(); while question(true, 10) {}
     say("STARTED AT \(pressed.timeIntervalSince1970)"); spin(2); sees("ready"); _ = pressRecall("Done")
 }
+func openShortcuts() {
+    openMenu(); pick("Settings"); wait(8) { !seen().isEmpty }; spin(1.5)
+    if let e = recallHas({ e in ["AXButton", "AXStaticText", "AXRow", "AXCell"].contains(role(e)) && words(e).contains("Shortcuts") }) { press(e); spin(2) } else { event("miss", "Settings has no Shortcuts") }
+}
+func markerSwitch() -> AXUIElement? { recallHas { e in ["AXCheckBox", "AXSwitch"].contains(role(e)) && words(e).contains { $0.contains("Enable time marker") } } }
+func setMarker() {
+    openShortcuts(); guard let e = markerSwitch() else { event("miss", "The time marker has no switch"); sees("shortcuts"); return }
+    AXUIElementPerformAction(e, "AXScrollToVisible" as CFString); spin(1); picture("marker-off")
+    if !isOn(e) { AXUIElementPerformAction(e, "AXPress" as CFString); spin(2) }
+    event("note", "The marker's switch is on \(markerSwitch().map(isOn) ?? false)")
+}
+func markerSays() -> String { seen().first { $0.contains("Fn to start") || $0.contains("Fn once to start") || $0.contains("confirm this Mac") || $0.contains("Marking") && $0.contains("now") || $0.contains("Time marking") || $0.contains("monitor Fn") || $0.contains("verify this session") } ?? "none of the known texts" }
+func markerOn() {
+    event("step", "Turn on the time marker"); setMarker(); let text = markerSays(); event("note", "The marker says: \(text)"); sees("marker on"); picture("marker-on")
+    if text.contains("confirm this Mac") {
+        event("note", "It wants a lock and unlock first; a script puts the confirmation in place"); keepStatus("marker before")
+        let build = "\(ProcessInfo.processInfo.operatingSystemVersionString)"; say("BUILD \(build)")
+        tool("/bin/bash", ["-c", "printf '{\"build\":\"%s\",\"learnedAt\":\"%s\"}' \"$(sysctl -n kern.osversion)\" \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" > \"$HOME/Library/Application Support/Recall/lock-check.json\"; chmod 600 \"$HOME/Library/Application Support/Recall/lock-check.json\""])
+        event("note", "A script quit Recall and opened it again"); say("ON PURPOSE \(Int(Date().timeIntervalSince1970)): quit and open")
+        if let p = recallPid() { NSRunningApplication(processIdentifier: p)?.terminate(); wait(20) { recallPid() == nil } }
+        tool("/usr/bin/open", [installed]); wait(30) { menuBarItem() != nil }; spin(8); while question(true, 3) {}
+        setMarker(); event("note", "The marker now says: \(markerSays())"); sees("marker on again")
+    }
+    for _ in 0..<2 where !seen().isEmpty { key(13, .maskCommand); spin(0.8) }
+    _ = menuNow("marker on")
+}
+func tapFn(_ down: Bool) {
+    let e = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: 63, keyDown: down)
+    e?.type = .flagsChanged; e?.flags = down ? .maskSecondaryFn : []
+    e?.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); e?.post(tap: .cghidEventTap)
+}
+func fnTwice() { for _ in 0..<2 { tapFn(true); spin(0.07); tapFn(false); spin(0.14) } }
+func menuHas(_ title: String) -> Bool { openMenu(); let yes = rows().contains { words($0).contains { $0.hasPrefix(title) } }; key(53); spin(0.6); return yes }
+func markStart() {
+    let at = Date(); fnTwice(); spin(1.5); picture("fn-start"); survey("after fn"); var how = "Fn twice"
+    if !menuHas("Stop and Copy") {
+        event("note", "Fn twice started nothing here, the menu does it"); how = "the menu"; openMenu(); pick("Mark Context Start"); spin(1)
+        check(menuHas("Stop and Copy"), "Marking runs", "Marking doesn't run"); say("MARKED \(Date().timeIntervalSince1970 - 2.5)")
+    } else { say("MARKED \(at.timeIntervalSince1970)") }
+    event("note", "Marking started with \(how)")
+}
+func markStop() {
+    let board = NSPasteboard.general, before = board.changeCount, at = Date(); fnTwice()
+    var how = "Fn twice"; if !wait(3, { board.changeCount != before }) { event("note", "Fn twice stopped nothing here, the menu does it"); how = "the menu"; openMenu(); pick("Stop and Copy"); wait(4) { board.changeCount != before } }
+    say("STOPPED \(at.timeIntervalSince1970)"); let text = board.string(forType: .string) ?? ""
+    check(text.hasPrefix("$recall-context from "), "Stopped with \(how), copied: \(text)", "Stopped with \(how), the clipboard has no command"); picture("fn-stop")
+}
+func shopPage() {
+    start("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", ["--user-data-dir=\(folder)/chrome", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--disable-search-engine-choice-screen", "--new-window", "http://127.0.0.1:8123/shop.html"])
+    check(wait(25) { running(chrome).map { windows($0.processIdentifier).contains { words($0).contains { $0.contains("Garden Shop") } } } ?? false }, "The page is open", "The page didn't open"); fill(chrome); spin(2); picture("shop")
+}
+func pressShop(_ part: Double, _ name: String) {
+    guard let w = settingsLike(chrome) else { event("miss", "No page to click"); return }
+    click(CGPoint(x: w.minX + 260, y: w.minY + part)); spin(0.6); picture("clicked-\(name)"); say("CLICKED \(name) \(Date().timeIntervalSince1970 - 0.6)")
+}
+func settingsLike(_ bundle: String) -> CGRect? { running(bundle).flatMap { windows($0.processIdentifier).first }.flatMap(frame) }
 func wayPicker() {
     begin("Say no to the private window picker"); allowAll(); startNow()
     if !question(false, 15) { event("note", "macOS didn't ask about the window picker, this way isn't tested") }
@@ -1045,6 +1101,7 @@ let plans: [String: [() -> Void]] = [
     "probe": [stepProbe], "first": [stepAccessibility, stepFirstPanel], "panel": [stepAccessibility, stepPanel], "return": [stepAccessibility, stepReturn, stepPlus], "web": [stepWeb], "install": [stepInstall], "open": [stepOpen, stepWelcome, stepPaused],
     "allow": [stepAccessibility, stepScreen, stepMicrophone, stepRest], "start": [stepStart], "show": [stepShow],
     "way-eager": [wayEager], "way-no": [wayNo], "way-later": [wayLater], "way-close": [wayClose], "way-twice": [wayTwice], "way-quick": [wayQuick], "way-picker": [wayPicker], "way-mic": [wayMic], "way-ready": [wayReady],
+    "marker-on": [markerOn], "mark-start": [markStart], "mark-stop": [markStop], "shop": [shopPage], "shop-export": [{ pressShop(300, "export") }], "shop-save": [{ pressShop(520, "save") }],
     "find": [stepNote, stepSearch, stepMenu], "again": [stepAgain],
 ]
 guard let plan = plans[mode] else { print("no such mode"); exit(2) }

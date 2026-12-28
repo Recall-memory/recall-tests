@@ -67,7 +67,10 @@ class Chat:
 
 
 def fresh(tool, **words):
-    chat = Chat(f"{tool}-{time.time():.0f}")
+    try:
+        chat = Chat(f"{tool}-{time.time():.0f}")
+    except (queue.Empty, EOFError, OSError) as error:
+        return f"NO CONNECTION {type(error).__name__}"
     text = chat.call(tool, **words)
     chat.close()
     return text
@@ -170,4 +173,5 @@ def main():
     tell("COMPLETE", "the AI part")
 
 
-main()
+if __name__ == "__main__":
+    main()

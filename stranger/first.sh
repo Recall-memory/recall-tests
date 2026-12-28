@@ -18,6 +18,7 @@ codesign --verify --deep --strict "$app" || { say "STOP the app's signature"; ex
 say "VERSION $(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist"), revision $(/usr/libexec/PlistBuddy -c 'Print RecallRevision' "$app/Contents/Info.plist" 2>/dev/null), team $(codesign -dv "$app" 2>&1 | grep TeamIdentifier | cut -d= -f2)"
 defaults write com.apple.TextEdit NSQuitAlwaysKeepsWindows -bool false
 caffeinate -dimsu &
+[ "$kind" != ways ] || mkdir -m 700 /private/tmp/recall-test-keys
 drive() { [ "$broken" = 0 ] || return 0; WALK_LEFT="$left_mic" WALK_DIR="$p" WALK_VOLUME="Recall" limit "$2" "$top/drive" "$1" > "$p/now.txt" 2>&1; local code=$?; cat "$p/now.txt" >> "$p/driver.txt"
   grep -E $'^EVT\t[0-9.]+\t(note|miss|good|question|reopen|answered|menu|order|panel)\t' "$p/now.txt" | cut -f3- | cut -c1-240 | sed "s/^/$n /" | tee -a "$log"
   if [ $code = 125 ] && ! grep -q "TIME LIMIT" "$p/now.txt"; then broken=1; sleep 5; say "SCRIPT round $n: my driver broke off at: $1"; find "$reports" -newer "$p/start" -iname "drive*" -exec cp {} "$p/" \;
@@ -39,6 +40,7 @@ clear_mac() {
   [ "$kind" != ways ] || say "ON PURPOSE $(date +%s): Recall is ended and everything removed"
   pkill -x RecallApp; pkill -x TextEdit; pkill -x "System Settings"; for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -x RecallApp > /dev/null || break; sleep 1; done
   pkill -9 -x RecallApp; sleep 1
+  [ "$kind" != ways ] || { rm -rf /private/tmp/recall-test-keys; mkdir -m 700 /private/tmp/recall-test-keys; }
   rm -rf "$history" "$HOME/Recall" "$HOME/Documents/Note.txt"; defaults delete $id 2> /dev/null
   tccutil reset All $id > /dev/null 2>&1
   for _ in 1 2 3 4 5 6 7 8; do security delete-generic-password -s "$key" > /dev/null 2>&1 || break; done
@@ -65,8 +67,8 @@ ALLOW
   say "== ROUND $n, $way, $(date -u +%T)"
   if [ "$kind" = ways ]; then
     w=$(echo "$WAYS" | cut -d' ' -f"$n"); say "== WAY $w"
-    if [ "$w" = ai ]; then
-      limit 1080 /usr/bin/python3 -I "$here/aiapp.py" "$p" "$top/drive" > "$p/ai.txt" 2>&1; code=$?
+    if [ "$w" = ai ] || [ "$w" = ticket ]; then
+      limit 1080 /usr/bin/python3 -I "$here/$([ "$w" = ai ] && echo aiapp || echo ticket).py" "$p" "$top/drive" > "$p/ai.txt" 2>&1; code=$?
       grep "^AI " "$p/ai.txt" | cut -c1-240 | tee -a "$log"; [ "$code" = 0 ] || { broken=1; say "SCRIPT the AI part ended with $code"; tail -3 "$p/ai.txt" | cut -c1-240; }
       bad=$((bad+$(grep -c '^AI MISS' "$p/ai.txt")))
     else drive "way-$w" 420; fi
