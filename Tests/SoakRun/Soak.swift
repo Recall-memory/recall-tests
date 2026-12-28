@@ -239,11 +239,14 @@ final class Soak {
 
     private func followSleep() {
         guard let early = gate.early else { return }
-        let day = day
+        sleepWatch = Self.sleepTimer(day: day, early: early, ledger: ledger, startedAt: startedAt)
+    }
+
+    private nonisolated static func sleepTimer(
+        day: Day, early: EarlyStop, ledger: Ledger, startedAt: Date
+    ) -> any DispatchSourceTimer {
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "soak.sleep"))
         timer.schedule(deadline: .now(), repeating: 0.02)
-        let ledger = ledger
-        let startedAt = startedAt
         var told = false
         timer.setEventHandler {
             let now = day.now()
@@ -259,7 +262,7 @@ final class Soak {
             if late > 0.1 { say("NOTE the sleep was told \(f(late, 2)) s late") }
         }
         timer.resume()
-        sleepWatch = timer
+        return timer
     }
 
     private func begins(_ next: Phase) -> Date {

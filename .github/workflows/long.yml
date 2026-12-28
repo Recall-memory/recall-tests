@@ -2,7 +2,7 @@ name: Long recording
 
 on:
   push:
-    branches: ['test/long-recording']
+    branches: ['test/long-recording-15']
 
 permissions:
   contents: read
@@ -12,33 +12,60 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  build:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        run: bash Tests/SoakRun/long.sh build
+      - name: Pack
+        run: |
+          bash Tests/SoakRun/long.sh pack "$RUNNER_TEMP/program"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/program.tgz" program
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program
+          path: ${{ runner.temp }}/program.tgz
+          if-no-files-found: error
+          retention-days: 2
+
   long:
+    needs: build
     if: github.repository == 'Recall-memory/recall-tests'
     name: long (${{ matrix.mac }}, speed ${{ matrix.speed }})
     runs-on: ${{ matrix.mac }}
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-15, macos-26, xcode-27]
-        speed: ['1', '1.5', '2.5']
+        mac: [macos-15, macos-26]
+        speed: ['1', '2.5']
     timeout-minutes: 357
     steps:
       - name: Set the deadline
-        run: echo "LONG_DEADLINE=$(($(date +%s) + 350 * 60))" >> "$GITHUB_ENV"
+        run: |
+          own=$(($(date +%s) + 350 * 60))
+          latest=$(date -j -u -f '%Y-%m-%d %H:%M:%S' '2026-12-28 12:20:00' +%s)
+          echo "LONG_DEADLINE=$((own < latest ? own : latest))" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Use the newest Xcode 26 on macOS 15
-        if: matrix.mac == 'macos-15'
-        run: |
-          newest="$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
-          test -n "$newest"
-          echo "DEVELOPER_DIR=$newest/Contents/Developer" >> "$GITHUB_ENV"
-      - run: sw_vers && xcodebuild -version
-      - name: Build
+      - uses: actions/download-artifact@v7
+        with:
+          name: program
+          path: ${{ runner.temp }}
+      - name: Unpack and try to open it
         id: build
-        timeout-minutes: 30
-        run: bash Tests/SoakRun/long.sh build
+        run: |
+          sw_vers
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/program.tgz"
+          echo "LONG_PROGRAM=$RUNNER_TEMP/program/SoakRun" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/program/SoakRun" 2>&1 | tee "$RUNNER_TEMP/opened.txt"
+          grep -q "^usage: SoakRun" "$RUNNER_TEMP/opened.txt"
       - name: First round, short
         id: first
         timeout-minutes: 45
@@ -55,6 +82,7 @@ jobs:
           for file in "$RUNNER_TEMP"/recall-hunt-data/first/run-*.log "$RUNNER_TEMP"/recall-hunt-data/first/list.txt "$RUNNER_TEMP"/recall-hunt-data/first/stuck-*.txt; do
             [ ! -f "$file" ] || cp "$file" "$RUNNER_TEMP/first/"
           done
+          find "$HOME/Library/Logs/DiagnosticReports" -name 'SoakRun*' -exec cp {} "$RUNNER_TEMP/first/" \; || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -79,6 +107,7 @@ jobs:
           for file in "$RUNNER_TEMP"/recall-hunt-data/long/run-*.log "$RUNNER_TEMP"/recall-hunt-data/long/list.txt "$RUNNER_TEMP"/recall-hunt-data/long/stuck-*.txt; do
             [ ! -f "$file" ] || cp "$file" "$RUNNER_TEMP/long/"
           done
+          find "$HOME/Library/Logs/DiagnosticReports" -name 'SoakRun*' -exec cp {} "$RUNNER_TEMP/long/" \; || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:

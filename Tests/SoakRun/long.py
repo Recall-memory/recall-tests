@@ -110,6 +110,8 @@ def numbers(step):
     if rows[-1]["bad"]:
         wrong("index", rows[-1]["bad"], "items failed")
     if len(hours) < 3:
+        if not planting:
+            thin.append("memory growth")
         return say("NOTE under three hours, no growth judged")
     first, end, apart = hours[1], hours[-1], len(hours) - 2
     middle = lambda hour: statistics.median(row["memory"] for row in hour)
@@ -132,13 +134,14 @@ def numbers(step):
 def tool(*parts, limit=1500):
     process = subprocess.Popen([program, *parts], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     running.append(process)
+    allowed = max(60, min(limit, DEADLINE - time.time()))
     try:
-        out, err = process.communicate(timeout=max(60, min(limit, DEADLINE - time.time())))
+        out, err = process.communicate(timeout=allowed)
     except subprocess.TimeoutExpired:
         snapshot(process)
         process.kill()
         out, err = process.communicate()
-        wrong("tool", parts[0], "took over", limit, "s")
+        wrong("tool", parts[0], "took over", round(allowed), "s,", "out of time" if allowed < limit else "stuck")
     return process.returncode, out, err
 
 
@@ -203,7 +206,7 @@ def ending(at):
 
 
 def record(length):
-    until = ending(min(start + length * 60, DEADLINE - 25 * 60 - second * 60))
+    until = ending(min(start + length * 60, DEADLINE - 40 * 60 - second * 60))
     process = begin(1, (until - time.time()) / 60 + 30)
     shown, grown = 0, time.time()
     while time.time() < until and process.poll() is None:
@@ -249,7 +252,7 @@ def run():
     judge("after the quit")
     process = begin(2, (ending(time.time() + (second + 4) * 60) - time.time()) / 60)
     try:
-        code = process.wait(timeout=(second + 4) * 60 + 600)
+        code = process.wait(timeout=max(60, min((second + 4) * 60 + 600, DEADLINE - 120 - time.time())))
         fact("done", 2)
         if code:
             wrong("second-start", "ended with", code)
