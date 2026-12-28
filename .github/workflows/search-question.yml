@@ -1,0 +1,55 @@
+name: Search question
+
+on:
+  push:
+    branches: [test/search-question]
+
+permissions:
+  contents: read
+
+jobs:
+  red:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Keep only the storage tests
+        run: |
+          /usr/bin/python3 - <<'END'
+          import pathlib, re
+          package = pathlib.Path("Package.swift")
+          text = package.read_text()
+          blocks = re.findall(r"^        \.testTarget\(.*?\)(?:,)?\n(?=        \.testTarget\(|    \]\n\))", text, re.S | re.M)
+          assert len(blocks) == 11, len(blocks)
+          for block in blocks:
+              if '"RecallStorageTests",' not in block.split("dependencies")[0]:
+                  text = text.replace(block, "")
+          assert text.count(".testTarget(") == 1
+          package.write_text(text)
+          END
+          swift package dump-package | /usr/bin/python3 -c 'import json, sys; print([t["name"] for t in json.load(sys.stdin)["targets"] if t["type"] == "test"])'
+
+      - name: Take out the order
+        run: |
+          file=Sources/RecallStorage/BestAndNewest.swift
+          [ "$(grep -c 'whole DESC, ' "$file")" = 4 ]
+          sed -i '' -e 's/best\.whole DESC, //' -e 's/ORDER BY whole DESC, /ORDER BY /' "$file"
+          ! grep -q 'whole DESC' "$file"
+          git diff "$file"
+
+      - name: Build
+        run: swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: Only the test for the order has to fail
+        timeout-minutes: 5
+        run: |
+          swift test --skip-build --filter 'SearchQueryTests' > "$RUNNER_TEMP/red.txt" 2>&1 && { echo "NOT RED"; exit 1; }
+          grep -E "✘|Test run with" "$RUNNER_TEMP/red.txt"
+          grep -q "Test aLongPageWithEveryWordComesBeforeShortOnesThatLackOne(_:) .*failed after" "$RUNNER_TEMP/red.txt"
+          [ "$(grep -cE "✘ Test [a-zA-Z]+\(.*failed after" "$RUNNER_TEMP/red.txt")" = 1 ] || { echo "OTHER TESTS FAILED TOO"; exit 1; }
+          grep -q "Test theShortQueryFindsWhatTheWrittenOutOneFinds(_:_:) .*passed" "$RUNNER_TEMP/red.txt"
+          echo "ORDER RED COMPLETE"
