@@ -1,0 +1,25 @@
+name: Replace a running app
+
+on:
+  push:
+    branches: [test/swapped-app]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - run: xcrun swiftc -swift-version 5 Swap.swift -o "$RUNNER_TEMP/Swap"
+
+      - run: CLOUD_JOB=1 "$RUNNER_TEMP/Swap" test "$RUNNER_TEMP"
