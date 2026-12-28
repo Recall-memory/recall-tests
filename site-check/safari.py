@@ -1,5 +1,5 @@
 """Presses through the page in real Safari with safaridriver. safari.py <address> <picture folder> <usual|nogl>"""
-import base64, json, pathlib, sys, time, urllib.request
+import base64, json, os, pathlib, subprocess, sys, time, urllib.request
 
 ADDRESS, OUT, KIND = sys.argv[1:4]
 DRIVER = "http://127.0.0.1:4455"
@@ -34,6 +34,10 @@ def js(code, *args):
 def picture(name):
     with open(f"{OUT}/{KIND}-{name}.png", "wb") as f:
         f.write(base64.b64decode(call("GET", S + "/screenshot")))
+
+
+def screen(name):
+    subprocess.run(["/usr/sbin/screencapture", "-x", f"{OUT}/{KIND}-screen-{name}.png"], timeout=30)
 
 
 def press(element):
@@ -102,7 +106,12 @@ try:
         time.sleep(1.5)
         seen = json.loads(js("return stepLook.look(arguments[0])", step))
         picture(f"step-{step}")
+        screen(f"step-{step}")
         tell(not seen["faults"], f"step {json.dumps(seen)}")
+    if os.environ.get("STEPS_ONLY"):
+        call("DELETE", S)
+        print("SAFARI", KIND, "faults", bad, flush=True)
+        os._exit(bad > 0)
     js("scrollTo({top:0,behavior:'instant'})")
     time.sleep(0.5)
 

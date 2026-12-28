@@ -21,6 +21,7 @@ jobs:
       matrix:
         include:
           - {mac: macos-15, kind: mac}
+          - {mac: xcode-27, kind: phone}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -31,6 +32,7 @@ jobs:
       - run: bash site-check/site.sh "$RUNNER_TEMP/look" ${{ matrix.kind }}
         env:
           GH_TOKEN: ${{ github.token }}
+          STEPS_ONLY: 1
       - uses: actions/upload-artifact@v7
         if: ${{ always() }}
         with:

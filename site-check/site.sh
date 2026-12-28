@@ -61,20 +61,21 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 systems = sorted((r for r in d["runtimes"] if r.get("isAvailable") and "SimRuntime.iOS-" in r["identifier"]), key=lambda r: [int(x) for x in r["version"].split(".")], reverse=True)
 kinds = {t["name"]: t["identifier"] for t in d["devicetypes"]}
-for name in ("iPhone SE (3rd generation)", "iPhone 17", "iPad (A16)"):
+import os
+for name in ("iPhone SE (3rd generation)", "iPhone 17", "iPad (A16)")[:2 if os.environ.get("STEPS_ONLY") else 3]:
     r = next((r for r in systems if kinds.get(name) in {t["identifier"] for t in r.get("supportedDeviceTypes", [])}), None)
     if r: print(kinds[name], r["identifier"], name.split("(")[0].strip().replace(" ", "-") + "-iOS-" + r["version"], sep="|")
 P
 cat "$p/phones.txt"; [ -s "$p/phones.txt" ] || exit 7
 one() {
-  local id=$1 name=$2 v=$3 seen=0 line; xcrun simctl terminate "$id" example.line > /dev/null 2>&1
-  xcrun simctl launch --console-pty "$id" example.line "$local/$v/" > "$p/app.txt" 2>&1 < /dev/null &
+  local id=$1 name=$2 v=$3 seen=0 line; rm -rf /private/tmp/site-shots; mkdir /private/tmp/site-shots; xcrun simctl terminate "$id" example.line > /dev/null 2>&1
+  xcrun simctl launch --console-pty "$id" example.line ${STEPS_ONLY:+steps} "$local/$v/" > "$p/app.txt" 2>&1 < /dev/null &
   for _ in $(seq 480); do
     while IFS= read -r line; do
       seen=$((seen + 1)); echo "$name $v: $line"
       case "$line" in
         *"APP MISS"*) bad=1 ;;
-        *"APP shot "*) sleep 2; xcrun simctl io "$id" screenshot "$out/pics/$name-$v-$(echo "$line" | tr -d '\r' | awk '{print $3}').png" > /dev/null 2>&1 < /dev/null ;;
+        *"APP shot "*) pic=$(echo "$line" | tr -d '\r' | awk '{print $3}'); sleep 1; xcrun simctl io "$id" screenshot "$out/pics/$name-$v-$pic.png" > /dev/null 2>&1 < /dev/null; touch "/private/tmp/site-shots/$pic" ;;
         *"APP end"*) return 0 ;;
       esac
     done < <(grep -a '^APP' "$p/app.txt" | tail -n +$((seen + 1)))
@@ -86,7 +87,7 @@ while IFS='|' read -r type runtime name; do
   id=$(xcrun simctl create "walk-$name" "$type" "$runtime" < /dev/null) || { bad=1; continue; }
   xcrun simctl boot "$id" < /dev/null; xcrun simctl bootstatus "$id" -b > /dev/null < /dev/null; sleep 20
   xcrun simctl install "$id" "$p/InApp.app" < /dev/null; before=$bad; bad=0; one "$id" "$name" new || bad=1
-  if [ "$bad" = 1 ] && [ ! -e "$here/pack/today-only" ]; then echo "$name: a fault, so today's page for comparison"; one "$id" "$name" today; bad=1; fi
+  if [ "$bad" = 1 ] && [ -z "${STEPS_ONLY:-}" ] && [ ! -e "$here/pack/today-only" ]; then echo "$name: a fault, so today's page for comparison"; one "$id" "$name" today; bad=1; fi
   [ "$before" = 0 ] || bad=1
   xcrun simctl openurl "$id" "$local/new/" < /dev/null; sleep 30
   xcrun simctl io "$id" screenshot "$out/pics/$name-safari.png" > /dev/null 2>&1 < /dev/null
