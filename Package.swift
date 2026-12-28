@@ -191,6 +191,7 @@ let package = Package(
                 "RecallServer", "RecallKit", "RecallCore", "RecallStorage", "RecallScreen",
                 "RecallEmbeddings", "RecallProcessTestSupport", "RecallTestSupport",
                 "RecallTestFolders",
+                .product(name: "SQLCipher", package: "SQLCipher.swift"),
             ]
         ),
         .testTarget(

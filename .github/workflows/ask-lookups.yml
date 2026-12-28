@@ -1,0 +1,34 @@
+name: Ask lookups
+
+on:
+  push:
+    branches: [test/ask-lookups]
+
+permissions:
+  contents: read
+
+env:
+  LOOKUPS: everyLookupAndSaveIsTimed
+
+jobs:
+  ask-lookups:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build
+        timeout-minutes: 25
+        run: swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: Time every lookup and every save
+        timeout-minutes: 22
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter "$LOOKUPS" 2>&1 | tee "$RUNNER_TEMP/lookups.txt"
+          test "$(grep -c "^LOOKUPS COMPLETE" "$RUNNER_TEMP/lookups.txt")" = 3
+          grep "^LOOKUPS" "$RUNNER_TEMP/lookups.txt"
+          echo "ASK LOOKUPS COMPLETE"
