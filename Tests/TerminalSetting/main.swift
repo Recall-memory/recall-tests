@@ -161,7 +161,7 @@ picture("1-before")
 
 app()?.activate()
 sleep(1)
-let menu = ["Settings…", "Settings...", "Preferences…"]
+let menu = ["Settings…", "Settings...", "Settings", "Preferences…"]
 guard
     let item = inside(root()).first(where: {
         text($0, "AXRole") == "AXMenuItem" && menu.contains(named($0))
@@ -211,8 +211,15 @@ guard ready else {
 }
 for name in wanted {
     guard let one = box(name) else { stop(21, "\(name) is gone") }
+    guard value(one, "AXEnabled") as? Bool ?? true else {
+        print("GRAY, can't be clicked: \(name)")
+        continue
+    }
     if isOn(one) { press(one, name) } else { print("ALREADY OFF \(name)") }
-    guard wait(5, { box(name).map(isOn) == false }) else { stop(22, "\(name) stays on") }
+    guard wait(5, { box(name).map(isOn) == false }) else {
+        picture("3-stays-on")
+        stop(22, "\(name) stays on")
+    }
     print("OFF \(name)")
 }
 picture("3-window-tab-after")
