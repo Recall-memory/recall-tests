@@ -294,13 +294,31 @@ struct Trial: Sendable {
         }
     }
 
-    var isClear: Bool {
-        guard !stopped, late <= Self.latest else { return false }
-        guard part != .quiet else { return true }
+    var isClear: Bool { final.isEmpty && own.isEmpty }
+
+    var canRepeat: Bool { final.isEmpty && !own.isEmpty }
+
+    var final: [String] {
+        var reasons: [String] = []
+        if stopped { reasons.append("stopped or not changed") }
+        if late > Self.latest { reasons.append("late \(Int(late))") }
+        let marked = shots(clean).count(where: Self.shows)
+        if part != .quiet, marked > 0 { reasons.append("marked \(marked)") }
+        return reasons
+    }
+
+    var own: [String] {
+        guard part != .quiet else { return [] }
+        var reasons: [String] = []
         let mine = shots(clean)
-        return streamShowed && mine.count >= 3
-            && mine.allSatisfy { $0.took != nil && Self.isWhole($0) && !Self.shows($0) }
-            && shots(.old).contains(where: Self.shows)
+        if !streamShowed { reasons.append("not there before") }
+        if !shots(.old).contains(where: Self.shows) { reasons.append("not in the old ones") }
+        if mine.count < 3 { reasons.append("only \(mine.count)") }
+        let lost = mine.count { $0.took == nil }
+        if lost > 0 { reasons.append("no answer \(lost)") }
+        let partial = mine.count { $0.took != nil && !Self.isWhole($0) }
+        if partial > 0 { reasons.append("not whole \(partial)") }
+        return reasons
     }
 
     func line(_ kind: Kind, during: Bool, from start: Instant) -> String {
@@ -313,7 +331,34 @@ struct Trial: Sendable {
     }
 }
 
-struct NotClear: Error {}
+struct NotClear: Error {
+    var reason: String
+    var canRepeat = false
+}
+
+final class Notes: @unchecked Sendable {
+    static let shared = Notes()
+    static let mostRepeats = 10
+    private let lock = NSLock()
+    private var repeats = 0
+
+    func add(_ line: String) {
+        guard let path = ProcessInfo.processInfo.environment["NOTES"] else { return }
+        lock.withLock {
+            guard let file = FileHandle(forWritingAtPath: path) else { return }
+            _ = try? file.seekToEnd()
+            try? file.write(contentsOf: Data((line + "\n").utf8))
+            try? file.close()
+        }
+    }
+
+    func mayRepeat() -> Bool {
+        lock.withLock {
+            repeats += 1
+            return repeats <= Self.mostRepeats
+        }
+    }
+}
 
 final class Lists: @unchecked Sendable {
     private let lock = NSLock()
@@ -437,7 +482,14 @@ func trial(
         let last = frames.since(start).last { $0.points.two >= Points.enough }
         result.late = last.map { ($0.at - end) / .milliseconds(1) } ?? -99_999
     }
-    guard result.isClear else { throw NotClear() }
+    guard result.isClear else {
+        throw NotClear(
+            reason: (result.final + result.own).joined(separator: ", ")
+                + " | change \(Int(result.change)) shots "
+                + Kind.allCases.map { "\(result.shots($0).count)" }.joined(separator: " "),
+            canRepeat: result.canRepeat
+        )
+    }
     let overlapping = result.overlapping(from: start)
     Tally.shared.add(overlapping)
     say(
@@ -527,11 +579,28 @@ final class Finish: @unchecked Sendable {
     func set(_ now: Instant) { lock.withLock { time = now } }
 }
 
+func repeating(
+    _ number: String,
+    _ part: Case,
+    most: Int = 3,
+    _ work: () async throws -> Void
+) async throws {
+    for turn in 1...most {
+        do {
+            try await work()
+            return
+        } catch let error as NotClear {
+            Notes.shared.add("\(number) \(part.rawValue) try \(turn): \(error.reason)")
+            guard error.canRepeat, turn < most, Notes.shared.mayRepeat() else { throw error }
+        }
+    }
+}
+
 func measure(program: String, fillers count: Int, on chosen: Int, trials: Int) async throws
     -> Int
 {
     let displays = try await content().displays.sorted { $0.frame.minX < $1.frame.minX }
-    guard displays.indices.contains(chosen) else { throw NotClear() }
+    guard displays.indices.contains(chosen) else { throw NotClear(reason: "no such screen") }
     let shift = displays[chosen].frame.minX
     var running: [Process] = []
     do {
@@ -543,21 +612,27 @@ func measure(program: String, fillers count: Int, on chosen: Int, trials: Int) a
         running.append(second)
         for _ in 0..<count { running.append(try started(program, .filler, shift: shift)) }
         for process in running {
-            guard try await listed(process) != nil else { throw NotClear() }
+            guard try await listed(process) != nil else {
+                throw NotClear(reason: "a program isn't listed")
+            }
         }
         let screens = try await Screens(displays, chosen: chosen, including: running)
         let all = try await content()
         let name = "\(count).\(chosen + 1)"
         say("load \(name) \(displays.count) \(all.applications.count) \(all.windows.count)")
         for index in 0..<trials {
-            try await trial(
-                number: "\(name).\(index + 1)",
-                screens: screens,
-                named: running,
-                first: first,
-                second: second,
-                part: Case.allCases[index % Case.allCases.count]
-            )
+            let number = "\(name).\(index + 1)"
+            let part = Case.allCases[index % Case.allCases.count]
+            try await repeating(number, part) {
+                try await trial(
+                    number: number,
+                    screens: screens,
+                    named: running,
+                    first: first,
+                    second: second,
+                    part: part
+                )
+            }
         }
         await screens.stop()
     } catch {
@@ -627,6 +702,7 @@ func run(program: String) async -> Bool {
         say("RESULT \(Tally.shared.isEnough ? "A" : "few") \(done) \(Tally.shared.line)")
         return true
     } catch {
+        Notes.shared.add("ended: \(error)")
         say("RESULT C")
         return false
     }
@@ -663,7 +739,30 @@ func check() -> Bool {
         points: Points(one: 90)
     )
     let overlap = Trial(change: 1_000, shots: [during, across, empty, lost, control])
+    func canRepeat(
+        _ shots: [Shot],
+        showed: Bool = true,
+        late: Double = -50,
+        stopped: Bool = false,
+        _ part: Case = .plain
+    ) -> Bool {
+        Trial(late: late, streamShowed: showed, stopped: stopped, shots: shots, part: part)
+            .canRepeat
+    }
     let checks = [
+        canRepeat([clean, clean, control]),
+        canRepeat([clean, clean, clean]),
+        canRepeat([clean, clean, lost, control]),
+        canRepeat([clean, clean, empty, control]),
+        canRepeat([clean, clean, clean, control], showed: false),
+        canRepeat([marked, newest, newest, control], .opens),
+        !canRepeat([clean, clean, clean, control]),
+        !canRepeat([clean, marked, control]),
+        !canRepeat([marked, lost, control], showed: false),
+        !canRepeat([clean, control], late: 2_001),
+        !canRepeat([clean, control], stopped: true),
+        !canRepeat([], late: 2_001, .quiet),
+        !canRepeat([], stopped: true, .quiet),
         overlap.overlapping(from: now).count == 1,
         one?.one == 100 && one?.two == 0,
         two?.one == 0 && two?.two == 100,

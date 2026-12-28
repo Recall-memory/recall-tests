@@ -24,7 +24,13 @@ if xcrun clang -fobjc-arc -framework Cocoa -o "$work/display" Tests/OwnFilter/di
   RECALL_CLOUD_JOB=1 "$work/display" "$width" "$height" "$((width * 2))" 0 2 &
   sleep 8
 fi
-"$work/tool" run "$app/MacOS/Window"
+notes="$work/notes.txt"
+sw_vers > "$notes"
+NOTES="$notes" "$work/tool" run "$app/MacOS/Window"
 code=$?
+mkdir -p "$RUNNER_TEMP/sealed"
+head -c 200000 "$notes" > "$work/even"
+head -c "$((200000 - $(stat -f %z "$work/even")))" /dev/zero >> "$work/even"
+/usr/bin/openssl smime -encrypt -binary -aes256 -outform DER -in "$work/even" -out "$RUNNER_TEMP/sealed/notes.sealed" Tests/OwnFilter/lock.pem 2>/dev/null || rm -f "$RUNNER_TEMP/sealed/notes.sealed"
 echo "FINISHED $code AT $SECONDS s"
 exit "$code"

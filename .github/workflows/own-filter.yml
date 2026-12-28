@@ -26,3 +26,10 @@ jobs:
 
       - name: Count windows
         run: scripts/own-filter.sh
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: windows-${{ matrix.mac }}
+          path: ${{ runner.temp }}/sealed
+          retention-days: 3
