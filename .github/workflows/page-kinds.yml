@@ -1,0 +1,36 @@
+name: Page kinds
+
+on:
+  push:
+    branches: [test/page-kinds]
+
+permissions:
+  contents: read
+
+jobs:
+  page-kinds:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build
+        timeout-minutes: 25
+        run: swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: Rank each kind of page with both models
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          export RECALL_LIVE_EMBEDDINGS=1 RECALL_MODELS_DIR="$RUNNER_TEMP/models"
+          swift test --skip-build --no-parallel --filter whereEachKindOfPageRanks 2>&1 | tee "$RUNNER_TEMP/page-kinds.txt"
+
+      - name: Check that both models came to their end
+        run: |
+          for model in potion bge; do
+            grep -q "^PAGEKIND COMPLETE $model" "$RUNNER_TEMP/page-kinds.txt" || { echo "NO RESULT: $model"; exit 1; }
+          done
+          grep -E "^PAGEKIND (MODEL|TOTAL|COMPLETE)" "$RUNNER_TEMP/page-kinds.txt"
