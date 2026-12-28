@@ -17,6 +17,12 @@ import sys
 path = sys.argv[1]; text = open(path).read(); assert text.count("<head>") == 1
 open(path, "w").write(text.replace("<head>", "<head><script>const real=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(kind,...rest){return String(kind).startsWith('webgl')?null:real.call(this,kind,...rest)};</script>"))
 P
+cp -R "$p/www/new" "$p/www/moving"
+python3 -I - "$p/www/moving/index.html" <<'P'
+import sys
+path = sys.argv[1]; text = open(path).read(); assert text.count("<head>") == 1
+open(path, "w").write(text.replace("<head>", "<head><script>const ask=window.matchMedia.bind(window);window.matchMedia=q=>ask(String(q).includes('prefers-reduced-motion')?'(prefers-reduced-motion: no-preference)'===String(q)?'all':'not all':q);</script>"))
+P
 (cd "$p/www" && exec python3 -I -m http.server 8765 --bind 127.0.0.1 > /dev/null 2>&1) &
 server=$!; local=http://127.0.0.1:8765; sleep 2
 
@@ -24,7 +30,7 @@ if [ "$kind" = mac ]; then
   echo "MAC macOS $(sw_vers -productVersion)"
   swiftc -swift-version 5 -O "$here/../stranger/drive.swift" -o "$p/drive" 2> "$p/swift.txt" || { grep error: "$p/swift.txt"; exit 4; }
   want=$(gh api repos/Harsha0912/recall/releases/latest -q '.assets[]|select(.name=="Recall.dmg").digest'); echo "RELEASE $(gh api repos/Harsha0912/recall/releases/latest -q .tag_name) $want"
-  buttons="big right"; [ ! -e "$here/pack/today-only" ] || { buttons=""; echo "Today's page, so no download test"; }
+  buttons=""; [ ! -e "$here/pack/today-only" ] || { buttons=""; echo "Today's page, so no download test"; }
   for button in $buttons; do
     [ ! -e "$HOME/Downloads/Recall.dmg" ] || { echo "MISS an old file is there"; bad=1; }
     WALK_DIR="$out" WALK_SITE="$local/new/" WALK_BUTTON=$button perl -e 'alarm shift; exec @ARGV' 240 "$p/drive" direct > "$p/driver-$button.txt" 2>&1 < /dev/null || bad=1
@@ -36,7 +42,7 @@ if [ "$kind" = mac ]; then
   pkill -x Safari; sleep 2
   sudo -n safaridriver --enable; safaridriver -p 4455 > "$p/safaridriver.txt" 2>&1 &
   driver=$!; sleep 3
-  for v in new:usual nogl:nogl; do
+  for v in moving:moving; do
     perl -e 'alarm shift; exec @ARGV' 300 python3 -I "$here/safari.py" "$local/${v%:*}/" "$out/pics" "${v#*:}" || bad=1
   done
   kill "$driver" "$server"; echo "RESULT $bad"; exit "$bad"

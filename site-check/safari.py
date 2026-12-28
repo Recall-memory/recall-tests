@@ -81,6 +81,8 @@ try:
         phoneLines:[...document.querySelectorAll('p')].filter(e=>e.checkVisibility()&&/On your (phone|iPad|tablet)/.test(e.innerText)).length,
         top:document.querySelector('.hero h1').getBoundingClientRect().height,back:getComputedStyle(document.querySelector('.hero')).backgroundImage.slice(-14)}""")
     print("FACTS", KIND, json.dumps(facts))
+    if KIND == "moving":
+        tell(facts["live"] and not facts["calm"], "the year, week and day part moves with the scrolling")
     picture("1-top")
     tell(facts["content"] <= facts["wide"], "no sideways scrolling")
     tell(facts["phoneLines"] == 0, "no phone line on a Mac")
