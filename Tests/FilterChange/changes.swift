@@ -35,6 +35,15 @@ final class Listener: NSObject, SCStreamOutput, @unchecked Sendable {
         }
     }
 
+    func steps(_ from: Double, _ to: Double) {
+        let found = lock.withLock { parts.filter { $0.at >= from && $0.at < to } }
+        let gaps = zip(found, found.dropFirst()).map { ($1.at - $0.at - Double($0.samples.count) / rate) * 1000 }
+        let over = [1.0, 2, 5, 10, 15, 20, 50].map { limit in "\(Int(limit)) ms: \(gaps.filter { abs($0) > limit }.count)" }.joined(separator: ", ")
+        let count = found.dropLast().reduce(0) { $0 + $1.samples.count }
+        let drift = found.count > 1 ? (found.last!.at - found[0].at - Double(count) / rate) * 1000 : 0
+        print("one app for 60 s: \(found.count) parts, sizes \(Set(found.map(\.samples.count)).sorted()), between parts \(text(gaps.min() ?? 0)) to \(text(gaps.max() ?? 0)) ms, over \(over), all together \(text(drift)) ms")
+    }
+
     func between(_ from: Double, _ to: Double) -> (samples: [Float], start: Double, hole: Double) {
         let found = lock.withLock { parts.filter { $0.at + Double($0.samples.count) / rate > from && $0.at < to } }
         var samples: [Float] = [], hole = 0.0, next = found.first?.at ?? to
@@ -116,6 +125,13 @@ final class Listener: NSObject, SCStreamOutput, @unchecked Sendable {
         }
         print("change \(turn), \(starts ? "one app" : "nothing"): call \(text(back - call)) s, edge \(text(heard.start + Double(edge) / 1000 - call)) s after the call, \(full.map { abs($0 - edge) } ?? -1) ms from 5% to 90%, longest hole \(text(heard.hole)) s | \(gaps.joined(separator: " | "))")
     }
+    try await stream.updateContentFilter(one)
+    await pause(1)
+    let from = now()
+    await pause(60)
+    let to = now()
+    await pause(1)
+    listener.steps(from, to)
     try await stream.stopCapture()
     return found == 24
 }
