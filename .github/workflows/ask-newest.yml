@@ -1,0 +1,58 @@
+name: Ask newest
+
+on:
+  push:
+    branches: [test/ask-newest]
+
+permissions:
+  contents: read
+
+env:
+  JUST_NOW: whatWasJustSaidAndSeenIsFound|theLastTenMinutesWithoutATopic|aLongWalkComesBackWhole|aNameSeenHundredsOfTimesIsFoundAgainAtOnce
+  SPEED: theNewestPagesOfALongHistoryAreTimed
+  SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 8
+
+jobs:
+  ask-newest:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build
+        timeout-minutes: 25
+        run: swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: Tests of the newest pages
+        timeout-minutes: 8
+        run: swift test --skip-build --filter 'LatestMomentsTests|EmptiedPageTests|AskToolTests'
+
+      - name: Time of the newest pages in long made-up histories
+        if: always()
+        timeout-minutes: 17
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter "$SPEED" 2>&1 | tee "$RUNNER_TEMP/latest.txt"
+          test "$(grep -c "^LATEST COMPLETE" "$RUNNER_TEMP/latest.txt")" = 3
+
+      - name: What was just said
+        if: always()
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter "$JUST_NOW" 2>&1 | tee "$RUNNER_TEMP/now.txt"
+          for part in questions open often walk; do
+            grep -q "^JUSTNOW COMPLETE $part" "$RUNNER_TEMP/now.txt" || { echo "NO RESULT: $part"; exit 1; }
+          done
+          grep -E "^JUSTNOW (TOTAL ask|OPEN|OFTEN)" "$RUNNER_TEMP/now.txt"
+
+      - name: The other server tests
+        if: always()
+        timeout-minutes: 10
+        run: |
+          eval "$(scripts/ci.sh groups)"
+          swift test --skip-build --filter 'RecallServerTests\.' --skip "$probes|AskToolTests|$JUST_NOW"
+          echo "ASK NEWEST COMPLETE"
