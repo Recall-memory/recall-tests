@@ -14,6 +14,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     weak var audio: AudioRecorder?
     var onShownChange: (Bool) -> Void = { _ in }
     var meetingNeedsLock: () -> Bool = { false }
+    var pictureRange: () -> PictureRangeState = { PictureRangeState() }
 
     init(onAction: @escaping (MenuAction) -> Void) {
         renderer = StatusMenuRenderer(onAction: onAction)
@@ -119,6 +120,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         shown.contextRange = marker
         shown.meeting = meeting
         shown.meetingNeedsLock = meetingNeedsLock()
+        shown.pictureRange = pictureRange()
         shown.frontApp = Self.frontApp()
         shown.lastMicEnd = audio?.lastSavedMicrophoneEnd
         renderer.populate(menu, state: shown)
@@ -212,7 +214,10 @@ final class StatusMenuRenderer: NSObject {
                 }
             }
             parent.submenu = submenu
-            parent.isEnabled = submenu.items.contains { $0.isEnabled }
+            let onlyLists = entries.allSatisfy {
+                if case .info = $0 { true } else { false }
+            }
+            parent.isEnabled = onlyLists || submenu.items.contains { $0.isEnabled }
             return parent
         case .info(let text):
             let line = NSMenuItem(title: text, action: nil, keyEquivalent: "")
@@ -228,6 +233,7 @@ final class StatusMenuRenderer: NSObject {
             case .openSearchPage: line.image = image("magnifyingglass")
             case .openRecentReplay: line.image = image("gobackward.30")
             case .pinFrontWindow: line.image = image("pin")
+            case .stopSharingPictures: line.image = image("stop.circle")
             case .control(.pause): line.image = image("pause")
             case .control(.resume): line.image = image("play")
             case .openSettings, .chooseUpdates: line.image = image("gearshape")

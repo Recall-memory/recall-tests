@@ -27,21 +27,25 @@ final class VisualPeerGlue: VisualListening, @unchecked Sendable {
     private let serve: @Sendable (VisualChannel) -> MCPServer
     private let connected: @Sendable (UUID) -> Void
     private let isLocked: @Sendable () -> Bool
+    private let passes: @Sendable ([VisualApprovedStill]) -> Bool
     private let activity = RequestActivity()
     private let lock = NSLock()
     private var listener: (any VisualPeerSockets)?
     private var peers: [UUID: UUID] = [:]
+    private var replies: [UUID: VisualReleases] = [:]
 
     init(
         gate: VisualGate,
         serve: @escaping @Sendable (VisualChannel) -> MCPServer,
         connected: @escaping @Sendable (UUID) -> Void = { _ in },
-        isLocked: @escaping @Sendable () -> Bool
+        isLocked: @escaping @Sendable () -> Bool,
+        passes: @escaping @Sendable ([VisualApprovedStill]) -> Bool = { _ in true }
     ) {
         self.gate = gate
         self.serve = serve
         self.connected = connected
         self.isLocked = isLocked
+        self.passes = passes
     }
 
     var hasActiveRequests: Bool { activity.isBusy }
@@ -75,7 +79,11 @@ final class VisualPeerGlue: VisualListening, @unchecked Sendable {
             return nil
         }
         let peer = admission.session
-        lock.withLock { peers[connection.recipient.session] = peer }
+        let releases = VisualReleases(activity: activity)
+        lock.withLock {
+            peers[connection.recipient.session] = peer
+            replies[peer] = releases
+        }
         connected(registration)
         let server = serve(VisualChannel(gate: gate, connection: connection))
         return VisualPeerSession(
@@ -86,12 +94,14 @@ final class VisualPeerGlue: VisualListening, @unchecked Sendable {
             },
             close: { [weak self] in self?.closePeer(peer) },
             end: { [weak self] in self?.ended(connection, peer: peer) },
-            releases: VisualReleases(activity: activity),
+            releases: releases,
             settle: { [gate] attempt, release in
                 gate.settle(attempt: attempt, on: connection, release: release, at: Date())
             },
             activity: activity,
-            permitsImage: { [gate] in gate.permitsRelease(of: $0, on: connection) },
+            permitsImage: { [gate, passes] in
+                gate.permitsRelease(of: $0, on: connection) && passes(gate.sending($0))
+            },
             historyMoved: { server.historyMovedReply(to: $0) }
         )
     }
@@ -99,6 +109,11 @@ final class VisualPeerGlue: VisualListening, @unchecked Sendable {
     func close(session: UUID) {
         guard let peer = lock.withLock({ peers[session] }) else { return }
         closePeer(peer)
+    }
+
+    func closeSending() {
+        let sending = lock.withLock { replies.filter { !$0.value.isEmpty }.map(\.key) }
+        for peer in sending { closePeer(peer) }
     }
 
     func closeAll() {
@@ -119,7 +134,10 @@ final class VisualPeerGlue: VisualListening, @unchecked Sendable {
 
     private func ended(_ connection: VisualConnection, peer: UUID) {
         gate.disconnect(connection)
-        lock.withLock { peers[connection.recipient.session] = nil }
+        lock.withLock {
+            peers[connection.recipient.session] = nil
+            replies[peer] = nil
+        }
     }
 }
 
@@ -152,6 +170,10 @@ struct VisualPeerSession: PeerSession {
         }
         if let attempt { releases.expect(request: message, attempt: attempt) }
         return reply
+    }
+
+    func mayRelease(_ request: Data) -> Bool {
+        releases.attempts(for: request).allSatisfy(permitsImage)
     }
 
     func released(_ request: Data, _ release: PeerRelease) {
@@ -188,6 +210,12 @@ final class VisualReleases: @unchecked Sendable {
         }
     }
 
+    var isEmpty: Bool { lock.withLock { waiting.isEmpty } }
+
+    func attempts(for request: Data) -> [UUID] {
+        lock.withLock { waiting[request, default: []].map(\.attempt) }
+    }
+
     func expect(request: Data, attempt: UUID) {
         let expected = Expected(attempt: attempt, hold: activity.begin())
         lock.withLock { waiting[request, default: []].append(expected) }
@@ -207,11 +235,7 @@ final class VisualReleases: @unchecked Sendable {
     }
 
     func drop() {
-        let dropped: [Expected] = lock.withLock {
-            let all = waiting.values.flatMap { $0 }
-            waiting = [:]
-            return all
-        }
+        let dropped = lock.withLock { waiting.values.flatMap { $0 } }
         for expected in dropped { expected.hold.end() }
     }
 }

@@ -176,6 +176,21 @@ extension VisualTool {
 
     static let regionNote = "Part of the screen only. The rest of the frame was not shared."
 
+    static func definition(_ limits: VisualLimits) -> JSONValue {
+        guard limits.sharesOpenRange,
+            case .object(var tool) = definition(regions: limits.regions)
+        else { return definition(regions: limits.regions) }
+        tool["description"] = .string(rangeDescription)
+        if case .object(var schema)? = tool["inputSchema"],
+            case .object(var properties)? = schema["properties"]
+        {
+            properties["at"] = .object(["type": "string", "description": .string(rangeAt)])
+            schema["properties"] = .object(properties)
+            tool["inputSchema"] = .object(schema)
+        }
+        return .object(tool)
+    }
+
     static func definition(regions: Bool) -> JSONValue {
         guard regions, case .object(var tool) = definition,
             case .string(let description)? = tool["description"],

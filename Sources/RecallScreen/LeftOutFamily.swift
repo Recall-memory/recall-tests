@@ -4,26 +4,6 @@ import Foundation
 import RecallCore
 
 final class LeftOutFamily: @unchecked Sendable {
-    static let systemDialogs = [
-        "com.apple.appkit.xpc.openandsavepanelservice",
-        "com.apple.appkit.xpc.trusteduiservice",
-        "com.apple.authkitui.akauthorizationremoteviewservice",
-        "com.apple.authorizationhost",
-        "com.apple.authorizationhosthelper",
-        "com.apple.autofillpanelservice",
-        "com.apple.escrowsecurityalert",
-        "com.apple.frameworks.diskimages.diuiagent",
-        "com.apple.kerberosagent",
-        "com.apple.localauthentication",
-        "com.apple.localauthenticationremoteservice",
-        "com.apple.netauthagent",
-        "com.apple.passkituixpcservice",
-        "com.apple.securityagent",
-        "com.apple.securityagenthelper",
-        "com.apple.usernotificationcenter",
-        "com.apple.wifi.wifiagent",
-    ]
-
     static func isSystemDialog(bundleID: String) -> Bool {
         let id = bundleID.lowercased()
         return systemDialogs.contains { id == $0 || id.hasPrefix($0 + ".") }
@@ -68,6 +48,14 @@ final class LeftOutFamily: @unchecked Sendable {
         }
     }
 
+    var reasons: [Int32: (started: UInt64?, bundleIDs: Set<String>)] {
+        lock.withLock {
+            known.mapValues {
+                (started: $0.started, bundleIDs: $0.because.subtracting([Self.always]))
+            }
+        }
+    }
+
     func living(_ apps: [ScreenApp]) -> [ScreenApp] {
         apps.filter { !processes.isGone($0.processID) }
     }
@@ -102,6 +90,13 @@ final class LeftOutFamily: @unchecked Sendable {
                 guard isCurrent, !processes.isGone(own.processID),
                     processes.started(own.processID) == own.started
                 else { continue }
+                if let started = own.started, var member = known[own.processID],
+                    member.started != started
+                {
+                    if member.started != nil { member.because = [] }
+                    member.started = started
+                    known[own.processID] = member
+                }
                 known[own.processID, default: Member(started: own.started)].because
                     .formUnion(because)
             }
@@ -111,7 +106,7 @@ final class LeftOutFamily: @unchecked Sendable {
 
     func all(
         among apps: [ScreenApp],
-        from leftOut: [Int32: String],
+        from leftOut: [Int32: Set<String>],
         unsure: Set<Int32> = [],
         following list: Set<String>? = nil
     ) -> Set<Int32> {
@@ -124,14 +119,14 @@ final class LeftOutFamily: @unchecked Sendable {
             join(leftOut, to: &members, among: running)
             if isCurrent { known = members }
             guard !unsure.isEmpty else { return Set(members.keys) }
-            let doubtful = unsure.map { ($0, Self.always) }
+            let doubtful = unsure.map { ($0, Set([Self.always])) }
             join(Dictionary(uniqueKeysWithValues: doubtful), to: &members, among: running)
             return Set(members.keys)
         }
     }
 
     private func join(
-        _ leftOut: [Int32: String],
+        _ leftOut: [Int32: Set<String>],
         to members: inout [Int32: Member],
         among running: Set<Int32>
     ) {
@@ -141,7 +136,7 @@ final class LeftOutFamily: @unchecked Sendable {
             member.because.formUnion(because)
             members[processID] = member
         }
-        for (processID, reason) in leftOut { add([reason], to: processID) }
+        for (processID, because) in leftOut { add(because, to: processID) }
         for processID in running {
             let because = processes.ancestors(processID).reduce(into: Set<String>()) {
                 $0.formUnion(members[$1]?.because ?? [])

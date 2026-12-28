@@ -7,14 +7,23 @@ public final class VideoStore: @unchecked Sendable {
     let coverage: CoverageFiles?
     let provesApp: Bool
     let leavesOutEmptied: Bool
+    let exclusions: ExclusionList?
+    let needsPage: Bool
+    let shownCopies: WindowCopyRange?
 
     init(
         database: Database,
         hidden: ShareFilter = ShareFilter(),
         coverage: CoverageFiles? = nil,
         provesApp: Bool = false,
-        leavesOutEmptied: Bool = false
+        leavesOutEmptied: Bool = false,
+        exclusions: ExclusionList? = nil,
+        needsPage: Bool = false,
+        shownCopies: WindowCopyRange? = nil
     ) {
+        self.exclusions = exclusions
+        self.needsPage = needsPage
+        self.shownCopies = shownCopies
         self.leavesOutEmptied = leavesOutEmptied
         self.database = database
         self.hidden = hidden

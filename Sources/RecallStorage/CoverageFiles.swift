@@ -187,9 +187,16 @@ package struct CoverageStore: Sendable {
 
     func page(forWitness file: String) -> PageRead {
         guard let path = CoverageFiles.pagePath(forWitness: file),
-            let url = try? sealed.folder.url(for: path),
-            let size = try? EncryptedFileStore.size(of: url)
+            let url = try? sealed.folder.url(for: path)
         else { return .none }
+        let size: Int
+        do {
+            size = try EncryptedFileStore.size(of: url)
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return .none
+        } catch {
+            return .unreadable
+        }
         let overhead = EncryptedFileFormat.headerSize + 4096
         guard size <= CoverageLimits.maxPageBytes + overhead,
             let data = try? sealed.read(path), data.count <= CoverageLimits.maxPageBytes,

@@ -161,25 +161,38 @@ extension SegmentSaver {
 }
 
 extension SegmentEvidence {
+    var savedLine: String {
+        let pictures = slots.filter {
+            if case .fresh = $0.state { return true }
+            return false
+        }
+        let unproven = pictures.filter { $0.apps == nil }.count
+        return "app list saved: rules \(rules == nil ? "no" : "yes"), "
+            + "\(pictures.count) pictures, \(unproven) not proven"
+    }
+
     package struct Kept: Sendable {
         package var frame: KeptFrame
         package var source: SampleSource
         package var restriction: FrameRestriction
         package var affectedWindows: [UInt32]
         package var apps: VisibleApps?
+        package var seenApps: VisibleApps?
 
         package init(
             frame: KeptFrame,
             source: SampleSource = .stream,
             restriction: FrameRestriction = .shareable,
             affectedWindows: [UInt32] = [],
-            apps: VisibleApps? = nil
+            apps: VisibleApps? = nil,
+            seenApps: VisibleApps? = nil
         ) {
             self.frame = frame
             self.source = source
             self.restriction = restriction
             self.affectedWindows = affectedWindows
             self.apps = apps
+            self.seenApps = seenApps
         }
     }
 
@@ -230,7 +243,8 @@ extension SegmentEvidence {
                     ),
                     restriction: kept.restriction,
                     affectedWindows: kept.affectedWindows.sorted(),
-                    apps: kept.apps
+                    apps: kept.apps,
+                    seenApps: kept.seenApps
                 )
             )
         }

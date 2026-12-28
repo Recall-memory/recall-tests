@@ -27,7 +27,7 @@ struct ConnectCommand: ParsableCommand {
     @Flag(
         help: ArgumentHelp(
             "Set up Recall's screen image relay for Claude Code, T3 Code or Codex instead. "
-                + "Choose full image access in Recall to share eligible images without a prompt. "
+                + "It gets pictures only from a range you share in Recall's menu. "
                 + "Codex setup is user-wide and includes text history without image review."
         )
     )
@@ -320,11 +320,9 @@ struct ConnectCommand: ParsableCommand {
 
     static func visualNote(_ kind: VisualClientKind) -> String {
         let note =
-            "Screen images stay off until you turn them on in Recall. Connect \(kind.displayName), "
-            + "then choose Allow Full Access in its row of Recall's AI Apps on This Mac settings to share "
-            + "recorded screens without prompts. "
-            + "Otherwise, you review each image request in Recall. "
-            + ScreenImagesNotice.person
+            "Pictures stay off until you turn on Let AI apps see pictures in Recall. "
+            + "\(kind.displayName) then gets them only after you choose Share Pictures of the Last "
+            + "10 Minutes in Recall's menu and confirm. They show your whole screen."
         switch kind {
         case .claudeCode, .t3:
             return note

@@ -114,6 +114,9 @@ extension FrameRecorder {
         trialInEffect = trial
         listInEffect = version
         session = trial == .off ? nil : CaptureSessionID()
+        rules =
+            trial == .off
+            ? nil : RecordedRules(list, checks: BrowserDetection.checks(context.config))
         self.inbox = inbox
         consumer = Task {
             for await frame in inbox.frames {

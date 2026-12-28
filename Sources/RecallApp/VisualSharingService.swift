@@ -7,6 +7,7 @@ struct VisualSharingParts {
     let preview: VisualPreviewing
     let listener: any VisualListening
     var access: VisualAccessModel?
+    var ranges: PictureRangeSource?
 }
 
 enum VisualSharingUnavailable: Error, Equatable, CustomStringConvertible {
@@ -51,6 +52,8 @@ final class VisualSharingService {
     static var limits: VisualLimits {
         var limits = VisualLimits()
         limits.regions = true
+        limits.sharesOpenRange = true
+        limits.requests = 20
         return limits
     }
 
@@ -87,7 +90,8 @@ final class VisualSharingService {
                 relay: policy.identity.map {
                     VisualCodeIdentity(team: $0.team, identifier: $0.identifier)
                 },
-                registrations: registrations
+                registrations: registrations,
+                ignoresGrants: true
             )
             let gate = VisualGate(
                 trust: trust,
@@ -101,7 +105,8 @@ final class VisualSharingService {
                 gate: gate,
                 serve: { MCPServer(queries: queries, visual: $0) },
                 connected: { _ = registrations.recordConnection(registration: $0, at: Date()) },
-                isLocked: isLocked
+                isLocked: isLocked,
+                passes: { queries.visualPicturesPass($0, origin: origin) }
             )
             let listener: PeerListener
             do {
@@ -127,7 +132,50 @@ final class VisualSharingService {
                     lookupIssues: { gate.lookupIssues },
                     outcomes: { gate.outcomes },
                     checks: { gate.checkResults },
-                    pending: { gate.awaitingReview }
+                    pending: { gate.awaitingReview },
+                    sharesOpenRange: true,
+                    closeRange: { kind in
+                        guard let open = gate.openShare else { return }
+                        let others = VisualClientKind.allCases.filter { $0 != kind }
+                            .compactMap { (try? registrations.registration(for: $0))?.id }
+                        guard !others.contains(open.share.registration) else { return }
+                        gate.closeShare()
+                        glue.closeSending()
+                    }
+                ),
+                ranges: PictureRangeSource(
+                    id: UUID(),
+                    startedAt: Date(),
+                    registration: { (try? registrations.registration(for: $0))?.id },
+                    launchers: { registration in
+                        Set(
+                            gate.sessions.filter { $0.registration == registration }
+                                .map(\.client.launcher)
+                        )
+                        .sorted { ($0.identifier, $0.team) < ($1.identifier, $1.team) }
+                    },
+                    choose: { since, until, display in
+                        await Task.detached {
+                            try? queries.visualShareChoice(
+                                since: since,
+                                until: until,
+                                preferring: display,
+                                origin: origin
+                            )
+                        }.value
+                    },
+                    savedEveryWindow: { since, until in
+                        await Task.detached {
+                            (try? queries.savedEveryWindow(since: since, until: until)) ?? false
+                        }.value
+                    },
+                    open: { gate.open($0) },
+                    close: {
+                        gate.closeShare()
+                        glue.closeSending()
+                    },
+                    status: { gate.openShare },
+                    sent: { gate.sentPictures }
                 )
             )
         }
@@ -146,6 +194,7 @@ final class VisualSharingService {
     private(set) var state = VisualSharingState.off
 
     var access: VisualAccessModel? { running?.parts.access }
+    var ranges: PictureRangeSource? { running?.parts.ranges }
     private var running: (parts: VisualSharingParts, coordinator: VisualShareCoordinator)?
     private var draining: [any VisualListening] = []
     private let make: Make

@@ -79,7 +79,7 @@ private func gate(_ listed: Listed, _ own: OwnWindows, _ plan: CaptureFilterPlan
     let token = UUID()
     let own = OwnWindows()
     own.show(9, as: token)
-    own.approve(token)
+    own.approve(token, isProven: true)
     let search = ScreenWindow(windowID: 9, processID: me, title: "Recall Search", frame: place)
     let beside = CGRect(x: 520, y: 100, width: 400, height: 300)
     for (frame, streamsSearch) in [(beside, true), (place, false)] {
@@ -126,7 +126,7 @@ private func gate(_ listed: Listed, _ own: OwnWindows, _ plan: CaptureFilterPlan
     own.show(9, as: token)
     let gate = gate(listed, own, plan([9: token]))
     #expect(!gate.allowsFrame(onDisplayAt: display))
-    own.approve(token)
+    own.approve(token, isProven: true)
     #expect(gate.allowsFrame(onDisplayAt: display))
     guard case .allowed(let admitted) = gate.admission(onDisplay: 1, at: display) else {
         Issue.record("The approved window was refused")
@@ -136,7 +136,7 @@ private func gate(_ listed: Listed, _ own: OwnWindows, _ plan: CaptureFilterPlan
     #expect(admitted.bundleIDs[me] == OwnApp.bundleID)
     own.hold(token)
     #expect(!gate.allowsFrame(onDisplayAt: display))
-    own.approve(token)
+    own.approve(token, isProven: true)
     #expect(gate.allowsFrame(onDisplayAt: display))
     own.show(9, as: UUID())
     #expect(!gate.allowsFrame(onDisplayAt: display))
@@ -149,7 +149,7 @@ private func gate(_ listed: Listed, _ own: OwnWindows, _ plan: CaptureFilterPlan
     let own = OwnWindows()
     let listed = Listed()
     own.show(9, as: token)
-    own.approve(token)
+    own.approve(token, isProven: true)
     listed.set([search, notes])
     let gate = gate(listed, own, plan([9: token]))
     #expect(gate.allowsFrame(onDisplayAt: display))
@@ -194,7 +194,7 @@ private struct Desk {
     init() {
         own = OwnWindows(now: { [clock] in clock.time })
         own.show(9, as: token)
-        own.approve(token)
+        own.approve(token, isProven: true)
         listed.set([search, notes])
         gate = CaptureGate(
             exclusions: .defaults,
@@ -419,7 +419,7 @@ private final class AskedDisplay: CapturedDisplay, @unchecked Sendable {
     let own = OwnWindows()
     let listed = Listed()
     own.show(9, as: token)
-    own.approve(token)
+    own.approve(token, isProven: true)
     listed.set([search, notes])
     let gate = gate(listed, own, plan([9: token]))
     own.hold(token)
@@ -432,7 +432,7 @@ private final class AskedDisplay: CapturedDisplay, @unchecked Sendable {
     let own = OwnWindows()
     let listed = Listed()
     own.show(9, as: token)
-    own.approve(token)
+    own.approve(token, isProven: true)
     let gate = gate(listed, own, plan([9: token]))
     let approval = OnScreenWindow(windowID: 8, processID: me, title: "Approve", frame: place)
     listed.set([approval, search, notes])
@@ -452,13 +452,13 @@ private final class AskedDisplay: CapturedDisplay, @unchecked Sendable {
     let token = UUID()
     own.show(9, as: token)
     #expect(own.streamed(among: [window], ownProcessID: me).isEmpty)
-    own.approve(token)
+    own.approve(token, isProven: true)
     let next = UUID()
     own.show(9, as: next)
     #expect(own.streamed(among: [window], ownProcessID: me) == [9: next])
     clock.pass(.seconds(5))
     #expect(own.streamed(among: [window], ownProcessID: me).isEmpty)
-    #expect(!own.approve(token))
+    #expect(!own.approve(token, isProven: true))
     own.leaveOut(next)
     #expect(own.streamed(among: [window], ownProcessID: me).isEmpty)
 }
@@ -493,7 +493,7 @@ private final class AskedDisplay: CapturedDisplay, @unchecked Sendable {
     let token = UUID()
     let own = OwnWindows()
     own.show(9, as: token)
-    own.approve(token)
+    own.approve(token, isProven: true)
     let flow = FrameFlow(
         maxFramesPerSecond: 1,
         displays: 1,
@@ -583,7 +583,7 @@ private final class AskedDisplay: CapturedDisplay, @unchecked Sendable {
     await flow.started(plan: plan([9: token]), displays: [1])
     #expect(!flow.gate.ownWindowNeedsPicture)
     #expect(flow.fillTicket(onDisplay: 1, at: display) == nil)
-    own.approve(token)
+    own.approve(token, isProven: true)
     #expect(flow.gate.ownWindowNeedsPicture)
     let ticket = try #require(flow.fillTicket(onDisplay: 1, at: display))
     #expect(ticket.ownWindow == token)
@@ -593,7 +593,7 @@ private final class AskedDisplay: CapturedDisplay, @unchecked Sendable {
     let next = UUID()
     own.show(9, as: next)
     #expect(!flow.gate.ownWindowNeedsPicture)
-    own.approve(next)
+    own.approve(next, isProven: true)
     #expect(flow.gate.ownWindowNeedsPicture)
     own.clear()
     #expect(!flow.gate.ownWindowNeedsPicture)
@@ -614,7 +614,7 @@ private final class AskedDisplay: CapturedDisplay, @unchecked Sendable {
     let plan = plan([9: token])
     await flow.started(plan: plan, displays: [1])
     let before = ContinuousClock.now
-    own.approve(token)
+    own.approve(token, isProven: true)
     var late = squareFrame(x: 10, at: 0)
     late.drawnAt = before
     #expect(!flow.arrived(late, onDisplayAt: display))
@@ -640,7 +640,7 @@ private final class AskedDisplay: CapturedDisplay, @unchecked Sendable {
         ownWindows: own
     )
     await flow.started(plan: plan([9: token]), displays: [1])
-    own.approve(token)
+    own.approve(token, isProven: true)
     _ = await flow.surveyed(startedAt: .now, plan: plan([:]), displays: [1]) { _ in true }
     _ = await flow.surveyed(startedAt: .now, plan: plan([9: token]), displays: [1]) { _ in true }
     #expect(flow.gate.ownWindowNeedsPicture)
@@ -736,7 +736,7 @@ func anUncheckedPageIsNeverKeptUnderAnEarlierApproval(moves: Bool, isHeld: Bool)
     desk.clock.pass(.milliseconds(50))
     if moves { desk.move(to: place.offsetBy(dx: 1_000, dy: 0)) }
     #expect(await both.kept(drawn: drawn, showing: next).isEmpty)
-    desk.own.approve(next)
+    desk.own.approve(next, isProven: true)
     #expect(await both.kept(drawn: drawn, showing: next).isEmpty)
 }
 
@@ -762,7 +762,7 @@ func aLateFrameOfARecallWindowIsMarkedOrDropped(late: Int) async {
     own.show(9, as: token)
     let early = clock.time
     clock.pass(.seconds(1))
-    own.approve(token)
+    own.approve(token, isProven: true)
     let during = clock.time
     clock.pass(.seconds(1))
     #expect(!own.wasApproved(token, at: early))
@@ -773,7 +773,7 @@ func aLateFrameOfARecallWindowIsMarkedOrDropped(late: Int) async {
     #expect(own.wasApproved(token, at: during))
     #expect(!own.wasApproved(token, at: during, untilNow: true))
     #expect(!own.wasApproved(token, at: held))
-    own.approve(token)
+    own.approve(token, isProven: true)
     #expect(!own.wasApproved(token, at: held))
     #expect(own.wasApproved(token, at: clock.time, untilNow: true))
     #expect(!own.wasApproved(token, at: during, untilNow: true))
@@ -892,7 +892,7 @@ func aRefusedPageIsNeverKeptWhenTheFilterStaysTheSame(surveysBetween: Bool) asyn
     let next = UUID()
     desk.own.show(9, as: next)
     let early = run.drawn(6)
-    desk.own.approve(next)
+    desk.own.approve(next, isProven: true)
     kept += await run.survey([9: next])
     run.arrive([
         unchecked, secret, secretAfter, early, run.drawn(7, ticket: asked),
@@ -940,7 +940,7 @@ func aRefusedPageIsNeverKeptWhenTheFilterStaysTheSame(surveysBetween: Bool) asyn
     run.desk.clock.pass(.milliseconds(20))
     run.desk.own.hold(run.desk.token)
     run.desk.clock.pass(.milliseconds(20))
-    run.desk.own.approve(run.desk.token)
+    run.desk.own.approve(run.desk.token, isProven: true)
     run.desk.clock.pass(.milliseconds(20))
     var late = run.drawn(1, ticket: ticket)
     late.drawnAt = nil
@@ -960,10 +960,10 @@ func aRefusedPageIsNeverKeptWhenTheFilterStaysTheSame(surveysBetween: Bool) asyn
     run.arrive([run.drawn(1)])
     #expect(!run.flow.gate.ownWindowNeedsPicture)
     desk.own.hold(desk.token)
-    desk.own.approve(desk.token)
+    desk.own.approve(desk.token, isProven: true)
     #expect(!run.flow.gate.ownWindowNeedsPicture)
     desk.own.hold(desk.token)
     run.arrive([run.drawn(2)])
-    desk.own.approve(desk.token)
+    desk.own.approve(desk.token, isProven: true)
     #expect(run.flow.gate.ownWindowNeedsPicture)
 }

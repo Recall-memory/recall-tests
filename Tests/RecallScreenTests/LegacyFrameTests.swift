@@ -123,6 +123,8 @@ private func verifyMarker(_ image: CGImage, index: Int) throws {
     for (ms, seconds, scale) in [
         (-1, 0.0, 600), (Int.max, 1, 600), (100, 0.102, 600),
         (100, 0.0995, 600), (100, 0.1008, 1000), (100, 0.1, 900),
+        (0, -0.000_000_119, 1000), (0, -0.000_002, 1000), (0, 0.000_502, 1000),
+        (1, -0.000_000_119, 1000),
     ] {
         #expect(throws: FrameReaderError.unverifiedFrame) {
             try ExactFrameImage.position(milliseconds: ms, elapsed: seconds, scale: Int32(scale))

@@ -71,7 +71,7 @@ private func brightness(of image: CGImage, x: Int, y: Int) throws -> Int {
     let image = try #require(context.makeImage())
     let output = test.folder.appendingPathComponent("frame.png")
 
-    try FrameReader.writePNG(image, to: output)
+    try FrameReader.write(FrameReader.png(image), to: output)
 
     let attributes = try FileManager.default.attributesOfItem(atPath: output.path)
     #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o600)
