@@ -78,6 +78,7 @@ struct MenuState: Equatable {
     var replayHotKey: HotKeyCombo?
     var contextHotKey: HotKeyCombo?
     var contextRange: ContextRangeMenu = .off
+    var pictureRange = PictureRangeState()
     var meeting = MeetingStatus()
     var meetingNeedsLock = false
     var pinHotKey: HotKeyCombo?

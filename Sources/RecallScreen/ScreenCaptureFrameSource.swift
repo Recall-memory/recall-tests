@@ -45,12 +45,15 @@ public actor ScreenCaptureFrameSource: FrameSource {
     private var unreadAddress = UnreadAddressPolicy.leaveOut
     private var recordingEvidence = false
     private var arrival = ArrivalBlock()
+    private var presence: AppPresence?
     private var refreshTask: Task<Void, Never>?
     private var retryTask: Task<Void, Never>?
     private var returnTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
+    private var presenceWatch: AppPresenceWatch?
     private let addresses = BrowserWindowAddresses()
     private var records = WindowRecords()
+    private let leftOutPrograms = LeftOutPrograms.shared
     private var family = LeftOutFamily()
     private var leftOutNames = LeftOutNames()
     private var refresher: CoalescingRefresh?
@@ -117,6 +120,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
         unreadAddress = settings.trial.unreadAddress
         recordingEvidence = settings.trial != .off
         let watch = DisplayWatch()
+        let presence = recordingEvidence ? captureSurvey().newPresence() : nil
+        self.presence = presence
+        presence?.look()
         let startedAt = ContinuousClock.now
         settings.ledger.countSurvey { $0.enumerations += 1 }
         let surveyed: SurveyedScreen
@@ -149,6 +155,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
             displays: content.displays.count,
             exclusions: exclusions,
             ledger: settings.ledger,
+            presence: presence,
             missed: settings.missed,
             longestHold: HeldFrames.longestHold(for: settings.trial),
             leftOut: unreadAddress == .saveEveryWindow
@@ -256,6 +263,8 @@ public actor ScreenCaptureFrameSource: FrameSource {
             NotificationCenter.default.removeObserver(observer)
         }
         observers = []
+        presenceWatch?.stop()
+        presenceWatch = nil
         streamsResting = false
         surveyPace = SurveyPace()
         windowEvents?.stop()
@@ -334,6 +343,7 @@ public actor ScreenCaptureFrameSource: FrameSource {
 
     func periodicRefresh(for flow: FrameFlow, resting: Bool) async {
         guard self.flow === flow, !Task.isCancelled else { return }
+        flow.presence?.look()
         await restStreams(resting)
         guard self.flow === flow, !Task.isCancelled else { return }
         flow.gate.lookForOwnWindow()
@@ -407,7 +417,9 @@ public actor ScreenCaptureFrameSource: FrameSource {
             addresses: addresses,
             records: records,
             family: family,
-            names: leftOutNames
+            names: leftOutNames,
+            leftOutPrograms: leftOutPrograms,
+            presence: presence
         )
     }
 
@@ -594,14 +606,12 @@ public actor ScreenCaptureFrameSource: FrameSource {
             Task { await self?.refresh(for: flow) }
         }
         let center = NSWorkspace.shared.notificationCenter
+        presenceWatch = flow.presence.flatMap { $0.refusesAll ? nil : AppPresenceWatch($0) }
         let survey = captureSurvey()
         let looks =
             unreadAddress == .saveEveryWindow
             ? CoalescingRefresh { survey.rememberStartedPrograms() } : nil
-        for name in [
-            NSWorkspace.didLaunchApplicationNotification,
-            NSWorkspace.didTerminateApplicationNotification,
-        ] {
+        for name in AppPresenceWatch.changes {
             observers.append(
                 center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
                     if let looks { Task(priority: .userInitiated) { await looks.request() } }

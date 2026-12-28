@@ -10,6 +10,10 @@ package struct KeptEvidence: Equatable, Sendable {
     package let restriction: FrameRestriction
     package let affectedWindows: [UInt32]
     package let apps: VisibleApps?
+    package let rules: RecordedRules?
+    package var seenApps: VisibleApps?
+
+    package var listedApps: VisibleApps? { apps ?? seenApps }
 }
 
 package enum UnknownReason: Equatable, Sendable {
@@ -64,6 +68,12 @@ package enum ShareRefusal: Equatable, Sendable {
     case unreadable
 }
 
+package struct FrameLists: Equatable, Sendable {
+    package var apps: [Int64: VisibleApps] = [:]
+    package var withPrivateWindows: Set<Int64> = []
+    package var unread: Set<Int64> = []
+}
+
 package struct ShareProof: Equatable, Sendable {
     package let frameID: Int64
     package let capturedAt: Date
@@ -71,6 +81,7 @@ package struct ShareProof: Equatable, Sendable {
     package let session: CaptureSessionID
     package let sealedSHA256: Data
     package let apps: VisibleApps
+    package let rules: RecordedRules?
 }
 
 package enum ShareVerdict: Equatable, Sendable {
@@ -235,9 +246,41 @@ package struct CoverageReader: Sendable {
                 displayID: frame.displayID,
                 session: evidence.session,
                 sealedSHA256: sealed.sha256,
-                apps: apps
+                apps: apps,
+                rules: evidence.rules
             )
         )
+    }
+
+    package func lists(of frames: [FrameRecord]) throws -> FrameLists {
+        let media = try files.store()
+        guard let store = try? CoverageStore(main: media) else {
+            return FrameLists(unread: Set(frames.compactMap(\.id)))
+        }
+        var known = FrameLists()
+        for (segmentID, group) in Dictionary(grouping: frames, by: \.videoSegmentID) {
+            guard let segment = try database.video.segment(id: segmentID) else { continue }
+            let found: Found
+            switch lookup(segment, in: store) {
+            case .none: continue
+            case .found(let page) where page.kind == .shareable && !page.page.hasUnreadRules:
+                found = page
+            case .broken, .found:
+                known.unread.formUnion(group.compactMap(\.id))
+                continue
+            }
+            if found.page.rules?.recordedPrivateWindows == true {
+                known.withPrivateWindows.formUnion(group.compactMap(\.id))
+            }
+            for frame in group {
+                guard let id = frame.id, frame.displayID == segment.displayID,
+                    let slot = found.page.freshSlot(at: frame.capturedAt),
+                    case .fresh(let offset, _) = slot.state, offset == frame.offsetMilliseconds
+                else { continue }
+                known.apps[id] = slot.listedApps
+            }
+        }
+        return known
     }
 
     package func localOnlyFrames(from start: Date, to end: Date, displayID: UInt32? = nil) throws
@@ -254,8 +297,8 @@ package struct CoverageReader: Sendable {
             let local = LocalOnlyMovie(
                 file: movie.file,
                 displayID: segment.displayID,
-                startedAt: segment.startedAt,
-                endedAt: segment.endedAt,
+                startedAt: found.page.start,
+                endedAt: found.page.end,
                 width: movie.width,
                 height: movie.height,
                 bytes: movie.bytes,
@@ -279,6 +322,17 @@ package struct CoverageReader: Sendable {
             }
         }
         return frames.sorted { $0.capturedAt < $1.capturedAt }
+    }
+
+    package func savedEveryWindow(from start: Date, to end: Date) throws -> Bool {
+        guard start < end, let store = try? CoverageStore(main: files.store()) else { return false }
+        return try database.video.segments(from: start, to: end).contains { segment in
+            guard case .found(let found) = lookup(segment, in: store), found.kind == .localOnly
+            else { return false }
+            return found.page.slots.contains {
+                $0.start < end && $0.affectedWindows.contains(CaptureVisibility.noWindow)
+            }
+        }
     }
 
     package func isLive(_ frame: LocalOnlyFrame) throws -> Bool {
@@ -397,8 +451,12 @@ package struct CoverageReader: Sendable {
                 else { return .unknown(gone) }
             }
             let unattributed = found.kind == .localOnly
-            if hides(slot.apps, at: slot.start, through: slot.end, unattributedHides: unattributed)
-            {
+            if hides(
+                slot.listedApps,
+                at: slot.start,
+                through: slot.end,
+                unattributedHides: unattributed
+            ) {
                 return .unknown(.hidden)
             }
             return .kept(
@@ -410,16 +468,19 @@ package struct CoverageReader: Sendable {
                     session: found.page.session,
                     restriction: restriction,
                     affectedWindows: slot.affectedWindows,
-                    apps: slot.apps
+                    apps: slot.apps,
+                    rules: found.page.rules,
+                    seenApps: slot.seenApps
                 )
             )
         case .unchanged(let since):
             let sample = try sample(at: since, near: found, store: store, rows: &rows)
             guard case .kept(let kept) = sample else { return sample }
             let strict = kept.restriction.isLocalOnly ? kept.restriction : restriction
-            let apps = slot.apps ?? kept.apps
+            let listed = slot.listedApps ?? kept.listedApps
+            let isProven = slot.seenApps == nil && kept.seenApps == nil
             let unattributed = strict.isLocalOnly
-            if hides(apps, at: slot.start, through: slot.end, unattributedHides: unattributed) {
+            if hides(listed, at: slot.start, through: slot.end, unattributedHides: unattributed) {
                 return .unknown(.hidden)
             }
             return .kept(
@@ -431,7 +492,9 @@ package struct CoverageReader: Sendable {
                     session: found.page.session,
                     restriction: strict,
                     affectedWindows: slot.affectedWindows,
-                    apps: apps
+                    apps: isProven ? listed : nil,
+                    rules: kept.rules,
+                    seenApps: isProven ? nil : listed
                 )
             )
         }

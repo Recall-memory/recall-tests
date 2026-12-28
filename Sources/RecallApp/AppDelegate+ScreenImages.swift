@@ -3,7 +3,7 @@ import RecallKit
 import RecallServer
 
 extension AppDelegate {
-    static let screenImageOrigin: (any VisualOrigin)? = VisualUnprovenOrigin()
+    static let screenImageOrigin: (any VisualOrigin)? = VisualCoverageOrigin()
     static let screenImageRelayShipped = true
     static var screenImagesOffered: Bool { screenImageOrigin != nil && screenImageRelayShipped }
 
@@ -54,6 +54,33 @@ extension AppDelegate {
         screenImagesChanged()
     }
 
+    func savePictures(from range: ClosedRange<Date>) async {
+        guard let sources, let database = context?.database,
+            controller.state.control.recordsScreenPixels,
+            !controller.state.control.paused, !awayGate.isAway
+        else { return }
+        let isWanted: @Sendable () async -> Bool = { [weak self] in
+            await MainActor.run { self?.visualSharing.ranges != nil }
+        }
+        let words = Task {
+            let hasMore = await sources.saveSpeechAtNextPause(
+                heardBy: range.upperBound,
+                isWanted: isWanted
+            )
+            guard hasMore else { return }
+            await PictureRange.wordsArrive(within: PictureRange.longestWait) {
+                try? database.transcripts
+                    .segments(from: range.lowerBound, to: range.upperBound, withTextOnly: true)
+                    .filter { $0.stream == .mic }.map(\.endedAt).max()
+            }
+        }
+        let pictures = Task {
+            await sources.saveBuffered(capturedIn: [range], isWanted: isWanted)
+            try? await Task.sleep(for: PictureRange.lateFrames)
+        }
+        await PictureRange.finished([words, pictures], within: PictureRange.longestSave)
+    }
+
     private func screenImagesChanged() {
         controller.update {
             $0.screenImagesOffered = Self.screenImagesOffered
@@ -85,7 +112,8 @@ extension AppDelegate {
             searcher: ServiceSearch(database: database, engine: nil),
             control: controller.control,
             dataDirectory: context.dataDirectory,
-            mediaFiles: context.mediaFiles
+            mediaFiles: context.mediaFiles,
+            exclusions: context.exclusions
         )
     }
 }

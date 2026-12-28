@@ -498,7 +498,7 @@ struct VisualEndpointsTests {
         let none = try await withheld(server, ends(fixture, 2.2, 2.8))
         #expect(none.isUnavailable)
         #expect(none.images.isEmpty)
-        #expect(Set(try #require(none.note).keys) == ["kind", "status", "note"])
+        #expect(Set(try #require(none.note).keys) == ["kind", "status", "note", "reason"])
         #expect(fixture.user.requests.value.count == asked)
 
         var other = ends(fixture)
@@ -833,21 +833,28 @@ struct VisualEndpointsTests {
         #expect(Set(two.frames.map(\.displayID)) == [1, 2])
         #expect(two.frames.count == 10)
         let both = try two.server()
-        for display in [nil, 1, 2] as [Int?] {
-            for flag in [true, false, nil] as [Bool?] {
-                for frame in two.frames { try two.approve(frame) }
-                var arguments = span(two)
-                arguments["display"] = display
-                arguments["endpoints"] = flag
-                let reply = try await withheld(both, arguments)
-                #expect(reply.isUnavailable, "\(arguments)")
-                #expect(reply.images.isEmpty, "\(arguments)")
-            }
+        for flag in [true, false, nil] as [Bool?] {
+            var arguments = span(two)
+            arguments["endpoints"] = flag
+            let reply = try await screenImage(both, arguments)
+            #expect(reply.status == "choose_display", "\(arguments)")
+            #expect(reply.note?["displays"] as? [Int] == [1, 2], "\(arguments)")
+            #expect(reply.images.isEmpty && reply.request == nil, "\(arguments)")
         }
         #expect(two.user.requests.value.isEmpty)
         #expect(two.opens.value == 0)
-        let shown = try #require(two.frames.first { $0.displayID == 2 })
-        #expect(try await two.preview(shown) == .failure(.otherDisplay))
+        for display in [1, 2] {
+            for (flag, count) in [(true, 2), (false, 3)] {
+                for frame in two.frames where frame.displayID == UInt32(display) {
+                    try two.approve(frame)
+                }
+                var arguments = span(two)
+                arguments["display"] = display
+                arguments["endpoints"] = flag
+                let reply = try await delivered(both, arguments, stills: count)
+                #expect(reply.stills.allSatisfy { $0["display"] as? Int == display })
+            }
+        }
     }
 
     @Test func fullAccessAndARemoteSessionShareTheSameTwoStills() async throws {

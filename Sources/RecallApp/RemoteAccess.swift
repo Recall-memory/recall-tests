@@ -354,7 +354,7 @@ final class RemoteAccess: RemoteSetupModel {
         let host = OSAllocatedUnfairLock(initialState: Optional<String>.none)
         let (stream, feed) = AsyncStream.makeStream(of: VisualEvent.self)
         let deliveries = VisualDeliveries()
-        let origin = grant.images ? AppDelegate.screenImageOrigin : nil
+        let origin: (any VisualOrigin)? = grant.images ? VisualUnprovenOrigin() : nil
         let generation = self.generation
         let activeGrant = OSAllocatedUnfairLock(initialState: grant)
         self.activeGrant = activeGrant

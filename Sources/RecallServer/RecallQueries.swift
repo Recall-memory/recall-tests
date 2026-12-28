@@ -41,6 +41,7 @@ public struct RecallQueries: Sendable {
     let mediaFiles: LazyMediaFiles?
     var followsSharing = false
     private var sharing = ClaudeSharing()
+    private let knownExclusions: KnownExclusions
     let frameCache = DecryptedSegmentCache()
 
     public init(
@@ -48,8 +49,10 @@ public struct RecallQueries: Sendable {
         searcher: any SearchProviding,
         control: RecordingControl,
         dataDirectory: URL,
-        mediaFiles: LazyMediaFiles? = nil
+        mediaFiles: LazyMediaFiles? = nil,
+        exclusions: LiveExclusions? = nil
     ) {
+        knownExclusions = KnownExclusions(exclusions)
         self.database = database
         self.searcher = searcher
         self.recordingControl = control
@@ -87,6 +90,45 @@ public struct RecallQueries: Sendable {
                 status: 500,
                 code: "config",
                 message: "Cannot read the sharing settings."
+            )
+        }
+    }
+
+    package func pictureSharing(forImageTool: Bool = false) throws -> PictureSharing {
+        var exclusions = followsSharing ? try currentExclusions() : nil
+        let shownCopies = exclusions.flatMap(shownWindowCopies(under:))
+        if forImageTool { exclusions?.recordsPrivateWindows = false }
+        return PictureSharing(
+            database: database,
+            files: forImageTool ? nil : mediaFiles,
+            exclusions: exclusions,
+            shownCopies: shownCopies,
+            provesApp: !forImageTool
+        )
+    }
+
+    private func shownWindowCopies(under exclusions: ExclusionList) -> WindowCopyRange? {
+        guard database.isInPlace,
+            var config = try? ConfigFile.load(dataDirectory: dataDirectory)
+        else { return nil }
+        config.exclusions = exclusions
+        config.claudeHidden = database.sharingRules
+        return WindowCopyRules.shown(config, in: dataDirectory)
+    }
+
+    func stillShares(_ frame: FrameRecord) throws -> Bool {
+        let current = followsSharing ? try refreshingClaudeFilter() : self
+        return try current.pictureSharing().mayLeave(frame)
+    }
+
+    func currentExclusions() throws -> ExclusionList {
+        do {
+            return try knownExclusions.current(in: dataDirectory) { database.isInPlace }
+        } catch {
+            throw APIError(
+                status: 500,
+                code: "config",
+                message: "Cannot read the list of apps and sites to leave out."
             )
         }
     }

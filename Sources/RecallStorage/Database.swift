@@ -50,9 +50,11 @@ final class Database {
 
         try requireSQLCipher()
         try unlock(with: key, exclusive: exclusive)
-        let registered = HiddenFunction.register(on: handle)
-        guard registered == SQLITE_OK else {
-            throw StorageError.sqlite(code: registered, message: lastErrorMessage)
+        for register in [HiddenFunction.register, ExcludedFunction.register] {
+            let registered = register(handle)
+            guard registered == SQLITE_OK else {
+                throw StorageError.sqlite(code: registered, message: lastErrorMessage)
+            }
         }
         try execute("PRAGMA foreign_keys = ON")
         try execute("PRAGMA secure_delete = ON")

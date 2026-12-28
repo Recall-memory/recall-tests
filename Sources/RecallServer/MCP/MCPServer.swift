@@ -238,7 +238,7 @@ public struct MCPServer: Sendable {
         case "tools/list":
             let image = visual.map {
                 [
-                    VisualTool.definition(regions: $0.gate.limits.regions),
+                    VisualTool.definition($0.gate.limits),
                     VisualCheckTool.definition,
                 ]
             }

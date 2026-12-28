@@ -837,6 +837,30 @@ private func appList(_ count: Int, length: Int = 24, salt: Int = 0) -> VisibleAp
         #expect(try rig.reader.localOnlyFrames(from: rig.at(0), to: rig.at(4_000)).isEmpty)
     }
 
+    @Test func aLocalOnlyMovieKeepsTheExactTimesOfItsPage() throws {
+        let rig = try CoverageRig()
+        let saved = try rig.localOnly(from: 0.4, frames: [0.4, 1.4])
+        let row = try #require(try rig.rows().first)
+        #expect(row.startedAt > saved.startedAt)
+        #expect(row.endedAt > saved.endedAt)
+
+        let frames = try rig.reader.localOnlyFrames(from: rig.at(0), to: rig.at(400))
+        #expect(frames.map(\.capturedAt) == [rig.at(0.4), rig.at(1.4)])
+        #expect(frames.allSatisfy { $0.movie == saved })
+    }
+
+    @Test(arguments: ["started_at", "ended_at"])
+    func aLocalOnlyPageFromAnotherTimeIsNotUsed(_ column: String) throws {
+        let rig = try CoverageRig()
+        _ = try rig.localOnly(from: 0.4, frames: [0.4])
+        #expect(try rig.reader.localOnlyFrames(from: rig.at(0), to: rig.at(400)).count == 1)
+
+        try rig.database.database.execute(
+            "UPDATE video_segments SET \(column) = \(column) + 0.0006"
+        )
+        #expect(try rig.reader.localOnlyFrames(from: rig.at(0), to: rig.at(400)).isEmpty)
+    }
+
     @Test func swappedLocalOnlyMoviesNoLongerMatchTheirDigest() throws {
         let rig = try CoverageRig()
         let one = try rig.localOnly(from: 0, frames: [1], movie: Data("pixels A".utf8))
@@ -926,6 +950,38 @@ private func appList(_ count: Int, length: Int = 24, salt: Int = 0) -> VisibleAp
         if case .refused = try hidesOther.shareVerdict(for: frame) {
             Issue.record("an unrelated hide rule must not refuse")
         }
+    }
+
+    @Test func anUnprovenListHidesButNeverProvesAlsoWhileThePictureStands() throws {
+        let rig = try CoverageRig()
+        try rig.database.moments.insert(
+            makeMoment("visible", bundleID: "com.allowed", at: rig.at(0).timeIntervalSince1970)
+        )
+        let both = VisibleApps(bundleIDs: ["com.allowed", "com.hidden"], browserWindows: 0)
+        var fresh = rig.fresh(1, from: 0)
+        fresh.apps = nil
+        fresh.seenApps = both
+        let slots = [
+            fresh,
+            CoverageSlot(start: rig.at(2), end: rig.at(3), state: .unchanged(since: rig.at(1))),
+        ]
+        _ = try rig.shareable(from: 0, frames: [1], slots: slots)
+        let frame = try #require(try rig.frames().first)
+        let id = try #require(frame.id)
+        #expect(try rig.reader.shareVerdict(for: frame) == .refused(.unattributed))
+        #expect(try rig.reader.lists(of: [frame]) == FrameLists(apps: [id: both]))
+
+        func kept(_ reader: CoverageReader) throws -> [KeptEvidence] {
+            try reader.coverage(from: rig.at(1), to: rig.at(3), displayID: 1).compactMap {
+                if case .kept(let evidence) = $0.answer { evidence } else { nil }
+            }
+        }
+        let shown = try kept(rig.reader)
+        #expect(shown.map(\.isFresh) == [true, false])
+        #expect(shown.allSatisfy { $0.apps == nil && $0.seenApps == both })
+        let hiding = rig.reader(hiding: ShareFilter(bundleIDs: ["com.hidden"]))
+        #expect(try kept(hiding).isEmpty)
+        #expect(try hiding.shareVerdict(for: frame) == .refused(.hidden))
     }
 
     @Test func invalidEvidenceWritesNothing() throws {

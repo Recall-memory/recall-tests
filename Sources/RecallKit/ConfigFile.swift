@@ -49,6 +49,14 @@ public enum ConfigFile {
         }
     }
 
+    package static func savedExclusions(in directory: URL) throws -> ExclusionList? {
+        guard let data = try read(url(in: directory)) else { return nil }
+        let defaults = RecallConfig(dataDirectory: directory)
+        var config = try UserSettings.decode(from: data).applied(to: defaults)
+        RecordChoiceFile.apply(to: &config, in: directory)
+        return config.exclusions
+    }
+
     package static func claudeFilter(in directory: URL) throws -> ShareFilter? {
         guard let data = try read(url(in: directory)) else { return nil }
         try? SettingsFileMark.keep(in: directory, wasRead: true)
@@ -277,11 +285,7 @@ public enum ConfigFile {
         from file: URL,
         inUse list: ExclusionList?
     ) throws {
-        let defaults = ExclusionList.defaults
-        guard let list,
-            !list.bundleIDs.isSubset(of: defaults.bundleIDs)
-                || !Set(list.hosts).isSubset(of: defaults.hosts)
-        else { return }
+        guard let list, list.hasOwnEntries else { return }
         throw ConfigFileError(
             path: file.path,
             reason: "It is missing, but Recall still uses apps or websites from it.",

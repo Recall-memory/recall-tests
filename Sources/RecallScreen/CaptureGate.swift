@@ -150,6 +150,8 @@ final class CaptureGate: @unchecked Sendable {
         ownWindows.wasApproved(token, at: drawn, untilNow: untilNow)
     }
 
+    func isProven(_ token: UUID) -> Bool { ownWindows.isProven(token) }
+
     func ownWindowPictured(_ token: UUID) {
         lock.withLock { pictured = token }
     }

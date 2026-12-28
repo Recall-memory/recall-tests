@@ -45,6 +45,10 @@ private final class EchoSession: PeerSession {
         )
     }
 
+    func mayRelease(_ request: Data) -> Bool {
+        !String(decoding: request, as: UTF8.self).contains("withheld")
+    }
+
     func released(_ request: Data, _ release: PeerRelease) {
         guard let object = try? JSONSerialization.jsonObject(with: request) as? [String: Any],
             let id = object["id"] as? Int
@@ -758,6 +762,18 @@ struct PeerTransportTests {
         }
         #expect(await relay.end() == .recallClosed)
         let admission = try #require(app.first)
+        #expect(await app.waitForEnd(admission) == 1)
+        relay.closeInput()
+    }
+
+    @Test func aReplyThatMayNoLongerLeaveIsNotWrittenAndEndsTheConnection() async throws {
+        let app = try App(data: try folder(), policy: try own())
+        defer { app.listener.stop() }
+        let relay = Relay(data: app.data, policy: try own())
+        relay.send(#"{"id":6,"method":"withheld"}"#)
+        #expect(await relay.end() == .recallClosed)
+        let admission = try #require(app.first)
+        #expect(await app.waitForRelease(admission, id: 6) == [.none])
         #expect(await app.waitForEnd(admission) == 1)
         relay.closeInput()
     }

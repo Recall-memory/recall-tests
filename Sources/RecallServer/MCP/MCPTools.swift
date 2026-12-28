@@ -89,7 +89,11 @@ struct MCPTools: Sendable {
                 }
                 switch format {
                 case nil, .some(.string("json")):
-                    return try Self.result(reply, preview: preview ? .search : nil)
+                    return try Self.result(
+                        reply,
+                        preview: preview ? .search : nil,
+                        exactTimes: true
+                    )
                 case .some(.string("lines")):
                     return Self.content(MCPSearchLines.text(reply, preview: preview))
                 case .some(.string("compact")):
@@ -111,12 +115,16 @@ struct MCPTools: Sendable {
                 }
             case AskTool.name:
                 return Self.content(try await AskTool.reply(parameters, queries: queries))
-            case "get_timeline": return try Self.result(queries.timeline(parameters))
+            case "get_timeline":
+                return try Self.result(queries.timeline(parameters), exactTimes: true)
             case "get_transcript":
                 guard case .bool(let mic) = micOnly ?? .bool(false) else {
                     throw APIError.badRequest("micOnly must be a boolean.")
                 }
-                return try Self.result(queries.transcript(parameters, micOnly: mic))
+                return try Self.result(
+                    queries.transcript(parameters, micOnly: mic),
+                    exactTimes: true
+                )
             case "get_web_searches":
                 return try Self.result(
                     queries.webSearches(parameters),
@@ -174,9 +182,13 @@ struct MCPTools: Sendable {
         case webSearches
     }
 
-    private static func result(_ value: some Encodable, preview: Preview? = nil) throws -> JSONValue
-    {
-        let data = try ServerJSON.encoder.encode(value)
+    private static func result(
+        _ value: some Encodable,
+        preview: Preview? = nil,
+        exactTimes: Bool = false
+    ) throws -> JSONValue {
+        let encoder = exactTimes ? ServerJSON.exactEncoder : ServerJSON.encoder
+        let data = try encoder.encode(value)
         let answer = masked(try JSONDecoder().decode(JSONValue.self, from: data))
         let encoded =
             switch preview {

@@ -77,7 +77,7 @@ private struct SavedScreen {
     let at: Date
 
     init() async throws {
-        let folder = temporaryFolder("recall-images-off")
+        let folder = temporaryFolder("recall-images-arrive")
         let database = try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore())
         let key = DatabaseKey.random()
         let files = LazyMediaFiles {
@@ -144,7 +144,11 @@ private struct SavedScreen {
                 evidence: SegmentEvidence(
                     session: CaptureSessionID(),
                     slots: slots,
-                    attribution: .captureFilter
+                    attribution: .captureFilter,
+                    rules: RecordedRules(
+                        .defaults,
+                        checks: BrowserDetection.checks(RecallConfig(dataDirectory: folder))
+                    )
                 )
             )
         }
@@ -188,7 +192,11 @@ private struct SavedScreen {
         )
     }
 
-    func ask(origin: any VisualOrigin, fullAccess: Bool) async throws -> (Answer, asked: Int) {
+    func ask(
+        origin: any VisualOrigin,
+        fullAccess: Bool,
+        opens: Bool = true
+    ) async throws -> (Answer, asked: Int) {
         let store = VisualRegistrations(dataDirectory: folder)
         let entry = try store.register(.claudeCode, now: .now)
         let grant = VisualImageGrant(team: host.team, identifier: host.identifier)
@@ -197,7 +205,11 @@ private struct SavedScreen {
         var limits = await VisualSharingService.limits
         limits.wait = Self.patience
         let gate = VisualGate(
-            trust: VisualRegisteredTrust(relay: relay, registrations: store),
+            trust: VisualRegisteredTrust(
+                relay: relay,
+                registrations: store,
+                ignoresGrants: true
+            ),
             origin: origin,
             locked: { false },
             limits: limits,
@@ -217,6 +229,19 @@ private struct SavedScreen {
                 registration: entry.id
             )
         ).get()
+        if opens {
+            let choice = try queries.visualShareChoice(
+                since: at.addingTimeInterval(-30),
+                until: at.addingTimeInterval(30),
+                origin: VisualCoverageOrigin()
+            )
+            let share = VisualShare(
+                registration: entry.id,
+                launcher: host,
+                choice: try #require(choice)
+            )
+            #expect(gate.open(share))
+        }
         let server = MCPServer(
             queries: queries,
             visual: VisualChannel(gate: gate, connection: connection)
@@ -267,38 +292,43 @@ private struct SavedScreen {
 
 @MainActor
 @Suite(.serialized)
-struct ScreenImagesStayOffTests {
+struct ScreenImagesArriveTests {
     @Test(arguments: [true, false])
-    func anAppThatMayUseImagesGetsTextOnly(fullAccess: Bool) async throws {
+    func anAppGetsThePictureOnlyFromAnOpenRangeWhateverItsOldGrant(fullAccess: Bool) async throws {
         let screen = try await SavedScreen()
         defer { screen.remove() }
-        let shared = try await screen.ask(origin: VisualCoverageOrigin(), fullAccess: fullAccess)
-        #expect(shared.0.images == 1)
-
         let origin = try #require(AppDelegate.screenImageOrigin)
-        let (answer, asked) = try await screen.ask(origin: origin, fullAccess: fullAccess)
-        #expect(answer.images == 0)
+        let (answer, reviewed) = try await screen.ask(origin: origin, fullAccess: fullAccess)
+        #expect(answer.images == 1)
+        #expect(reviewed == 0)
+        let (closed, _) = try await screen.ask(
+            origin: origin,
+            fullAccess: fullAccess,
+            opens: false
+        )
+        #expect(closed.images == 0)
+        #expect(closed.text.contains(VisualTool.noOpenRange))
+
+        let (withheld, asked) = try await screen.ask(
+            origin: VisualUnprovenOrigin(),
+            fullAccess: fullAccess
+        )
+        #expect(withheld.images == 0)
         #expect(asked == 0)
-        #expect(answer.text.contains(ScreenImagesNotice.assistant))
+        #expect(withheld.text.contains(VisualTool.ended))
     }
 
     @Test(arguments: [true, false])
-    func aRemotePairingWithImagesGetsTextOnly(fullAccess: Bool) async throws {
+    func aRemotePairingGetsNoPictureInThisVersion(fullAccess: Bool) async throws {
         let screen = try await SavedScreen()
         defer { screen.remove() }
-        let shared = try await screen.askRemotely(
-            origin: VisualCoverageOrigin(),
+        let (withheld, asked) = try await screen.askRemotely(
+            origin: VisualUnprovenOrigin(),
             fullAccess: fullAccess
         )
-        #expect(shared.0.images == 1)
-
-        let (answer, asked) = try await screen.askRemotely(
-            origin: AppDelegate.screenImageOrigin,
-            fullAccess: fullAccess
-        )
-        #expect(answer.images == 0)
+        #expect(withheld.images == 0)
         #expect(asked == 0)
-        #expect(answer.text.contains(ScreenImagesNotice.assistant))
+        #expect(withheld.text.contains(VisualTool.unavailable))
     }
 
     @Test func theTextServerHasNoImageTool() async throws {

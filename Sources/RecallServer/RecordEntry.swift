@@ -104,7 +104,11 @@ public struct RecordPage: Codable, Equatable, Sendable {
         let count = RecordEntry.pageCount(of: all, limit: limit)
         entries = Array(all.prefix(count))
         hasMore = all.count > count
-        nextSince = hasMore ? all[count].startedAt : nil
+        nextSince =
+            hasMore
+            ? Date(
+                timeIntervalSince1970: all[count].startedAt.timeIntervalSince1970.rounded(.down)
+            ) : nil
         if hasMore, count < limit, count < RecordEntry.startOfSecond(all, at: min(limit, all.count))
         {
             note = budgetNote

@@ -37,7 +37,11 @@ private struct PictureRig {
                 evidence: SegmentEvidence(
                     session: CaptureSessionID(),
                     slots: [slot(0, 0.75, 0), slot(0.75, 1.5, 750)],
-                    attribution: .captureFilter
+                    attribution: .captureFilter,
+                    rules: RecordedRules(
+                        .defaults,
+                        checks: BrowserDetection.checks(fixture.context.config)
+                    )
                 )
             )
         }

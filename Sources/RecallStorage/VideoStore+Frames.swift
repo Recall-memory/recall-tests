@@ -92,20 +92,28 @@ extension VideoStore {
         )
     }
 
-    public func frame(nearest date: Date, displayID: UInt32? = nil) throws -> FrameRecord? {
+    public func frame(
+        nearest date: Date,
+        displayID: UInt32? = nil,
+        within reach: TimeInterval? = nil
+    ) throws -> FrameRecord? {
         let display = displayID.map { Int($0) }
+        let earliest = reach.map { date - $0 - 0.001 } ?? .distantPast
+        let latest = reach.map { date + $0 + 0.001 } ?? .distantFuture
         let before = try frames(
-            where: "captured_at <= ?1 AND (?2 IS NULL OR display_id = ?2) "
+            where: "captured_at BETWEEN ?3 AND ?1 AND (?2 IS NULL OR display_id = ?2) "
                 + "ORDER BY captured_at DESC LIMIT 1",
             binding: {
                 try $0.bind(date, at: 1); try $0.bind(display, at: 2)
+                try $0.bind(earliest, at: 3)
             }
         ).first
         let after = try frames(
-            where: "captured_at > ?1 AND (?2 IS NULL OR display_id = ?2) "
-                + "ORDER BY captured_at LIMIT 1",
+            where: "captured_at > ?1 AND captured_at <= ?3 "
+                + "AND (?2 IS NULL OR display_id = ?2) ORDER BY captured_at LIMIT 1",
             binding: {
                 try $0.bind(date, at: 1); try $0.bind(display, at: 2)
+                try $0.bind(latest, at: 3)
             }
         ).first
         guard let before, let after else { return before ?? after }

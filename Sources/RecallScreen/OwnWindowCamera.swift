@@ -138,7 +138,8 @@ final class OwnWindowCamera: @unchecked Sendable {
         frame.filter = FilterInEffect(onlyOwnWindow: shown.windowID)
         frame.ownWindow = shown.token
         frame.apps = VisibleApps(bundleIDs: [OwnApp.bundleID], browserWindows: 0)
-        frame.shareApps = frame.apps
+        frame.shareApps = shown.isProven ? frame.apps : nil
+        frame.seenApps = shown.isProven ? nil : frame.apps
         deliver(frame)
     }
 }

@@ -354,7 +354,8 @@ private func serveLoop(
             guard
                 note == [
                     "kind": "screen_stills_status", "status": "unavailable",
-                    "note": .string(VisualTool.unavailable),
+                    "reason": index == 5 ? "not_ready" : "no_shareable_image",
+                    "note": .string(index == 5 ? VisualTool.notReady : VisualTool.unavailable),
                 ]
             else { throw LoopFailure.response(index) }
         } else {

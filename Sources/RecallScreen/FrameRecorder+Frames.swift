@@ -8,6 +8,7 @@ extension FrameRecorder {
         if session == nil {
             frame.apps = nil
             frame.shareApps = nil
+            frame.seenApps = nil
         }
         counts.seen += 1
         if let discardedUntil, frame.earliestCapture <= discardedUntil { return }
@@ -130,6 +131,7 @@ extension FrameRecorder {
                 localOnly: localOnly,
                 session: localOnly || trialInEffect.keepsEvidenceOfUnmarkedPictures
                     ? session : nil,
+                rules: rules,
                 coverage: liveCoverage,
                 makeEncoder: makeEncoder
                     ?? (keeper.steady ? makeSteadyHEVCEncoder : makeHEVCEncoder)
@@ -305,6 +307,9 @@ extension FrameRecorder {
             if isDiscarded(), let file = Self.discardedFile(of: result, deferred: deferred) {
                 await remove(discarded: file)
                 return
+            }
+            if let evidence, case .success(.shareable(_, attested: true)) = result {
+                ledger.savedList(evidence)
             }
             finishSave(result)
         }

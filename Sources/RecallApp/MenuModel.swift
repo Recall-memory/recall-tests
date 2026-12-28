@@ -102,6 +102,7 @@ enum MenuModel {
             }
         }
         if !state.isAway, !state.isAsleep, state.isDatabaseOpen, state.openFailure == nil {
+            entries += pictureEntries(for: state.pictureRange)
             if state.phase == .recording, !state.control.callMode {
                 if let offer = state.meeting.offer {
                     entries.append(
