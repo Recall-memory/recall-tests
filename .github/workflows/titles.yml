@@ -1,0 +1,83 @@
+name: Titles
+
+on:
+  push:
+    branches: [test/titles-in-terminal]
+
+concurrency:
+  group: titles
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'Recall-memory/recall-tests'
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [before, after]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Take the app's code from before the change
+        if: matrix.app == 'before'
+        run: |
+          git fetch -q --depth 1 origin 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
+          git checkout -q FETCH_HEAD -- Sources
+          git diff --cached --stat
+
+      - name: Build the app
+        run: RECALL_CLOUD_JOB=1 Tests/GapRun/start.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/gaps" build
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-${{ matrix.app }}
+          path: ${{ runner.temp }}/gaps/app.tar
+          retention-days: 1
+
+  terminal:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { app: before, plan: signs }
+          - { app: after, plan: signs }
+          - { app: before, plan: names }
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-${{ matrix.app }}
+          path: ${{ runner.temp }}/app
+
+      - name: Count pictures while a title changes
+        run: |
+          echo "THE APP IS FROM ${{ matrix.app }} THE CHANGE"
+          RECALL_CLOUD_JOB=1 GAP_APP="$RUNNER_TEMP/app/app.tar" GAP_END=$(($(date +%s) + 1800)) \
+            caffeinate -di Tests/GapRun/start.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/gaps" ${{ matrix.plan }}
+
+  rules:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Take out one rule at a time
+        run: |
+          mkdir -p "$RUNNER_TEMP/rules"
+          OUT="$RUNNER_TEMP/rules" RUN=1 Tests/GapRun/run-title-tests.sh
