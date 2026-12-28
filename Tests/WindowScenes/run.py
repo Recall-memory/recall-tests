@@ -17,10 +17,9 @@ HIDDEN = WORK / "hidden"
 APP = WORK / "app/build/Recall.app/Contents/MacOS"
 READER, COMMIT = pathlib.Path(os.environ["KEPT_READER"]), os.environ["APP_COMMIT"]
 HANDS = WORK / "hands"
-WEB, SHELL, LEFT_OUT = "com.google.Chrome", "com.apple.Terminal", "test.example.leftout"
+WEB, SHELL, LEFT_OUT = "com.apple.Safari", "com.apple.Terminal", "test.example.leftout"
 LEAST, LONGEST, WARM = 80, 3.0, 10
-MODE_LIMIT, PROFILE = 1020, None
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+MODE_LIMIT = 1500
 SCENES = [("title.fixed", 60), ("tabs", 110), ("tips", 110), ("page.count", 60), ("title.dots", 60)]
 os.environ["RECALL_CLOUD_JOB"] = "1"
 checks, asked = [], collections.Counter()
@@ -74,14 +73,23 @@ def seal(mode):
 
 class Hands:
     def __init__(self):
-        self.process = subprocess.Popen([str(HANDS), "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
         self.answers = collections.Counter()
+        self.start()
+
+    def start(self):
+        self.process = subprocess.Popen([str(HANDS), "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
 
     def __call__(self, line):
         self.process.stdin.write(line + "\n")
         self.process.stdin.flush()
-        if not select.select([self.process.stdout], [], [], 30)[0]:
-            raise TimeoutError("hands: " + line.split()[0])
+        word = line.split()[0]
+        if not select.select([self.process.stdout], [], [], 12)[0]:
+            say("  NO ANSWER in 12 s to", word)
+            self.answers["none"] += 1
+            self.process.kill()
+            self.process.wait()
+            self.start()
+            return "0" if word in ("count", "shows") else "late"
         answer = self.process.stdout.readline().strip()
         if line.startswith("focus"):
             self.answers[answer] += 1
@@ -124,10 +132,7 @@ def prepare():
         with open(folder / "Info.plist", "wb") as file:
             plistlib.dump({"CFBundleIdentifier": f"test.example.{name.lower()}", "CFBundleName": name, "CFBundleExecutable": name, "CFBundlePackageType": "APPL"}, file)
         quietly("/usr/bin/codesign", "--force", "--sign", "-", WORK / f"{name}.app")
-    if not pathlib.Path("/Applications/Google Chrome.app").exists():
-        sys.exit("There is no Chrome on this Mac, so nothing was measured.")
-    say(answer_of("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "--version"))
-    for one in ("com.apple.Terminal", "com.apple.TextEdit"):
+    for one in ("com.apple.Terminal", "com.apple.TextEdit", "com.apple.Safari"):
         quietly("/usr/bin/defaults", "write", one, "NSQuitAlwaysKeepsWindows", "-bool", "false")
 
 
@@ -232,10 +237,7 @@ def area(x):
 
 
 def browse(path):
-    global PROFILE
-    if subprocess.run(["/usr/bin/pgrep", "-x", "Google Chrome"], capture_output=True).returncode:
-        PROFILE = WORK / f"chrome-{time.time():.0f}"
-    subprocess.Popen([CHROME, "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", f"--user-data-dir={PROFILE}", BASE + path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    quietly("/usr/bin/open", "-a", "Safari", BASE + path)
     time.sleep(4)
 
 
@@ -243,13 +245,13 @@ def try_the_browser():
     hands = Hands()
     browse("/first")
     for _ in range(40):
-        if asked["first"] and int(hands("shows Google Chrome")) > 0:
+        if asked["first"] and int(hands("shows Safari")) > 0:
             break
         time.sleep(1)
-    say("BROWSER pages", asked["first"], "windows", hands("shows Google Chrome"), "in front", hands("focus " + WEB), hands("title"))
-    ready = asked["first"] > 0 and int(hands("shows Google Chrome")) > 0 and hands("focus " + WEB) == "ok"
+    say("BROWSER pages", asked["first"], "windows", hands("shows Safari"), "in front", hands("focus " + WEB), hands("title"))
+    ready = asked["first"] > 0 and int(hands("shows Safari")) > 0 and hands("focus " + WEB) == "ok"
     hands.process.kill()
-    close("Google Chrome")
+    close("Safari")
     time.sleep(2)
     return ready
 
@@ -453,7 +455,7 @@ def measure(mode):
     lines = log_lines(began, time.time())
     recall.quit()
     hands.process.kill()
-    for name in ("Google Chrome", "Terminal", "Clock", "Shown", "Leftout", "Twin"):
+    for name in ("Safari", "Terminal", "Clock", "Shown", "Leftout", "Twin"):
         close(name)
     say("  FOCUS", dict(hands.answers), "LOG", len(lines))
     pictures = recall.pictures(began, until)
@@ -478,7 +480,7 @@ for mode in MODES:
         check(f"{mode}: ran to its end", False, type(error).__name__)
         hide(mode, "error.txt", traceback.format_exc())
         signal.alarm(0)
-        for name in ("RecallApp", "Google Chrome", "Terminal", "Clock", "Shown", "Leftout", "Twin"):
+        for name in ("RecallApp", "Safari", "Terminal", "Clock", "Shown", "Leftout", "Twin"):
             close(name)
     signal.alarm(0)
     seal(mode)

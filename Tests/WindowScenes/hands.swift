@@ -14,6 +14,8 @@ else {
     exit(3)
 }
 
+AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)
+
 func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var value: CFTypeRef?
     return AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success ? value : nil

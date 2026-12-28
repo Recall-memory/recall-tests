@@ -19,8 +19,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { mac: macos-26, modes: off on }
-          - { mac: xcode-27, modes: on off }
+          - { mac: macos-26, modes: "off" }
+          - { mac: macos-26, modes: "on" }
+          - { mac: xcode-27, modes: "off" }
+          - { mac: xcode-27, modes: "on" }
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 65
     env:
@@ -62,7 +64,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: window-scenes-${{ matrix.mac }}
+          name: window-scenes-${{ matrix.mac }}-${{ matrix.modes }}
           path: |
             ${{ runner.temp }}/scenes.txt
             ${{ runner.temp }}/sealed
