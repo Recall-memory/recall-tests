@@ -124,7 +124,11 @@ def browse(path=None):
     if WEB != "com.google.Chrome":
         quietly("/usr/bin/open", "-a", "Safari", *where)
     elif subprocess.run(["/usr/bin/pgrep", "-x", "Google Chrome"], capture_output=True).returncode:
-        quietly("/usr/bin/open", "-na", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={work}/chrome", *where)
+        try:
+            quietly("/usr/bin/open", "-na", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={work}/chrome", *where, timeout=60)
+        except subprocess.TimeoutExpired:
+            say("STOPPED: Chrome didn't open in 60 s")
+            sys.exit(6)
         time.sleep(4)
     else:
         quietly("/usr/bin/open", "-a", "Google Chrome", *where)
@@ -740,6 +744,11 @@ say(subprocess.run([HANDS, "access"], capture_output=True, text=True).stdout.str
 say("APPS", ", ".join(p.stem for p in pathlib.Path("/Applications").glob("*.app"))[:400])
 for one in ("com.apple.Terminal", "com.apple.TextEdit", "com.apple.Safari"):
     quietly("/usr/bin/defaults", "write", one, "NSQuitAlwaysKeepsWindows", "-bool", "false")
+if WEB == "com.google.Chrome":
+    app_folder = "/Applications/Google Chrome.app"
+    mark = quietly("/usr/bin/xattr", "-p", "com.apple.quarantine", app_folder).returncode == 0
+    gone = quietly("/usr/bin/sudo", "-n", "/usr/bin/xattr", "-dr", "com.apple.quarantine", app_folder).returncode
+    say("BROWSER download mark", mark, "removed", gone, "signature", quietly("/usr/bin/codesign", "--verify", "--deep", "--strict", app_folder).returncode)
 hands = Hands()
 long = sum(seconds + 14 for _, seconds in PLANS[name]) + 150
 watcher = subprocess.Popen([str(pathlib.Path(__file__).with_name("watch-recall.sh")), str(work / "watch"), str(int(min(long, float(os.environ["GAP_END"]) - time.time() - 90)))], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
