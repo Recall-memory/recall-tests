@@ -1,0 +1,97 @@
+name: Ask time records
+
+on:
+  push:
+    branches: [test/ask-time-records]
+
+permissions:
+  contents: read
+
+env:
+  BASE: c09f4ed4122bdf764cbffc7f090f9baca69a325a
+  JUST_NOW: whatWasJustSaidAndSeenIsFound|theLastTenMinutesWithoutATopic|aLongWalkComesBackWhole|aNameSeenHundredsOfTimesIsFoundAgainAtOnce
+  SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 8
+
+jobs:
+  ask-time-records:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+
+      - name: Build with the change
+        timeout-minutes: 25
+        run: swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: All ask tests with the change
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          swift test --skip-build --filter AskToolTests 2>&1 | tee "$RUNNER_TEMP/ask-new.txt"
+
+      - name: Emptied pages with the change
+        timeout-minutes: 5
+        run: swift test --skip-build --filter EmptiedPageTests
+
+      - name: Time of the newest pages in a long made-up history
+        if: always()
+        timeout-minutes: 8
+        run: |
+          set -o pipefail
+          swift test --skip-build --filter theNewestPagesOfALongHistoryAreTimed 2>&1 | tee "$RUNNER_TEMP/latest.txt"
+          test "$(grep -c "^LATEST COMPLETE" "$RUNNER_TEMP/latest.txt")" = 2
+
+      - name: What was just said, with the change
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter "$JUST_NOW" 2>&1 | tee "$RUNNER_TEMP/now-new.txt"
+
+      - name: The other server tests with the change
+        timeout-minutes: 10
+        run: |
+          eval "$(scripts/ci.sh groups)"
+          swift test --skip-build --filter 'RecallServerTests\.' --skip "$probes|AskToolTests|$JUST_NOW"
+
+      - name: Build without the change
+        if: always()
+        timeout-minutes: 15
+        run: |
+          git rm -qf Tests/RecallStorageTests/LatestMomentsSpeedTests.swift
+          git checkout "$BASE" -- Sources Tests/RecallStorageTests
+          git diff --quiet "$BASE" -- Sources Package.swift Tests/RecallStorageTests
+          swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: The new tests fail without the change, their neighbours pass
+        if: always()
+        timeout-minutes: 5
+        run: |
+          swift test --skip-build --filter AskToolTests > "$RUNNER_TEMP/ask-old.txt" 2>&1 || true
+          grep "Test run with" "$RUNNER_TEMP/ask-old.txt"
+          grep -oE '✘ Test [A-Za-z]+\(.*failed after' "$RUNNER_TEMP/ask-old.txt" | sed -E 's/✘ Test ([A-Za-z]+)\(.*/\1/' | sort -u > "$RUNNER_TEMP/failed.txt"
+          printf '%s\n' aPageOpenSinceBeforeTheTimeIsStillAmongTheNewest aSummaryIsSearchedUnlessItIsAskedFor aTimeWithoutATopicDropsWhatIsDeletedOrHiddenDuringTheCall aTimeWithoutATopicGivesItsNewestRecords aTimeWithoutATopicMasksSecrets aTimeWithoutATopicStaysInsideTheAskedScope justIsRecentOnlyWhenSomethingWasJustDone justNeverMakesAnOlderAnswerWeak justWithNothingRecentGivesTheOlderAnswers recallsOwnAndHiddenPagesNeverPushOutOthers theCallDecidesBetweenScreenAndSpeechBeforeTheWords whatISaidLeavesOutTheSoundOfTheMac whatWasJustSaidIsFoundBehindManyOlderMentions | sort > "$RUNNER_TEMP/expected.txt"
+          diff "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/failed.txt"
+
+      - name: What was just said, without the change
+        if: always()
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter "$JUST_NOW" 2>&1 | tee "$RUNNER_TEMP/now-old.txt"
+
+      - name: Compare and check that every part came to its end
+        if: always()
+        run: |
+          for side in new old; do
+            for part in questions open often walk; do
+              grep -q "^JUSTNOW COMPLETE $part" "$RUNNER_TEMP/now-$side.txt" || { echo "NO RESULT: $side $part"; exit 1; }
+            done
+            echo "== $side"
+            grep -E "^JUSTNOW (TOTAL|OPEN|OFTEN|WALK)" "$RUNNER_TEMP/now-$side.txt"
+          done
+          diff "$RUNNER_TEMP/now-old.txt" "$RUNNER_TEMP/now-new.txt" | grep '^[<>] JUSTNOW' || true
+          echo "ASK TIME RECORDS COMPLETE"
