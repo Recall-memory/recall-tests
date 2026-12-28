@@ -1,0 +1,33 @@
+name: Cuts
+
+on:
+  push:
+    branches: [test/cuts, test/cuts-27]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cuts-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  cuts:
+    runs-on: ${{ github.ref_name == 'test/cuts-27' && 'xcode-27' || 'macos-26' }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        plan: [stop, mac, service]
+    env:
+      RECALL_CLOUD_JOB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          export OUT="$RUNNER_TEMP/cuts"
+          mkdir "$OUT"
+          cp -R Tests/Cuts "$OUT/tool"
+          /usr/bin/python3 -B "$OUT/tool/interrupt.py" ${{ matrix.plan }} 34
