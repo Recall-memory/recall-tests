@@ -2,7 +2,7 @@ name: Field text
 
 on:
   push:
-    branches: [test/field-text]
+    branches: [test/field-moves]
 
 permissions:
   contents: read
