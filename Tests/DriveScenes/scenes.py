@@ -653,7 +653,7 @@ class Scene:
         self.look_before("swapped")
         before = recall.when("record-choice.json")
         for _ in range(3):
-            note(" ", hands("menu", recall.pid, "Choose What to Record…"))
+            note(" ", hands("menu", recall.pid, "Settings…"))
             time.sleep(3)
             note(" ", hands("press", recall.pid, LEAVE_OUT))
             time.sleep(2)
