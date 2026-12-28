@@ -114,6 +114,19 @@ struct Page: UIViewRepresentable {
         await rest(3); let end = await ask("film.state()"); await shot("end")
         judge(end.contains("\"cover\":true") && end.contains("Watch again"), "at the end the cover is back with Watch again \(end)")
     }
+    func covers() async {
+        _ = await ask(FILM + ";'ok'")
+        _ = await ask(COVER + ";'ok'")
+        for (name, way) in [("upright", UIInterfaceOrientationMask.portrait), ("sideways", .landscapeRight)] {
+            holder.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: way)) { e in print("APP NOTE turning \(e.localizedDescription)") }
+            await rest(4)
+            _ = await ask("film.see()"); await rest(2)
+            let seen = await ask("cover.look()")
+            let wide = await ask("String(innerWidth>innerHeight)")
+            judge(seen.contains("\"faults\":[]") && wide == (name == "sideways" ? "true" : "false"), "cover \(name) \(seen)")
+            await shot("cover-\(name)")
+        }
+    }
     func fold() async {
         _ = await ask(ROW + ";'ok'")
         var place = ""
@@ -138,6 +151,7 @@ struct Page: UIViewRepresentable {
             let lines = await ask("String([...document.querySelectorAll('p')].filter(e=>e.checkVisibility()&&/^On your (phone|iPad)\\?\\s*Open recall-memory.com on your Mac\\.$/.test(e.innerText.trim())).length)")
             judge((Int(lines) ?? 0) >= 1, "the line that points to the Mac is in sight \(lines) times")
             judge(await ask("String([...document.querySelectorAll('a')].filter(e=>e.checkVisibility()&&/\\.dmg$/.test(e.href)).length)") == "0", "no button leads to the file")
+            if CommandLine.arguments.contains("cover") { await covers(); say("end"); return }
             if CommandLine.arguments.contains("film") { await playFilm(); await fold(); say("end"); return }
             let short = CommandLine.arguments.contains("row")
             if short { await shot("top"); await row(); await fold() }

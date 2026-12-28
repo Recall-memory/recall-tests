@@ -1,26 +1,26 @@
-name: The film of the live page
+name: The film's cover on the live page
 
 on:
   push:
-    branches: [test/site-film]
+    branches: [test/site-cover]
 
 permissions:
   contents: read
 
 concurrency:
-  group: site-film
+  group: site-cover
   cancel-in-progress: false
 
 jobs:
-  film:
+  cover:
     if: github.repository == 'Recall-memory/recall-tests'
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {mac: macos-15, run: film.sh}
+          - {mac: macos-15, run: cover.sh}
           - {mac: xcode-27, run: site.sh}
     steps:
       - uses: actions/checkout@v7
@@ -34,10 +34,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LIVE: https://recall-memory.com/
           ROW_ONLY: 1
-          FILM_ONLY: 1
+          COVER_ONLY: 1
       - uses: actions/upload-artifact@v7
         if: ${{ always() }}
         with:
-          name: film-${{ matrix.mac }}
+          name: cover-${{ matrix.mac }}
           path: ${{ runner.temp }}/look
           retention-days: 3
