@@ -1,0 +1,193 @@
+name: Ask everyday after
+
+on:
+  push:
+    branches: [test/ask-everyday-after]
+
+permissions:
+  contents: read
+
+env:
+  BASE: 58e4dd2bcf50fe8e63126ddbb41031d05c87b4f7
+  WITHOUT_RULE: 9aea323664ca9b2b277de8065cd7875ca5b37081
+  WITHOUT_DAYS: a4762d207a6d442e493cc8d04f38faefb9e16437
+  JUST_NOW: whatWasJustSaidAndSeenIsFound|theLastTenMinutesWithoutATopic|aLongWalkComesBackWhole|aNameSeenHundredsOfTimesIsFoundAgainAtOnce
+  SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 8
+
+jobs:
+  ask-everyday-after:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 14
+
+      - name: Build
+        id: build
+        timeout-minutes: 25
+        run: |
+          git rev-parse HEAD
+          git status --short
+          swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: Tests of ask and of the newest pages
+        timeout-minutes: 8
+        run: swift test --skip-build --filter 'LatestMomentsTests|LatestSegmentsTests|EmptiedPageTests|AskToolTests'
+
+      - name: What was just said
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter "$JUST_NOW" 2>&1 | tee "$RUNNER_TEMP/now.txt"
+          for part in questions open often walk; do
+            grep -q "^JUSTNOW COMPLETE $part" "$RUNNER_TEMP/now.txt" || { echo "NO RESULT: $part"; exit 1; }
+          done
+          grep -E "^JUSTNOW (TOTAL ask|OPEN|OFTEN)" "$RUNNER_TEMP/now.txt"
+
+      - name: Count everyday questions
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter 'everydayQuestionsAboutATime' 2>&1 | tee "$RUNNER_TEMP/everyday.txt"
+          grep -q "^EVERYDAY COMPLETE 25" "$RUNNER_TEMP/everyday.txt" || { echo "NO RESULT"; exit 1; }
+          grep "^EVERYDAY" "$RUNNER_TEMP/everyday.txt"
+
+      - name: Count twenty more everyday questions
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter 'hiddenEverydayQuestionsAboutATime' 2>&1 | tee "$RUNNER_TEMP/hidden.txt"
+          grep -q "^HIDDEN COMPLETE 20" "$RUNNER_TEMP/hidden.txt" || { echo "NO RESULT"; exit 1; }
+          grep "^HIDDEN" "$RUNNER_TEMP/hidden.txt"
+          grep -oE '^HIDDEN [0-9]+ [a-z]+ right strict=[a-z]+' "$RUNNER_TEMP/hidden.txt" | awk '{ right[$3]++; if ($5 == "strict=right") strict[$3]++ } END { print "HIDDEN SUM everyday " right["everyday"]+0 " of 14, strict " strict["everyday"]+0; print "HIDDEN SUM topic " right["topic"]+0 " of 6"; print "HIDDEN SUM all " right["everyday"]+right["topic"]+0 " of 20" }'
+
+      - name: The other server tests
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 12
+        run: |
+          eval "$(scripts/ci.sh groups)"
+          swift test --skip-build --filter 'RecallServerTests\.' --skip "$probes|AskToolTests|$JUST_NOW|everydayQuestionsAboutATime|hiddenEverydayQuestionsAboutATime"
+
+      - name: Time of the newest speech in a long made-up history
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter 'theNewestSpeechOfALongHistoryIsTimed' 2>&1 | tee "$RUNNER_TEMP/speech.txt"
+          test "$(grep -c "^SPEECH COMPLETE" "$RUNNER_TEMP/speech.txt")" = 4
+
+      - name: Exactly the tests of the rule fail without the rule
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 20
+        run: |
+          git checkout "$WITHOUT_RULE" -- Sources
+          git diff --quiet "$WITHOUT_RULE" -- Sources Package.swift
+          printf '%s\n' '@testable import RecallServer' '' 'extension AskQuestion {' '    var isOpen: Bool { false }' '}' > Tests/RecallServerTests/WithoutTheRule.swift
+          swift build --build-tests --disable-index-store -debug-info-format none
+          swift test --skip-build --filter 'AskToolTests' > "$RUNNER_TEMP/part.txt" 2>&1 || true
+          grep "Test run with" "$RUNNER_TEMP/part.txt"
+          grep -oE '✘ Test [A-Za-z0-9]+\(.*failed after' "$RUNNER_TEMP/part.txt" | sed -E 's/✘ Test ([A-Za-z0-9]+)\(.*/\1/' | sort -u > "$RUNNER_TEMP/part-failed.txt"
+          sort > "$RUNNER_TEMP/part-expected.txt" <<'NAMES'
+          aDecisionWithoutTheOtherWordsComesAfterRecordsThatHaveThem
+          aHiddenRecordFromAnotherTimeNeverTakesTheLastPlace
+          aRecordFromAnotherTimeWithAllTheWordsKeepsTheLastPlace
+          aWordThatIsSearchedNeverLeavesOutSpeechOrPages
+          anOpenQuestionAboutATimeOnlySortsByItsWords
+          anOpenQuestionAboutMyWordsLeavesOutPagesAndTheSoundOfTheMac
+          anOpenQuestionThatNamesAPageOrACallKeepsBoth
+          sinceRunsUntilNow
+          theWordsOfAnOpenQuestionSortTheRecordsOfItsTime
+          NAMES
+          diff "$RUNNER_TEMP/part-expected.txt" "$RUNNER_TEMP/part-failed.txt"
+          cat "$RUNNER_TEMP/part-failed.txt"
+
+      - name: Two more fail without the seven days
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 20
+        run: |
+          git checkout "$WITHOUT_DAYS" -- Sources
+          git diff --quiet "$WITHOUT_DAYS" -- Sources Package.swift
+          printf '%s\n' '@testable import RecallServer' '' 'extension AskQuestion {' '    var isOpen: Bool { false }' '}' > Tests/RecallServerTests/WithoutTheRule.swift
+          swift build --build-tests --disable-index-store -debug-info-format none
+          swift test --skip-build --filter 'AskToolTests' > "$RUNNER_TEMP/part.txt" 2>&1 || true
+          grep "Test run with" "$RUNNER_TEMP/part.txt"
+          grep -oE '✘ Test [A-Za-z0-9]+\(.*failed after' "$RUNNER_TEMP/part.txt" | sed -E 's/✘ Test ([A-Za-z0-9]+)\(.*/\1/' | sort -u > "$RUNNER_TEMP/part-failed.txt"
+          sort > "$RUNNER_TEMP/part-expected.txt" <<'NAMES'
+          aDecisionWithoutTheOtherWordsComesAfterRecordsThatHaveThem
+          aHiddenRecordFromAnotherTimeNeverTakesTheLastPlace
+          aRecordFromAnotherTimeWithAllTheWordsKeepsTheLastPlace
+          aWordThatIsSearchedNeverLeavesOutSpeechOrPages
+          anOpenQuestionAboutATimeOnlySortsByItsWords
+          anOpenQuestionAboutMyWordsLeavesOutPagesAndTheSoundOfTheMac
+          anOpenQuestionThatNamesAPageOrACallKeepsBoth
+          sinceRunsUntilNow
+          theLastThingISaidIsTheNewestRemark
+          theWordsOfAnOpenQuestionSortTheRecordsOfItsTime
+          whatISaidIsLookedForInSevenDaysOnly
+          NAMES
+          diff "$RUNNER_TEMP/part-expected.txt" "$RUNNER_TEMP/part-failed.txt"
+          cat "$RUNNER_TEMP/part-failed.txt"
+
+      - name: Build without the change
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 15
+        run: |
+          git checkout "$BASE" -- Sources Tests/RecallStorageTests/LatestSegmentsTests.swift
+          rm Tests/RecallStorageTests/LatestSegmentsSpeedTests.swift
+          git diff --quiet "$BASE" -- Sources Package.swift
+          printf '%s\n' '@testable import RecallServer' '' 'extension AskQuestion {' '    var isOpen: Bool { false }' '}' > Tests/RecallServerTests/WithoutTheRule.swift
+          swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: The twenty questions without the change
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter 'hiddenEverydayQuestionsAboutATime' 2>&1 | tee "$RUNNER_TEMP/before.txt"
+          grep -q "^HIDDEN COMPLETE 20" "$RUNNER_TEMP/before.txt" || { echo "NO RESULT"; exit 1; }
+          for file in before hidden; do
+            sed -nE 's/^HIDDEN ([0-9]+) ([a-z]+) (right|wrong) .*/\1 \2 \3/p' "$RUNNER_TEMP/$file.txt" > "$RUNNER_TEMP/$file.short"
+          done
+          paste -d ' ' "$RUNNER_TEMP/before.short" "$RUNNER_TEMP/hidden.short" | awk '{ if ($1 != $4) exit 1; if ($3 == "wrong" && $6 == "right") better++; if ($3 == "right" && $6 == "wrong") { worse++; print "WORSE " $1 } if ($3 == "right") before++; rows++ } END { if (rows != 20) exit 1; print "BEFORE AND AFTER before=" before+0 " better=" better+0 " worse=" worse+0 }'
+
+      - name: Exactly the changed tests fail without the change
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 5
+        run: |
+          swift test --skip-build --filter 'AskToolTests' > "$RUNNER_TEMP/old.txt" 2>&1 || true
+          grep "Test run with" "$RUNNER_TEMP/old.txt"
+          grep -oE '✘ Test [A-Za-z0-9]+\(.*failed after' "$RUNNER_TEMP/old.txt" | sed -E 's/✘ Test ([A-Za-z0-9]+)\(.*/\1/' | sort -u > "$RUNNER_TEMP/failed.txt"
+          sort > "$RUNNER_TEMP/expected.txt" <<'NAMES'
+          aDecisionWithoutTheOtherWordsComesAfterRecordsThatHaveThem
+          aHiddenRecordFromAnotherTimeNeverTakesTheLastPlace
+          aRangeAfterMidnightGoesBackToTheDayBefore
+          aRecordFromAnotherTimeWithAllTheWordsKeepsTheLastPlace
+          aWordThatIsSearchedNeverLeavesOutSpeechOrPages
+          anEverydayVerbBesideATimeIsNoTopic
+          anEverydayVerbNeverBringsRecordsFromAnotherDay
+          anHourWithoutAPartOfTheDayIsNoTimeAndAPartOfADayIsOne
+          anOpenQuestionAboutATimeOnlySortsByItsWords
+          anOpenQuestionAboutMyWordsLeavesOutPagesAndTheSoundOfTheMac
+          anOpenQuestionThatNamesAPageOrACallKeepsBoth
+          lookingAndReadingMeanTheScreen
+          partsOfDaysSeveralDaysAndHoursInBetween
+          shortenedWordsAreNotNamesToFind
+          sinceRunsUntilNow
+          theLastThingISaidIsTheNewestRemark
+          theLastThingISawNeverTellsOfAHiddenOne
+          theTopicBesideAnEverydayVerbStays
+          theWordsOfAnOpenQuestionSortTheRecordsOfItsTime
+          whatISaidIsLookedForInSevenDaysOnly
+          whatISaidLeavesOutTheSoundOfTheMac
+          NAMES
+          diff "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/failed.txt"
+          echo "OLD CODE CHECKED"
+
+      - name: Everything before this worked
+        run: echo "ASK EVERYDAY COMPLETE"
