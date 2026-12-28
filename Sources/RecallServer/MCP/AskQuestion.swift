@@ -386,9 +386,10 @@ struct AskQuestion: Equatable, Sendable {
         let between: Set<String> = ["just", "ve", "have", "already"]
         let verbs: Set<String> = ["say", "said", "saying", "mention", "mentioned"]
         for index in pieces.indices.dropFirst() where pieces[index] == "i" {
+            let before = pieces[index - 1]
             guard
-                ["did", "have", "had", "was", "what", "everything", "it", "thing", "things"]
-                    .contains(pieces[index - 1])
+                ["did", "have", "had", "was", "what", "everything"].contains(before)
+                    || (before == "it" && index > 1 && ["was", "is"].contains(pieces[index - 2]))
             else { continue }
             let next = pieces.dropFirst(index + 1).first(where: { !between.contains($0) })
             if let next, verbs.contains(next) { return true }
@@ -755,13 +756,30 @@ struct AskQuestion: Equatable, Sendable {
 
     private static let within: Set<String> = ["in", "within", "during", "over", "for", "from"]
 
-    private static let beforeLately = within.union(["the", "my", "our", "these"])
+    private static let beforeLately = within.union(["the", "my", "our"])
+    private static let articles: Set<String> = ["the", "a", "an", "my", "our", "these"]
+    private static let besideATime: Set<String> = ["during", "within", "around"]
 
-    private static func asksForSummary(_ keys: [String], before index: Int) -> Bool {
-        guard index > 0 else { return false }
-        let position = ["of", "for", "the"].contains(keys[index - 1]) ? index - 2 : index - 1
-        return position >= 0
+    private static func asksForSummary(
+        _ keys: [String],
+        _ parted: [Bool],
+        before index: Int
+    ) -> Bool {
+        var position = index - 1
+        while position > 0, ["of", "for", "the"].contains(keys[position]) { position -= 1 }
+        return position >= 0 && !parted[(position + 1)...index].contains(true)
             && ["summarize", "summarise", "summary", "recap"].contains(keys[position])
+            && asksForOverview(keys, parted, at: position)
+    }
+
+    private static func wordsBeside(_ said: [Int], _ keys: [String], _ parted: [Bool]) -> [Int] {
+        said.compactMap { start in
+            var lead = start - 1
+            guard lead >= 0, !said.contains(lead), !parted[start] else { return nil }
+            if lead > 0, articles.contains(keys[lead]), !parted[lead] { lead -= 1 }
+            let isLast = keys[lead] == "last" && said.max().map { keys[$0] } == "ago"
+            return besideATime.contains(keys[lead]) || isLast ? lead : nil
+        }
     }
 
     private static let andAHalf = ["and", "a", "half"]
@@ -862,7 +880,7 @@ struct AskQuestion: Equatable, Sendable {
         }
         let modifies = next.map { isContent($0) && !sourceVerbs.contains($0) } ?? false
         let before = index > 0 && !parted[index] ? keys[index - 1] : nil
-        let summarized = before != nil && asksForSummary(keys, before: index)
+        let summarized = asksForSummary(keys, parted, before: index)
         if bare {
             let lead = before == "the" && index > 1 ? keys[index - 2] : before
             let inside = summarized || lead.map(within.contains) ?? false
@@ -870,7 +888,8 @@ struct AskQuestion: Equatable, Sendable {
                 !keys[end].hasSuffix("s")
             else { return nil }
         } else {
-            guard summarized || before.map(beforeLately.contains) ?? true,
+            let isPast = before == "these" && keys[index] != "last"
+            guard summarized || isPast || before.map(beforeLately.contains) ?? true,
                 !modifies || keys[end].hasSuffix("s")
             else { return nil }
         }
@@ -1178,11 +1197,7 @@ struct AskQuestion: Equatable, Sendable {
         }
         guard let window else { return nil }
         let words = window.said.sorted().map { keys[$0] }.joined(separator: " ")
-        if var lead = window.said.min(), lead > 0, !parted[lead] {
-            lead -= 1
-            if lead > 0, keys[lead] == "the", !parted[lead] { lead -= 1 }
-            if ["during", "within", "around"].contains(keys[lead]) { extra.append(lead) }
-        }
+        extra += wordsBeside(window.said + extra, keys, parted)
         let containsNow = window.since <= now && now < window.until
         let until =
             containsNow ? max(now, window.since.addingTimeInterval(1)) : window.until

@@ -1823,6 +1823,8 @@ struct AskToolTests {
     @Test(arguments: [
         "Did the show last two hours?", "Did the call we saw last 2 hours?",
         "How long did what I heard last, 10 minutes?", "What did I say last 10 minutes?",
+        "Did the recap last 10 minutes?", "Did the summary last two hours?",
+        "Did these last two hours?",
     ])
     func lastWithoutItsArticleIsNoTime(text: String) {
         #expect(AskQuestion(text, now: now, zone: chicago).time == nil, "\(text)")
@@ -2256,6 +2258,10 @@ struct AskToolTests {
         "What happened during the last hour?", "What did I say within the last 10 minutes?",
         "What was I doing around 3pm?", "What was I doing around 10 minutes ago?",
         "What was on my screen during the past 2 hours?", "What did I say around noon yesterday?",
+        "What was I doing yesterday around 3pm?", "What did I say on Friday around 3pm?",
+        "What did I say last week around 3pm?",
+        "What happened during these past 10 minutes?", "What did I say around a few minutes ago?",
+        "What did I say last, 10 minutes ago?", "Give me a recap of the last minute.",
     ])
     func wordsBesideATimeAreNoTopic(text: String) {
         #expect(AskQuestion(text, now: now, zone: chicago).asksOnlyTime, "\(text)")
@@ -2554,6 +2560,7 @@ struct AskToolTests {
             "What did I hear in the last 10 minutes?",
             "What did you and I say in the last 10 minutes?",
             "What did they say when I said that in the last 10 minutes?",
+            "What did he say about the thing I mentioned in the last 10 minutes?",
         ] {
             let all = try await day.ask(text)
             #expect(all.times.count == 5, "\(text)")
