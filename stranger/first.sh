@@ -68,7 +68,8 @@ ALLOW
   if [ "$kind" = ways ]; then
     w=$(echo "$WAYS" | cut -d' ' -f"$n"); say "== WAY $w"
     if [ "$w" = ai ] || [ "$w" = ticket ] || [ "$w" = early ]; then
-      limit 1080 /usr/bin/python3 -I "$here/$(case "$w" in ai) echo aiapp ;; early) echo early ;; *) echo ticket ;; esac).py" "$p" "$top/drive" > "$p/ai.txt" 2>&1; code=$?
+      part=$w; [ "$w" != ai ] || part=aiapp
+      limit 1080 /usr/bin/python3 -I "$here/$part.py" "$p" "$top/drive" > "$p/ai.txt" 2>&1; code=$?
       grep "^AI " "$p/ai.txt" | cut -c1-240 | tee -a "$log"; [ "$code" = 0 ] || { broken=1; say "SCRIPT the AI part ended with $code"; tail -3 "$p/ai.txt" | cut -c1-240; }
       bad=$((bad+$(grep -c '^AI MISS' "$p/ai.txt")))
     else drive "way-$w" 420; fi
