@@ -64,7 +64,12 @@ class Recall:
         self.process = subprocess.Popen([str(app / "Contents/MacOS/RecallApp")], env=self.env, stdin=subprocess.DEVNULL, stdout=open(work / "app.log", "w"), stderr=subprocess.STDOUT)
         time.sleep(8)
         for title in ("Start recording", "Done"):
-            say(" ", subprocess.run([HANDS, "press", str(self.process.pid), title], capture_output=True, text=True).stdout.strip())
+            for attempt in range(20):
+                answer = subprocess.run([HANDS, "press", str(self.process.pid), title], capture_output=True, text=True).stdout.strip()
+                if "not there" not in answer or self.state().get("state") == "recording" and title == "Done":
+                    break
+                time.sleep(2)
+            say(" ", attempt, answer)
             time.sleep(3)
 
     def state(self):
