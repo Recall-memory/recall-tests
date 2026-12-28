@@ -45,6 +45,7 @@ without words || exit 5
 round no-word-rule
 git checkout -q -- "$gate"
 without signs || exit 5
+names="onlySpinnersAndDigitsMayChange|aFastSpinnerOrACountdownCostsNoPictures|growingDotsAndTurningLinesCostNoPictures|aSignInFrontDoesNotCoverAPrivateTitle|aTitleWithNewWordsEveryTimeStillCostsPictures"
 round no-new-signs
 git checkout -q -- "$title"
 git status --short
