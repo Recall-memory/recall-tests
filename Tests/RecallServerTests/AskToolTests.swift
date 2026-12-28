@@ -1775,6 +1775,126 @@ struct AskToolTests {
         #expect(reply.results.last?["inAskedTime"] == .bool(false))
     }
 
+    @Test(arguments: [
+        ("in the last 10 minutes", 600.0), ("in the past ten minutes", 600),
+        ("in the previous 10 mins", 600), ("in the last 10 min", 600),
+        ("in the last couple of minutes", 120),
+        ("in the last couple minutes", 120), ("in the last few minutes", 180),
+        ("in the last minute", 60), ("in the last forty five minutes", 2_700),
+        ("in the last forty-five minutes", 2_700), ("in the last hour", 3_600),
+        ("in the past hour", 3_600), ("last hour", 3_600), ("in the last 2 hours", 7_200),
+        ("over the last 24 hours", 86_400), ("in the last half hour", 1_800),
+        ("in the last half-hour", 1_800), ("in the last half an hour", 1_800),
+        ("in the last hour and a half", 5_400), ("in the last two and a half hours", 9_000),
+        ("in the last minute or two", 120), ("in the last hour or so", 3_600),
+        ("just now", 300),
+    ])
+    func theLastMinutesAndHoursEndNow(words: String, length: Double) throws {
+        for text in [
+            "What did I say \(words) about the login button?",
+            "What did I say about the login button \(words)?",
+        ] {
+            let question = AskQuestion(text, now: now, zone: chicago)
+            let time = try #require(question.time, "\(text)")
+            #expect(time.since == now.addingTimeInterval(-length), "\(text)")
+            #expect(time.until == now, "\(text)")
+            #expect(question.terms.map(\.shown) == ["login", "button"], "\(text)")
+        }
+        let short = AskQuestion("What did I say last 10 minutes?", now: now, zone: chicago)
+        #expect(short.time?.since == now.addingTimeInterval(-600) && short.isEmpty)
+    }
+
+    @Test(arguments: [
+        ("a minute ago", -120.0, 0.0), ("a couple of minutes ago", -180, -60),
+        ("a couple minutes ago", -180, -60), ("a few minutes ago", -270, -90),
+        ("10 minutes ago", -900, -300), ("twenty minutes ago", -1_800, -600),
+        ("forty five minutes ago", -4_050, -1_350), ("an hour ago", -7_200, 0),
+        ("half an hour ago", -3_600, 0), ("2 hours ago", -10_800, -3_600),
+        ("two and a half hours ago", -13_500, -4_500), ("2 and a half hours ago", -13_500, -4_500),
+        ("one and a half hours ago", -9_000, -1_800), ("an hour and a half ago", -9_000, -1_800),
+        ("0 minutes ago", -60, 0),
+    ])
+    func someMinutesAgoIsAroundThatMoment(words: String, since: Double, until: Double) throws {
+        let question = AskQuestion(
+            "What did I say \(words) about the login button?",
+            now: now,
+            zone: chicago
+        )
+        let time = try #require(question.time)
+        #expect(time.since == now.addingTimeInterval(since), "\(words)")
+        #expect(time.until == now.addingTimeInterval(until), "\(words)")
+        #expect(question.terms.map(\.shown) == ["login", "button"], "\(words)")
+    }
+
+    @Test(arguments: [
+        "a hundred and twenty minutes ago", "an hour and ten minutes ago",
+        "an hour and a couple of minutes ago", "1 hour 10 minutes ago", "two and half hours ago",
+        "in the last hour and ten minutes", "in the last two hours and twenty five minutes",
+        "in the last hour and half", "in the last hundred and twenty minutes",
+        "in the last 1 hour 10 minutes",
+    ])
+    func aTimeInSeveralPartsIsNeverCutShort(words: String) {
+        let question = AskQuestion(
+            "What did I say \(words) about the login button?",
+            now: now,
+            zone: chicago
+        )
+        #expect(question.time == nil, "\(words)")
+    }
+
+    @Test(arguments: [
+        "between 5 and 10 minutes ago", "between now and 10 minutes ago",
+        "about rush hour 10 minutes ago", "about the meeting minutes 10 minutes ago",
+    ])
+    func otherWordsBeforeMinutesChangeNothing(words: String) {
+        let question = AskQuestion("What did I say \(words)?", now: now, zone: chicago)
+        #expect(question.time?.since == now.addingTimeInterval(-900), "\(words)")
+        #expect(question.time?.until == now.addingTimeInterval(-300), "\(words)")
+    }
+
+    @Test(arguments: [
+        ("Where is the 10 minute timer?", ["10", "minute", "timer"]),
+        ("What was in the last 10 commits?", ["last", "10", "commits"]),
+        ("Who runs the last 10 minute timer?", ["runs", "last", "10", "minute", "timer"]),
+        ("Which last-minute changes went in?", ["last-minute", "changes"]),
+        ("What were the last minute changes?", ["last", "minute", "changes"]),
+        ("What changed at the last minute?", ["changed", "last", "minute"]),
+        ("What was in the last 10 minutes of the film?", ["last", "10", "minutes", "film"]),
+        ("What did the previous minutes list?", ["previous", "minutes", "list"]),
+        ("Did the standup last 10 minutes?", ["standup", "last", "10", "minutes"]),
+        ("Will the battery last two hours?", ["battery", "last", "two", "hours"]),
+        ("Who ran past 10 minutes?", ["ran", "past", "10", "minutes"]),
+        ("Is it just? Now we know.", ["Now"]),
+    ])
+    func minutesInATopicStayATopic(text: String, terms: [String]) {
+        let question = AskQuestion(text, now: now, zone: chicago)
+        #expect(question.time == nil, "\(text)")
+        #expect(question.terms.map(\.shown) == terms, "\(text)")
+    }
+
+    @Test func theLastTenMinutesFindWhatWasJustSaid() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.speech("2026-12-21T17:55:00Z", "The login button should be bigger.")
+        try day.speech("2026-12-21T17:20:00Z", "The login button should be green.")
+        try day.screen("2026-12-21T09:00:00Z", "The login button times out after 10 minutes.")
+        let reply = try await day.ask(
+            "What did I say in the last 10 minutes about the login button?"
+        )
+        let top = try #require(reply.results.first)
+        #expect(top["startedAt"] == "2026-12-21T17:55:00Z")
+        #expect(top["weak"] == nil && top["missingExact"] == nil && !reply.weak)
+        #expect(top["inAskedTime"] == .bool(true) && top["match"] == "all words")
+        #expect(reply.results.count == 3)
+        #expect(reply.results.dropFirst().allSatisfy { $0["weak"] == .bool(true) })
+        let time = try #require(reply.fields["read"]?.objectValue?["time"]?.objectValue)
+        #expect(time["since"] == "2026-12-21T17:50:00Z")
+        #expect(time["until"] == "2026-12-21T18:00:00Z")
+        let open = try await day.ask("What did I say in the last 10 minutes?")
+        #expect(open.results.isEmpty)
+        #expect(open.next.first?["tool"] == "get_timeline")
+    }
+
     @Test func aClockTimeKeepsAWeekScaleWindow() throws {
         let question = AskQuestion("What did we ship last week at 3pm?", now: now, zone: chicago)
         let time = try #require(question.time)

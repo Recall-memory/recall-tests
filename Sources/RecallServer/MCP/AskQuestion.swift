@@ -619,8 +619,137 @@ struct AskQuestion: Equatable, Sendable {
 
     private static let counts: [String: Int] = [
         "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
-        "seven": 7, "eight": 8, "nine": 9, "ten": 10, "couple": 2, "few": 3,
+        "seven": 7, "eight": 8, "nine": 9, "ten": 10, "couple": 2, "few": 3, "eleven": 11,
+        "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+        "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40,
+        "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
     ]
+
+    private static let justNow: TimeInterval = 300
+
+    private static let shortUnits: [String: TimeInterval] = [
+        "minute": 60, "minutes": 60, "min": 60, "mins": 60, "hour": 3_600, "hours": 3_600,
+        "half hour": 1_800,
+    ]
+
+    private static let within: Set<String> = ["in", "within", "during", "over", "for", "from"]
+
+    private static let beforeLately = within.union([
+        "the", "my", "our", "since", "about", "me", "say", "said", "see", "saw", "hear", "heard",
+        "do", "done", "happen", "happened", "show",
+    ])
+
+    private static let andAHalf = ["and", "a", "half"]
+
+    private static func quantity(_ words: ArraySlice<String>, of unit: String) -> Double? {
+        let said = words.joined(separator: " ")
+        switch said {
+        case "half", "half a", "half an": return unit.hasPrefix("hour") ? 0.5 : nil
+        case "couple of": return 2
+        default: break
+        }
+        if let number = Int(said) ?? counts[said] { return Double(number) }
+        if words.count == 4, Array(words.suffix(3)) == andAHalf, let first = words.first {
+            return (Int(first) ?? counts[first]).map { Double($0) + 0.5 }
+        }
+        let pair = said.split(separator: " ").map(String.init)
+        guard pair.count == 2, !["a", "an", "few", "couple"].contains(pair[1]),
+            let tens = counts[pair[0]], tens >= 20, let ones = counts[pair[1]], ones < 10
+        else { return nil }
+        return Double(tens + ones)
+    }
+
+    private static func ago(_ keys: [String], _ parted: [Bool], at index: Int)
+        -> (first: Int, unit: String, amount: Double)?
+    {
+        let halved = index >= 5 && Array(keys[index - 3..<index]) == andAHalf
+        let end = halved ? index - 4 : index - 1
+        func start(before unit: Int) -> Int? {
+            [unit - 4, unit - 2, unit - 1].first {
+                $0 >= 0 && quantity(keys[$0..<unit], of: keys[unit]) != nil
+            }
+        }
+        guard end >= 1, let first = start(before: end),
+            let amount = quantity(keys[first..<end], of: keys[end]),
+            !halved || amount.rounded() == amount
+        else { return nil }
+        var before = first - 1
+        if before >= 0, ["a", "an"].contains(keys[before]) { before -= 1 }
+        if before >= 0, keys[before] == "and" {
+            if keys[first] == "half" { return nil }
+            before -= 1
+        }
+        if before >= 0, !(before + 1...index).contains(where: { parted[$0] }),
+            ["hundred", "thousand"].contains(keys[before])
+                || (shortUnits[keys[before]] != nil && start(before: before) != nil)
+        {
+            return nil
+        }
+        return (first, keys[end], halved ? amount + 0.5 : amount)
+    }
+
+    private static func lately(
+        _ keys: [String],
+        _ raws: [String],
+        _ parted: [Bool],
+        at index: Int
+    ) -> (said: [Int], length: TimeInterval)? {
+        guard ["last", "past", "previous"].contains(keys[index]),
+            let end = (index + 1...index + 5).first(where: {
+                keys.indices.contains($0) && shortUnits[keys[$0]] != nil
+            }), let unit = shortUnits[keys[end]]
+        else { return nil }
+        func key(_ position: Int) -> String? {
+            keys.indices.contains(position) ? keys[position] : nil
+        }
+        let wholeHalf = keys[end] == "half hour"
+        let bare = end == index + 1 && !wholeHalf
+        var last = end
+        var amount = 1.0
+        if end > index + 1 {
+            guard !wholeHalf, let given = quantity(keys[index + 1..<end], of: keys[end]),
+                given > 0, given <= 10_000,
+                !raws[index + 1].contains(where: { "%$\u{20AC}\u{00A3}\u{00A5}".contains($0) })
+            else { return nil }
+            amount = given
+        }
+        if !wholeHalf, (1...3).compactMap({ key(end + $0) }) == andAHalf {
+            guard amount.rounded() == amount else { return nil }
+            amount += 0.5
+            last = end + 3
+        } else if bare, key(end + 1) == "or", key(end + 2) == "two" {
+            amount = 2
+            last = end + 2
+        }
+        guard !(index + 1...last).contains(where: { parted[$0] }) else { return nil }
+        let next = keys.indices.contains(last + 1) && !parted[last + 1] ? keys[last + 1] : nil
+        guard next != "of", next != "before" else { return nil }
+        if next != nil {
+            let more = next == "and" ? last + 2 : last + 1
+            if key(more) == "half" { return nil }
+            for stop in more + 1...more + 4 {
+                if let unit = key(stop), shortUnits[unit] != nil,
+                    quantity(keys[more..<stop], of: unit) != nil
+                {
+                    return nil
+                }
+            }
+        }
+        let modifies = next.map { isContent($0) && !sourceVerbs.contains($0) } ?? false
+        let before = index > 0 && !parted[index] ? keys[index - 1] : nil
+        if bare {
+            let lead = before == "the" && index > 1 ? keys[index - 2] : before
+            let inside = lead.map(within.contains) ?? false
+            guard keys[end] == "hour" ? inside || !modifies : inside && !modifies,
+                !keys[end].hasSuffix("s")
+            else { return nil }
+        } else {
+            guard before.map(beforeLately.contains) ?? true,
+                !modifies || keys[end].hasSuffix("s")
+            else { return nil }
+        }
+        return (Array(index...last), amount * unit)
+    }
 
     private static func time(
         in keys: [String],
@@ -677,6 +806,14 @@ struct AskQuestion: Equatable, Sendable {
                 dayLevel = true
                 break
             }
+            if let recent = lately(keys, raws, parted, at: index) {
+                window = (recent.said, now.addingTimeInterval(-recent.length), now)
+                break
+            }
+            if key == "just", next == "now", !parted[index + 1] {
+                window = ([index, index + 1], now.addingTimeInterval(-justNow), now)
+                break
+            }
             switch (key, next) {
             case ("today", _):
                 window = ([index], today, day(1))
@@ -724,26 +861,25 @@ struct AskQuestion: Equatable, Sendable {
                 window = (said, start, day(1, from: start))
                 dayLevel = true
                 weekdayAsked = weekday
-            } else if key == "ago", index >= 2,
-                let amount = Int(keys[index - 2]) ?? counts[keys[index - 2]]
-            {
-                let said = [index - 2, index - 1, index]
+            } else if key == "ago", let (first, unit, amount) = ago(keys, parted, at: index) {
+                let said = Array(first...index)
                 let span: TimeInterval
-                switch keys[index - 1] {
+                switch unit {
                 case "minute", "minutes", "min", "mins": span = 60
                 case "hour", "hours": span = 3_600
                 case "week", "weeks":
                     span = 7 * 86_400
                     coarse = true
                 case "day", "days":
-                    let start = day(-amount)
+                    guard let days = Int(exactly: amount) else { continue }
+                    let start = day(-days)
                     window = (said, start, day(1, from: start))
                     dayLevel = true
                     continue
                 default: continue
                 }
-                let middle = now.addingTimeInterval(-Double(amount) * span)
-                let margin = max(span, Double(amount) * span / 2)
+                let middle = now.addingTimeInterval(-amount * span)
+                let margin = max(amount == 0.5 ? span / 2 : span, amount * span / 2)
                 window = (
                     said, middle.addingTimeInterval(-margin), middle.addingTimeInterval(margin)
                 )
