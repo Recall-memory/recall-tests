@@ -45,7 +45,7 @@ jobs:
 
   newest:
     needs: try
-    name: ${{ matrix.mac }}, ${{ matrix.monitors }} monitor, steady ${{ matrix.steady }}
+    name: ${{ matrix.mac }}, ${{ matrix.monitors }} monitor, steady ${{ matrix.steady }}${{ matrix.watch && ', watched' || '' }}
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 50
     strategy:
@@ -57,9 +57,11 @@ jobs:
           - { mac: xcode-27, monitors: 1, steady: "on", turn: 1 }
           - { mac: xcode-27, monitors: 2, steady: "off", turn: 3 }
           - { mac: xcode-27, monitors: 2, steady: "on", turn: 4 }
+          - { mac: xcode-27, monitors: 1, steady: "on", turn: 6, watch: "yes" }
     env:
       APP_COMMIT: 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
       REMARKS_RUN: ${{ matrix.turn }}
+      REMARKS_WATCH: ${{ matrix.watch }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -78,7 +80,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: remarks-${{ matrix.mac }}-${{ matrix.monitors }}-${{ matrix.steady }}
+          name: remarks-${{ matrix.mac }}-${{ matrix.monitors }}-${{ matrix.steady }}${{ matrix.watch && '-watched' || '' }}
           path: |
             ${{ runner.temp }}/remarks.txt
             ${{ runner.temp }}/remarks

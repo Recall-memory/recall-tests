@@ -15,6 +15,7 @@ PAGES = {page["id"]: page for page in PLAN["pages"]}
 OUT = pathlib.Path(os.environ["RUNNER_TEMP"]) / "remarks"
 BOARD = kit.WORK / "board"
 SHAPE = {"heard": "said", "real": "real", "main-display": "main", "second-display": "second"}
+watchers = []
 problems, noted = [], threading.Lock()
 
 
@@ -601,6 +602,27 @@ def keep_logs(began):
     seal(hidden)
 
 
+def start_watcher():
+    if os.environ.get("REMARKS_WATCH") != "yes":
+        return None
+    folder = kit.WORK / "hidden/watch"
+    folder.mkdir(parents=True)
+    kit.say("WATCHER on, so this run isn't counted with the others")
+    return subprocess.Popen(["/bin/bash", str(HERE / "watch-recall.sh"), str(folder), "2100"], env=dict(os.environ, RECALL_CLOUD_JOB="1"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def stop_watcher(watcher):
+    folder = kit.WORK / "hidden/watch"
+    (folder / "stop").touch()
+    try:
+        watcher.wait(90)
+    except subprocess.TimeoutExpired:
+        kit.end(watcher)
+    for line in (folder / "watch.log").read_text().splitlines():
+        if line.startswith(("REPORTS", "FREEZES", "WATCH")):
+            kit.say(" ", line)
+
+
 def seal(hidden):
     packed, half = kit.WORK / "hidden.tar", kit.WORK / "hidden.sealed"
     try:
@@ -666,6 +688,9 @@ def main():
         displays["second"] = number
     kit.say(kit.run(kit.WORK / "page", "desktop", kit.WORK / "gray.png")[1])
     speech.prepare(kit.WORK, dict(os.environ))
+    watcher = start_watcher()
+    if watcher:
+        watchers.append(watcher)
     only = [int(word) for word in os.environ.get("REMARKS_ONLY", "").split()]
     PLAN["remarks"] = [remark for remark in PLAN["remarks"] if not only or remark["id"] in only]
     for remark in PLAN["remarks"]:
@@ -756,6 +781,11 @@ if __name__ == "__main__":
                 if child.poll() is None and "RecallApp" in str(child.args):
                     kit.say("  THE SCRIPT ENDS RECALL", child.pid, utc(time.time()))
                 kit.end(child)
+            for watcher in watchers:
+                try:
+                    stop_watcher(watcher)
+                except Exception as error:
+                    kit.say("  WATCHER", type(error).__name__)
             try:
                 keep_logs(began)
             except Exception as error:
