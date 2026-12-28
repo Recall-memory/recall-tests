@@ -72,7 +72,7 @@ if code or names.count(APP) != 1:
 do("icon-menu", APP, "Replay Last 30 Seconds")
 wait_for("Replay", lambda text: line_of(text, PLAY))
 do("press", APP, "1h")
-wait_for("the last hour", lambda text: " of 60:00" in text and "last hour" in line_of(text, PLAY))
+wait_for("the last hour", lambda text: "Last hour" in text and "last hour" in line_of(text, PLAY))
 do("press", APP, "#" + PLAY)
 say("PLAYING")
 

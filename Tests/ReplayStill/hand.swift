@@ -41,7 +41,8 @@ func everything() -> [Found] {
         let element = queue.removeFirst()
         let role = text(element, "AXRole")
         let words = [text(element, "AXTitle"), text(element, "AXDescription")]
-        let content = text(element, "AXValue")
+        let plain = text(element, "AXValue")
+        let content = plain.isEmpty ? text(element, "AXValueDescription") : plain
         let names = role == "AXStaticText" ? [content] + words : words
         found.append(
             Found(
