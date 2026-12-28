@@ -15,7 +15,7 @@ jobs:
   look:
     if: github.repository == 'Recall-memory/recall-tests'
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 35
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

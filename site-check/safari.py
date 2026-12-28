@@ -1,5 +1,5 @@
 """Presses through the page in real Safari with safaridriver. safari.py <address> <picture folder> <usual|nogl>"""
-import base64, json, sys, time, urllib.request
+import base64, json, pathlib, sys, time, urllib.request
 
 ADDRESS, OUT, KIND = sys.argv[1:4]
 DRIVER = "http://127.0.0.1:4455"
@@ -91,6 +91,18 @@ try:
         tell(js("return document.createElement('canvas').getContext('webgl2')===null"), "WebGL2 is really off")
         tell(not facts["canvas"], "the empty drawing is gone")
         tell("year.jpg" in facts["back"], "the still picture is there")
+
+    js(pathlib.Path(__file__).with_name("steps.js").read_text())
+    words = json.loads(js("return stepLook.words()"))
+    tell(not words["missing"] and not words["left"], f"the four new headings are there, the old ones are gone {words}")
+    for step in ("year", "week", "day", "keys"):
+        js("return stepLook.go(arguments[0])", step)
+        time.sleep(1.5)
+        seen = json.loads(js("return stepLook.look(arguments[0])", step))
+        picture(f"step-{step}")
+        tell(not seen["faults"], f"step {json.dumps(seen)}")
+    js("scrollTo({top:0,behavior:'instant'})")
+    time.sleep(0.5)
 
     ready = show_keys()
     tell(ready, "the Option F keys are in sight")

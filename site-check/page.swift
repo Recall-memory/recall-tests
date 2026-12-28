@@ -6,16 +6,21 @@ import WebKit
 }
 struct Page: UIViewRepresentable {
     func makeCoordinator() -> Boss { Boss() }
-    func makeUIView(context: Context) -> WKWebView { context.coordinator.start(); return context.coordinator.page }
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func makeUIView(context: Context) -> UIView { context.coordinator.start(); return context.coordinator.holder }
+    func updateUIView(_ view: UIView, context: Context) {}
 }
 @MainActor final class Boss: NSObject, WKNavigationDelegate {
     let page = WKWebView()
+    let holder = UIView()
     var walked = false, files = 0
+    lazy var low = page.bottomAnchor.constraint(equalTo: holder.bottomAnchor)
     func say(_ s: String) { print("APP", s); fflush(stdout) }
     func judge(_ ok: Bool, _ s: String) { say((ok ? "GOOD " : "MISS ") + s) }
     func start() {
         page.navigationDelegate = self
+        page.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(page)
+        NSLayoutConstraint.activate([page.topAnchor.constraint(equalTo: holder.topAnchor), page.leadingAnchor.constraint(equalTo: holder.leadingAnchor), page.trailingAnchor.constraint(equalTo: holder.trailingAnchor), low])
         let address = CommandLine.arguments.last { $0.hasPrefix("http") } ?? "about:blank"
         page.load(URLRequest(url: URL(string: address)!))
     }
@@ -55,6 +60,22 @@ struct Page: UIViewRepresentable {
             let hasCopy = await ask("String([...document.querySelectorAll('button')].some(e=>/^(Copy link|Link copied)$/.test(e.innerText.trim())))") == "true"
             if hasCopy { judge(UIPasteboard.general.hasStrings, "Copy link copies something") }
             await shot("pressed")
+            _ = await ask(STEPS + ";'ok'")
+            let words = await ask("stepLook.words()")
+            judge(words == "{\"missing\":[],\"left\":[]}", "the four new headings are there, the old ones are gone \(words)")
+            for (size, less) in [("whole", 0.0), ("low", 94.0)] {
+                low.constant = -less
+                await rest(1.5)
+                for step in ["year", "week", "day", "keys"] {
+                    _ = await ask("stepLook.go('\(step)')")
+                    await rest(1.5)
+                    let seen = await ask("stepLook.look('\(step)')")
+                    judge(seen.contains("\"faults\":[]"), "step \(size) \(seen)")
+                    await shot("step-\(size)-\(step)")
+                }
+            }
+            low.constant = 0
+            await rest(1.5)
             for (way, person) in [("with the keys in sight", true), ("from the end of the page", false)] {
                 _ = await ask(person ? "document.activeElement?.blur();document.querySelector('.optf').scrollIntoView({block:'center',behavior:'instant'});'ok'" : "document.activeElement?.blur();document.querySelector('#install').scrollIntoView({behavior:'instant'});'ok'")
                 await rest(2)

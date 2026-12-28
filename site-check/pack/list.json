@@ -7,7 +7,7 @@
   "fonts/caslon-italic.woff2": "0ed32be8630f77a296ad7491a5f8082624852c8099444cc9cc8b55ac3810a125",
   "fonts/caslon.woff2": "af9ae47522fdb82ed918753940b92b5a49c0a443661090e125e184f23270a84b",
   "fonts/instrument.woff2": "19f8ec3200550a11859c7e52d7378354bf71bc6dd0441fdde79b9a660513f5e4",
-  "index.html": "4cb7924dbb74b6ebf8c8c80aa1b4133f941d5f144039076db404562e9bffe1f4",
+  "index.html": "e374d45027ea81576589af172e0286c150aedca93517e461b6736a60c146b5e1",
   "media/coast.jpg": "684eb5fc50ead8236286a98ae31819a9a86c34a2af9f0957a66a28a21d6fb635",
   "media/example-week.pdf": "84fdad5b2d32b4333ac3a22f96b290f709fff5fba6e8a1d2909c362a58f03410",
   "media/favicon.png": "fc9a4d1307c4d0f79dad579a650e3e8cd87c4e9df04d6af12d5c2e1503b8bf10",
@@ -59,9 +59,6 @@
  },
  "fresh": [
   "index.html",
-  "media/recall-film.txt",
-  "privacy.html",
-  "site.css",
-  "site.js"
+  "privacy.html"
  ]
 }

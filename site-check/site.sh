@@ -42,8 +42,8 @@ if [ "$kind" = mac ]; then
   kill "$driver" "$server"; echo "RESULT $bad"; exit "$bad"
 fi
 
-mkdir "$p/InApp.app"; sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
-xcrun --sdk iphonesimulator swiftc -parse-as-library -swift-version 5 -target arm64-apple-ios26.0-simulator -sdk "$sdk" "$here/page.swift" -o "$p/InApp.app/InApp" || exit 6
+mkdir "$p/InApp.app"; { echo 'let STEPS = #"""'; cat "$here/steps.js"; echo '"""#'; } > "$p/steps.swift"; sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+xcrun --sdk iphonesimulator swiftc -parse-as-library -swift-version 5 -target arm64-apple-ios26.0-simulator -sdk "$sdk" "$here/page.swift" "$p/steps.swift" -o "$p/InApp.app/InApp" || exit 6
 cat > "$p/InApp.app/Info.plist" <<'L'
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>example.line</string><key>CFBundleExecutable</key><string>InApp</string><key>CFBundleName</key><string>InApp</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>1</string><key>CFBundleShortVersionString</key><string>1</string><key>MinimumOSVersion</key><string>26.0</string><key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array><key>UILaunchScreen</key><dict/><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict></dict></plist>
@@ -63,7 +63,7 @@ cat "$p/phones.txt"; [ -s "$p/phones.txt" ] || exit 7
 one() {
   local id=$1 name=$2 v=$3 seen=0 line; xcrun simctl terminate "$id" example.line > /dev/null 2>&1
   xcrun simctl launch --console-pty "$id" example.line "$local/$v/" > "$p/app.txt" 2>&1 < /dev/null &
-  for _ in $(seq 300); do
+  for _ in $(seq 480); do
     while IFS= read -r line; do
       seen=$((seen + 1)); echo "$name $v: $line"
       case "$line" in
