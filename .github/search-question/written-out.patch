@@ -1,0 +1,35 @@
+diff --git a/Sources/RecallStorage/SearchQuery.swift b/Sources/RecallStorage/SearchQuery.swift
+index 49cf30a195..b9e5b6a900 100644
+--- a/Sources/RecallStorage/SearchQuery.swift
++++ b/Sources/RecallStorage/SearchQuery.swift
+@@ -12,6 +12,10 @@ package struct LooseWords: Equatable, Sendable {
+     package var mayMissOne: Bool { most.count > 2 }
+ }
+ 
++package enum WrittenOut {
++    @TaskLocal package static var isOn = false
++}
++
+ package enum SearchQuery {
+     package static let mostWords = 64
+     private static let wordsLookedAt = 256
+@@ -27,12 +31,18 @@ package enum SearchQuery {
+     static func ftsQuery(from words: LooseWords) -> String? {
+         let all = words.all.compactMap { eitherVersion($0[...]) }
+         let most = words.most.compactMap { eitherVersion($0[...]) }
++        if WrittenOut.isOn, words.mayMissOne, most.count > 1 {
++            return most.indices.map { left in
++                let others = all + most.indices.filter { $0 != left }.map { most[$0] }
++                return "(\(others.joined(separator: " AND ")))"
++            }.joined(separator: " OR ")
++        }
+         let wanted = all + (words.mayMissOne && most.count > 1 ? [allButOne(of: most[...])] : most)
+         return wanted.isEmpty ? nil : wanted.joined(separator: " AND ")
+     }
+ 
+     static func everyWord(of words: LooseWords) -> String? {
+-        guard words.mayMissOne else { return nil }
++        guard words.mayMissOne, !WrittenOut.isOn else { return nil }
+         let wanted = (words.all + words.most).compactMap { eitherVersion($0[...]) }
+         return wanted.isEmpty ? nil : wanted.joined(separator: " AND ")
+     }
