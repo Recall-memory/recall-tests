@@ -2002,6 +2002,39 @@ struct AskToolTests {
         )
     }
 
+    @Test func aHiddenRecordFromAnotherTimeNeverTakesTheLastPlace() async throws {
+        let days = [try AskDay(), try AskDay()]
+        defer { days.forEach { $0.remove() } }
+        let questions = ["What did I paint green yesterday?", "What did I paint green on Friday?"]
+        for day in days {
+            try day.configure(#"{"claudeHiddenBundleIDs":["example.vault"]}"#)
+            for minute in 10..<40 {
+                try day.screen("2026-12-20T17:\(minute):00Z", "Plan number \(minute).")
+            }
+        }
+        try days[0].screen(
+            "2026-12-11T17:00:00Z",
+            "Paint the kiosk green.",
+            app: "Vault",
+            bundle: "example.vault",
+            title: "Vault"
+        )
+        for question in questions {
+            for limit in [1, 3, 5] {
+                let hidden = try await days[0].ask(question, ["limit": .integer(limit)])
+                let clean = try await days[1].ask(question, ["limit": .integer(limit)])
+                let isSame = hidden.text == clean.text
+                #expect(isSame, "\(question) \(limit)")
+            }
+        }
+        for day in days { try day.screen("2026-12-10T17:00:00Z", "Paint the fence green.") }
+        let hidden = try await days[0].ask(questions[0], ["limit": .integer(3)])
+        let clean = try await days[1].ask(questions[0], ["limit": .integer(3)])
+        let isSame = hidden.text == clean.text
+        let hasLastPlace = clean.times.last == "2026-12-10T17:00:00Z"
+        #expect(isSame && hasLastPlace)
+    }
+
     @Test func aWordThatIsSearchedNeverLeavesOutSpeechOrPages() async throws {
         let day = try AskDay()
         defer { day.remove() }
