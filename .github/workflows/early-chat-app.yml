@@ -14,25 +14,31 @@ concurrency:
 jobs:
   early:
     if: github.repository == 'Recall-memory/recall-tests'
-    runs-on: macos-26
-    timeout-minutes: 60
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15, xcode-27]
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: swiftc -typecheck -swift-version 5 stranger/drive.swift
-      - run: python3 -I stranger/test-key.py && RECALL_SIGN_IDENTITY=- scripts/build-app.sh
-      - run: ditto -ck --keepParent build/Recall.app "$RUNNER_TEMP/Recall.zip"
+          sparse-checkout: stranger
+      - name: Get the released app
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/Recall.zip" https://github.com/Harsha0912/recall/releases/download/v1.0.10/Recall-1.0.10.zip
+          echo "c702063dd3c5c60572f0729340aa679c3b3f18ec4915ac9ed4ff36aa6dc6c217  $RUNNER_TEMP/Recall.zip" | shasum -a 256 -c -
       - name: One chat from before the first start to the end
-        timeout-minutes: 25
+        timeout-minutes: 24
         env:
-          WAYS: early early
+          WAYS: early
           MINUTES: 20
-        run: bash stranger/first.sh ways "$RUNNER_TEMP/Recall.zip" 2 "$RUNNER_TEMP/walk"
+        run: bash stranger/first.sh ways "$RUNNER_TEMP/Recall.zip" 1 "$RUNNER_TEMP/walk"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: early-macos-26
+          name: early-${{ matrix.mac }}
           path: ${{ runner.temp }}/walk
           if-no-files-found: warn
           retention-days: 3

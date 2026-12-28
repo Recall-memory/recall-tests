@@ -1,5 +1,8 @@
 import json, os, pathlib, subprocess, sys, time
 
+if os.environ.get("GITHUB_ACTIONS") != "true" or pathlib.Path.home() != pathlib.Path("/Users/runner"):
+    sys.exit("Only for a GitHub Mac")
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import aiapp
 from aiapp import FOLDER, Chat, fresh, keep, tell, until
