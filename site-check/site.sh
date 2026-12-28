@@ -42,7 +42,7 @@ if [ "$kind" = mac ]; then
   kill "$driver" "$server"; echo "RESULT $bad"; exit "$bad"
 fi
 
-mkdir "$p/InApp.app"; { echo 'let STEPS = #"""'; cat "$here/steps.js"; echo '"""#'; echo 'let ROW = #"""'; cat "$here/row.js"; echo '"""#'; } > "$p/steps.swift"; sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+mkdir "$p/InApp.app"; { echo 'let STEPS = #"""'; cat "$here/steps.js"; echo '"""#'; echo 'let ROW = #"""'; cat "$here/row.js"; echo '"""#'; echo 'let FILM = #"""'; cat "$here/film.js"; echo '"""#'; } > "$p/steps.swift"; sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun --sdk iphonesimulator swiftc -parse-as-library -swift-version 5 -target arm64-apple-ios26.0-simulator -sdk "$sdk" "$here/page.swift" "$p/steps.swift" -o "$p/InApp.app/InApp" || exit 6
 cat > "$p/InApp.app/Info.plist" <<'L'
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -63,7 +63,7 @@ P
 cat "$p/phones.txt"; [ -s "$p/phones.txt" ] || exit 7
 one() {
   local id=$1 name=$2 v=$3 seen=0 line; rm -rf /private/tmp/site-shots; mkdir /private/tmp/site-shots; xcrun simctl terminate "$id" example.line > /dev/null 2>&1
-  xcrun simctl launch --console-pty "$id" example.line ${STEPS_ONLY:+steps} ${ROW_ONLY:+row} "${LIVE:-$local/$v/}" > "$p/app.txt" 2>&1 < /dev/null &
+  xcrun simctl launch --console-pty "$id" example.line ${STEPS_ONLY:+steps} ${ROW_ONLY:+row} ${FILM_ONLY:+film} "${LIVE:-$local/$v/}" > "$p/app.txt" 2>&1 < /dev/null &
   for _ in $(seq 480); do
     while IFS= read -r line; do
       seen=$((seen + 1)); echo "$name $v: $line"

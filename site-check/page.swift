@@ -10,7 +10,12 @@ struct Page: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) {}
 }
 @MainActor final class Boss: NSObject, WKNavigationDelegate {
-    let page = WKWebView()
+    let page: WKWebView = {
+        let how = WKWebViewConfiguration()
+        how.allowsInlineMediaPlayback = true
+        if CommandLine.arguments.contains("film") { how.mediaTypesRequiringUserActionForPlayback = [] }
+        return WKWebView(frame: .zero, configuration: how)
+    }()
     let holder = UIView()
     var walked = false, files = 0
     lazy var low = page.bottomAnchor.constraint(equalTo: holder.bottomAnchor)
@@ -76,6 +81,39 @@ struct Page: UIViewRepresentable {
         let faults = await ask("openRow.faults()")
         judge(faults == "[]", "the opened row has text inside the screen \(faults)")
     }
+    func number(_ code: String) async -> Double { Double(await ask("String(\(code))")) ?? -1 }
+    func reaches(_ second: Double) async {
+        for _ in 0..<100 { if await number("film.m.currentTime") >= second { return }; await rest(0.2) }
+    }
+    func playFilm() async {
+        _ = await ask(FILM + ";'ok'")
+        _ = await ask("film.see()"); await rest(3)
+        let cover = await ask("film.cover()"); await shot("cover")
+        judge(cover.contains("\"rows\":3") && cover.contains("\"clearOfButton\":true") && cover.contains("\"inside\":true"), "the cover's three lines are clear of the button \(cover)")
+        _ = await ask("film.start.click();'ok'")
+        await reaches(1); let first = await number("film.m.currentTime"); await rest(2)
+        let now = await ask("film.state()")
+        say("film \(now)")
+        judge(await number("film.m.currentTime") > first + 1 && now.contains("\"paused\":false") && now.contains("\"failed\":false") && !now.contains("\"wide\":0,"), "the film starts, and its time moves")
+        judge(now.contains("\"muted\":false") && !(now.contains("\"tracks\":0") || now.contains("\"tracks\":null")), "its sound track is there and not muted")
+        await reaches(5); await shot("at-0-05")
+        for (name, second) in [("One line", 51.07), ("My week", 84.5)] {
+            _ = await ask("film.chapter('\(name)').click();'ok'"); await rest(3)
+            let at = await number("film.m.currentTime"), paused = await ask("String(film.m.paused)")
+            judge(at > second + 0.5 && at < second + 8 && paused == "false", "the chapter \(name) jumps there and plays on, at \(at)")
+        }
+        _ = await ask("film.captions(true)")
+        for (name, second) in [("at-1-04", 64.0), ("at-1-14", 74.0)] {
+            _ = await ask("film.to(\(second - 0.6))"); await rest(0.6); await reaches(second)
+            say("cue \(name) \(await ask("film.cue()"))")
+            _ = await ask("film.m.pause();'ok'"); await rest(1); await shot("\(name)-captions")
+            _ = await ask("film.m.play();'ok'")
+        }
+        _ = await ask("film.to(film.m.duration-2.5);film.m.play();'ok'")
+        for _ in 0..<80 { if await ask("String(film.start.hidden)") == "false" { break }; await rest(0.25) }
+        await rest(3); let end = await ask("film.state()"); await shot("end")
+        judge(end.contains("\"cover\":true") && end.contains("Watch again"), "at the end the cover is back with Watch again \(end)")
+    }
     func fold() async {
         var place = ""
         for number in 1...6 {
@@ -99,6 +137,7 @@ struct Page: UIViewRepresentable {
             let lines = await ask("String([...document.querySelectorAll('p')].filter(e=>e.checkVisibility()&&/^On your (phone|iPad)\\?\\s*Open recall-memory.com on your Mac\\.$/.test(e.innerText.trim())).length)")
             judge((Int(lines) ?? 0) >= 1, "the line that points to the Mac is in sight \(lines) times")
             judge(await ask("String([...document.querySelectorAll('a')].filter(e=>e.checkVisibility()&&/\\.dmg$/.test(e.href)).length)") == "0", "no button leads to the file")
+            if CommandLine.arguments.contains("film") { await playFilm(); say("end"); return }
             let short = CommandLine.arguments.contains("row")
             if short { await shot("top"); await row(); await fold() }
             if CommandLine.arguments.contains("steps") { await steps(); say("end"); return }
