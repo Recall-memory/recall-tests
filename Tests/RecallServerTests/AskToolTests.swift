@@ -2254,6 +2254,8 @@ struct AskToolTests {
         #expect(open.times.first == "2026-12-21T15:05:00Z" && open.times.count == 4)
         let before = try await day.ask(question, ["until": "2026-12-21T15:30:00Z"])
         #expect(before.times == ["2026-12-21T15:05:00Z", "2026-12-21T15:20:00Z"])
+        let after = try await day.ask(question, ["since": "2026-12-21T16:10:00Z"])
+        #expect(after.times == ["2026-12-21T16:25:00Z", "2026-12-21T16:50:00Z"])
     }
 
     @Test func weeksAgoLookAtTheDaysAroundTheNamedTime() async throws {

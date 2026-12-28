@@ -91,16 +91,15 @@ public final class TranscriptStore: @unchecked Sendable {
         from start: Date,
         to end: Date,
         micOnly: Bool,
-        newestFirst: Bool = true,
         limit: Int
     ) throws -> [TranscriptRecord] {
         try segments(
-            in: TimeRange.overlapsSQL,
+            in: "\(TimeRange.overlapsSQL) AND started_at >= ?1 - \(MomentStore.latestReach)",
             start: start,
             end: end,
             speaker: nil,
             limit: limit,
-            newestFirst: newestFirst,
+            newestFirst: true,
             withTextOnly: true,
             micOnly: micOnly
         )
