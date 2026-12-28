@@ -788,12 +788,20 @@ def main():
             trouble("the video's words", error)
     for born, kind, size in pieces(recall, first):
         kit.say("  FILE", born, "s", kind, size)
-    if only:
+    if only and os.environ.get("REMARKS_WEB") != "no":
         try:
             web_pages(memory)
         except Exception as error:
             trouble("the web pages", error)
     recall.quit()
+    try:
+        after = saved_pictures(recall, displays, first - 60)
+        for which, times in after.items():
+            moments = [round(at - zero) for at in times]
+            kit.say("  AFTER THE QUIT", which, len(times), "pictures, at", moments if len(moments) <= 40 else moments[:20] + ["..."] + moments[-20:])
+        (OUT / "after-the-quit.json").write_text(json.dumps({"zero": zero, "pictures": after}))
+    except Exception as error:
+        trouble("the pictures after the quit", error)
     return all("ended" in remark and (not only or "words_after" in remark) for remark in PLAN["remarks"])
 
 
