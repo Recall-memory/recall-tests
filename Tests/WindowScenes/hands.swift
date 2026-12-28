@@ -141,7 +141,6 @@ func serve() {
             answer = "\(Int(place.x)) \(Int(place.y))"
         case "count": answer = "\(windows().count)"
         case "shows": answer = "\(windows().filter { $0["kCGWindowOwnerName"] as? String == rest }.count)"
-        case "titles": answer = titles(rest)
         default: answer = "unknown"
         }
         print(answer)
@@ -273,6 +272,8 @@ if bundle.hasPrefix("test.example.") {
     } else {
         print("PRESS \(args[3]) not there, buttons: \(all.map(\.0).prefix(12))")
     }
+} else if args.count == 3, args[1] == "titles" {
+    print(titles(args[2]))
 } else if args.count == 2, args[1] == "serve" {
     serve()
 }

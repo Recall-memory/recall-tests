@@ -220,10 +220,10 @@ class Recall:
             self.process.kill()
             self.process.wait()
 
-    def pictures(self, since, until):
+    def pictures(self, since, until, title):
         folder = HIDDEN / self.mode / "kept"
         folder.mkdir(parents=True, exist_ok=True)
-        code, text = run(READER, "debug", "kept-pictures", since, until, folder, area(30), area(330), env=self.env, limit=1200)
+        code, text = run(READER, "debug", "kept-pictures", since, until, folder, area(30), area(330), "--title-from", title[0], "--title-to", title[1], env=self.env, limit=1200)
         hide(self.mode, "reader.txt", text)
         found, all_of_them = [], None
         for line in text.splitlines():
@@ -346,7 +346,7 @@ class Scene:
         else:
             self.browser = Browser(self.way)
             self.started = self.browser.start(hands, f"{self.way}start")
-        time.sleep(WARM)
+        keep_moving(hands, WARM)
         self.patches = [hands("shows Leftout"), hands("shows Shown")]
         self.start = time.time()
         self.end = self.start + self.seconds
@@ -361,16 +361,14 @@ class Scene:
         while self.left() > 0:
             for place in ("400 400", "410 405"):
                 hands("move " + place)
-                self.titles.append(hands("titles " + SHELL))
-                self.rest(0.15)
-                self.titles.append(hands("titles " + SHELL))
-                self.rest(2.2)
+                self.titles.append(run(HANDS, "titles", SHELL, limit=10)[1])
+                self.rest(2)
 
     def do_tabs(self, hands):
         while self.left() > 9:
             began, page = time.time(), f"{self.way}{len(self.pages):03d}z"
             self.browser.new_tab(hands, page, ways[self.way])
-            self.rest(began + 7 + len(self.pages) % 3 - time.time())
+            keep_moving(hands, min(began + 8 + len(self.pages) % 2 - time.time(), self.left()))
             self.pages.append((page, time.time()))
 
     def loaded(self):
@@ -384,7 +382,7 @@ class Scene:
             return self.started and len(self.pages) >= 12 and loaded >= 0.8 * len(self.pages), f"{loaded} of {len(self.pages)} pages on screen for 3 s or more, {ways[self.way]}"
         different = len(set(self.titles))
         changes = sum(one != other for one, other in zip(self.titles, self.titles[1:]))
-        return different >= 3 and changes >= len(self.titles) / 2, f"{different} different titles, {changes} changes in {len(self.titles)} readings"
+        return different >= 3 and changes >= len(self.titles) / 2, f"{different} different titles, {changes} changes in {len(self.titles)} readings, {sorted(set(self.titles))[:4]}"
 
 
 def log_lines(start, end):
@@ -413,14 +411,22 @@ def within(pictures, since, until):
     return [one for one in pictures if since <= one["at"] < until]
 
 
+def keep_moving(hands, seconds):
+    until, turn = time.time() + seconds, 0
+    while time.time() < until:
+        hands("move 400 400" if turn % 2 else "move 410 405")
+        turn += 1
+        time.sleep(max(0, min(2, until - time.time())))
+
+
 def counter_check(hands):
     marks = []
     for name in ("Leftout", "Twin"):
         opened = time.time()
         quietly("/usr/bin/open", "-g", WORK / f"{name}.app")
-        time.sleep(8)
+        keep_moving(hands, 8)
         there, since = [hands("shows " + name), hands("shows Shown")], time.time()
-        time.sleep(25)
+        keep_moving(hands, 40)
         until = time.time()
         there += [hands("shows " + name), hands("shows Shown")]
         close(name)
@@ -521,7 +527,8 @@ def measure(mode):
     for name in ("Clock", "Shown"):
         close(name)
     say("  FOCUS", dict(hands.answers), "LOG", len(lines))
-    pictures = recall.pictures(began, until)
+    title = next(((scene.start, scene.end) for scene in scenes if scene.kind == "title"), (0, 0))
+    pictures = recall.pictures(began, until, title)
     if check(f"{mode}: the saved pictures can be read", pictures is not None):
         judge(mode, scenes, pictures, lines, marks)
 

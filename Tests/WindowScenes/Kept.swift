@@ -38,6 +38,8 @@ struct KeptPicturesCommand: ParsableCommand {
     @Argument var folder: String
     @Argument var firstArea: String
     @Argument var secondArea: String
+    @Option var titleFrom = 0.0
+    @Option var titleTo = 0.0
 
     func run() throws {
         let directory = data.directory
@@ -107,6 +109,11 @@ struct KeptPicturesCommand: ParsableCommand {
                 continue
             }
             let shares = Self.shares(of: image, first: areas.0, second: areas.1)
+            if (titleFrom..<max(titleFrom, titleTo)).contains(picture.capturedAt.timeIntervalSince1970),
+                let title = image.cropping(to: Self.titlePlace(in: image))
+            {
+                write(title, name: "title-\(index).png")
+            }
             print(
                 line,
                 way,
@@ -137,6 +144,11 @@ struct KeptPicturesCommand: ParsableCommand {
     private func write(_ image: CGImage, name: String) {
         let file = URL(fileURLWithPath: folder).appendingPathComponent(name)
         try? FrameReader.writePNG(image, to: file)
+    }
+
+    private static func titlePlace(in image: CGImage) -> CGRect {
+        let (width, height) = (Double(image.width), Double(image.height))
+        return CGRect(x: 0, y: height * 0.05, width: width * 0.92, height: height * 0.08).integral
     }
 
     private static func area(_ text: String) -> CGRect {
