@@ -14,7 +14,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 ZIP, CASES = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2:]
 WORK, KEPT = pathlib.Path("/private/tmp/recallcrash"), pathlib.Path(os.environ["RUNNER_TEMP"]) / "kept"
 APP = WORK / "app/build/Recall.app/Contents/MacOS"
-COMMIT = "0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d"
+COMMIT = os.environ.get("APP_COMMIT", "0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d")
+READER = pathlib.Path(os.environ.get("KEPT_READER", "/nowhere"))
 LONGEST_HOLE, PORT = 3.0, 41773
 os.environ["RECALL_CLOUD_JOB"] = "1"
 children, checks = [], []
@@ -140,6 +141,44 @@ class Recall:
             say(" ", said)
             time.sleep(3)
 
+    def save_every_window(self):
+        self.quit()
+        file = self.data / "control.json"
+        state = json.loads(file.read_text())
+        state["visualTrial"] = {**(state.get("visualTrial") or {}), "saveEveryWindow": True}
+        for target, content in ((self.data / "record-choice.json", {"choice": "everyWindow"}), (file, state)):
+            part = target.with_suffix(".part")
+            part.write_text(json.dumps(content))
+            part.chmod(0o600)
+            part.replace(target)
+        self.process = spawn(self.log, APP / "RecallApp", env=self.env)
+        time.sleep(10)
+
+    def saves_every_window(self):
+        try:
+            state = json.loads((self.data / "control.json").read_text())
+            choice = json.loads((self.data / "record-choice.json").read_text())
+            return state["visualTrial"]["saveEveryWindow"] is True and choice["choice"] == "everyWindow"
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
+    def kept(self, since, until):
+        folder = KEPT / "local"
+        folder.mkdir(exist_ok=True)
+        code, text = run(READER, "debug", "kept-pictures", since, until, folder, env=self.env, limit=300)
+        found, files, ordinary = {}, {}, None
+        for line in text.splitlines():
+            words = line.split(" ", 3)
+            if words[0] == "KEPT":
+                found.setdefault(int(words[1]), []).append(float(words[2]))
+            elif words[0] == "FILE":
+                files.setdefault(int(words[1]), []).append((float(words[2]), pathlib.Path(words[3])))
+            elif words[0] == "ORDINARY":
+                ordinary = int(words[1])
+        if code != 0 or ordinary is None:
+            say("  reader:", code, text[-400:])
+        return found, files, ordinary
+
     def state(self):
         try:
             return json.loads((self.data / "app-status.json").read_text())
@@ -231,6 +270,62 @@ def judge(recall, title, display, own, since, until, longest=LONGEST_HOLE):
     check(f"{title}: the page changes from picture to picture", len(bars) >= 3, f"{len(bars)} different")
 
 
+def judge_kept(title, own, times, files, since, until):
+    other = "magenta" if own == "red" else "red"
+    if not check(f"{title}: display has pictures kept only on this Mac", times, f"{len(times)} in {until - since:.0f} s"):
+        return
+    edges = [since, *sorted(times), until]
+    holes = [after - before for before, after in zip(edges, edges[1:])]
+    long_ones = [f"{hole:.1f} s at {before - since:.0f} s" for before, hole in zip(edges, holes) if hole > LONGEST_HOLE]
+    check(f"{title}: no hole over {LONGEST_HOLE:.0f} s", not long_ones, f"longest {max(holes):.1f} s, {len(long_ones)} too long {long_ones[:6]}")
+    wrong, bars = [], set()
+    for at, file in files:
+        words = run(WORK / "page", "look", file)[1].split()
+        if len(words) != 9:
+            wrong.append(f"{at - since:.0f} s {' '.join(words)}")
+            continue
+        shares = {words[3]: float(words[4]), words[5]: float(words[6])}
+        bars.add(round(float(words[8])))
+        if shares[own] < 15 or shares[other] > 1:
+            wrong.append(f"{at - since:.0f} s {shares}")
+    check(f"{title}: every looked at picture shows its own page", files and not wrong, f"{len(files) - len(wrong)} of {len(files)} {wrong[:5]}")
+    check(f"{title}: the page changes from picture to picture", len(bars) >= 3, f"{len(bars)} different")
+
+
+def every_window(name):
+    main = main_display()
+    second, number = add_display(1600, 1000, 5000, 0)
+    if not check(f"{name}: a second display starts", number):
+        return
+    recall = Recall(name)
+    recall.save_every_window()
+    pages = [show_page("second", number), show_page("first", main)]
+    check(f"{name}: video starts", recall.wait_until_filming(), recall.video())
+    time.sleep(8)
+    since = time.time()
+    check(f"{name}: the choice is on at the start", recall.saves_every_window())
+    time.sleep(75)
+    pages[0].send_signal(signal.SIGUSR1)
+    say("  HALFWAY", recall.video())
+    time.sleep(75)
+    until = time.time()
+    check(f"{name}: the choice is still on at the end", recall.saves_every_window())
+    still = set(displays()) == {main, number}
+    recall.quit()
+    for child in pages:
+        end(child)
+    found, files, ordinary = recall.kept(since, until)
+    check(f"{name}: no picture without the mark", ordinary == 0, f"{ordinary} ordinary pictures")
+    judge_kept(f"{name}, main display", "red", found.get(main, []), files.get(main, []), since, until)
+    judge_kept(f"{name}, second display", "magenta", found.get(number, []), files.get(number, []), since, until)
+    if check(f"{name}: the saved history opens", recall.serve()):
+        listed = json.loads(recall.ask("/v1/frames", since=stamp(since - 1), until=stamp(until + 1), limit=1000))["frames"]
+        check(f"{name}: the local server lists none of them", not listed, f"{len(listed)} listed")
+        end(recall.server)
+    check(f"{name}: both displays were there until the end", still)
+    end(second)
+
+
 def main_display():
     return next(number for number, place in displays().items() if place == "main")
 
@@ -307,6 +402,7 @@ CASE = {
     "start": lambda: two_displays("start", 1600, 1000, 5000, 0, "window", 150),
     "change": lambda: coming_and_going("change"),
     "place": lambda: two_displays("place", 1280, 720, -5000, -300, "window", 80),
+    "every": lambda: every_window("every"),
     "full": lambda: two_displays("full", 1600, 1000, 5000, 0, "full", 80),
 }
 

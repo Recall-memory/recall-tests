@@ -19,7 +19,7 @@ final class Page: NSView {
         color.setFill()
         bounds.fill()
         NSColor.white.setFill()
-        let height = bounds.height * CGFloat(step % 40) / 80
+        let height = bounds.height * CGFloat(step % 37) / 74
         NSRect(x: bounds.width * 0.3, y: 0, width: bounds.width * 0.4, height: height).fill()
     }
 }
