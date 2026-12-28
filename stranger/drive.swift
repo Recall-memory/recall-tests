@@ -415,7 +415,7 @@ func pressRecall(_ label: String) -> Bool {
     return true
 }
 func restart() {
-    event("note", "A script quit Recall and opened it again")
+    event("note", "A script quit Recall and opened it again"); say("ON PURPOSE \(Int(Date().timeIntervalSince1970)): quit and open")
     if let p = recallPid() { NSRunningApplication(processIdentifier: p)?.terminate(); wait(15) { recallPid() == nil } }
     tool("/usr/bin/open", [installed]); _ = patient("Recall opens again", 30, { welcome() != nil })
 }
@@ -852,10 +852,199 @@ func stepShow() {
     showAll("later", two, from: 4, quiet: 200, limit: 60)
     tool("/usr/bin/pkill", ["-f", "http.server 8123"]); running(chrome)?.terminate(); spin(2)
 }
+func seen() -> [String] {
+    guard let pid = recallPid() else { return [] }
+    return collect(windows(pid)) { ["AXStaticText", "AXButton", "AXHeading"].contains(role($0)) && !words($0).isEmpty }.compactMap { words($0).first }
+}
+func sees(_ name: String) {
+    let all = seen()
+    say("SEES \(name): \(all.joined(separator: " | "))")
+    event("note", "\(name): \(all.isEmpty ? "no window of Recall" : all.prefix(4).map { String($0.prefix(50)) }.joined(separator: " | "))")
+    survey(name); picture(name.replacingOccurrences(of: " ", with: "-"))
+}
+func has(_ text: String) -> Bool { seen().contains { $0.replacingOccurrences(of: "’", with: "'").contains(text) } }
+func check(_ ok: Bool, _ good: String, _ bad: String) { event(ok ? "good" : "miss", ok ? good : bad) }
+func appState() -> [String: Any] {
+    let file = NSHomeDirectory() + "/Library/Application Support/Recall/app-status.json"
+    guard let d = try? Data(contentsOf: URL(fileURLWithPath: file)) else { return [:] }
+    return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] ?? [:]
+}
+func keepStatus(_ name: String) {
+    let file = "\(folder)/status-\(name.replacingOccurrences(of: " ", with: "-")).txt"
+    tool("/bin/bash", ["-c", "'\(installed)/Contents/MacOS/recall' status > '\(file)' 2>&1"])
+    let text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""
+    say("RECALL STATUS \(name): \(text.replacingOccurrences(of: "\n", with: " / "))")
+}
+func menuNow(_ name: String) -> [String] {
+    openMenu(); let all = rows().compactMap { words($0).first }
+    say("MENU \(name): \(all.joined(separator: " | "))"); event("menu", "\(name): \(all.prefix(4).joined(separator: " | "))")
+    picture("menu-\(name.replacingOccurrences(of: " ", with: "-"))"); key(53); spin(0.8)
+    return all
+}
+func noteOnScreen(_ name: String, _ text: String) -> Date {
+    let file = NSHomeDirectory() + "/Documents/\(name).txt"
+    try? (text + "\n").write(toFile: file, atomically: true, encoding: .utf8)
+    tool("/usr/bin/open", ["-a", "TextEdit", file])
+    wait(12) { running("com.apple.TextEdit").map { windows($0.processIdentifier).contains { words($0).contains { $0.hasPrefix(name) } } } ?? false }
+    return Date()
+}
+func rowWith(_ part: String) -> Bool { recallHas { e in identifier(e).hasPrefix("recall.search.row.") && words(e).contains { $0.lowercased().contains(part) } } != nil }
+func openSearch() -> Bool {
+    key(3, .maskAlternate); if wait(5, panelOpen) { return true }
+    event("note", "Option-F opened nothing"); picture("option-f-nothing"); openMenu(); pick("Search Recall"); return wait(6, panelOpen)
+}
+func closeSearch() { for _ in 0..<4 where panelOpen() { key(53); spin(0.7) } }
+func findAfter(_ name: String, _ query: String, _ part: String, _ since: Date) {
+    guard openSearch() else { event("miss", "\(name): search can't be opened"); return }
+    key(0, .maskCommand); type(query, 0.07)
+    let typed = Date(); spin(2)
+    if !rowWith(part) { sees("\(name) search first answer") }
+    if wait(40, { rowWith(part) }) {
+        event("good", "\(name): found \(String(format: "%.0f", Date().timeIntervalSince(typed))) s after typing, \(String(format: "%.0f", Date().timeIntervalSince(since))) s after it was on screen")
+    } else {
+        key(0, .maskCommand); type(query, 0.07); let again = wait(30) { rowWith(part) }
+        event("miss", "\(name): not found within 40 s, after typing it again \(again ? "it is" : "it isn't")"); sees("\(name) search last answer")
+    }
+    picture("\(name.replacingOccurrences(of: " ", with: "-"))-search"); closeSearch()
+}
+func begin(_ name: String) {
+    event("step", name); openFromApplications("first-open"); _ = answerDownloadQuestion("first-open-question")
+    if !wait(40, { welcome() != nil }) { event("miss", "The welcome window didn't come"); sees("no welcome") }
+    let front = NSWorkspace.shared.frontmostApplication?.bundleURL?.path == installed
+    event(front ? "good" : "note", "Welcome window, Recall in front \(front)")
+}
+func question(_ yes: Bool, _ limit: Double) -> Bool {
+    guard wait(limit, { shown(asking) != nil }), let q = shown(asking) else { return false }
+    spin(2); let all = collect(windows(q.pid)) { !words($0).isEmpty }.compactMap { words($0).first }
+    say("ASKS \(all.joined(separator: " | "))"); event("question", all.filter { $0.count > 12 }.prefix(1).joined()); picture("asks-\(Int(Date().timeIntervalSince1970))")
+    let choices = buttons(q.pid) { _ in true }
+    let hit = choices.first { e in words(e).contains { w in yes ? w.hasPrefix("Allow") || w == "OK" : w.hasPrefix("Don") || w == "Deny" || w == "Open System Settings" || w == "Not Now" } }
+    guard let hit else { event("note", "No fitting button: \(choices.compactMap { words($0).first }.joined(separator: ", "))"); return false }
+    event("answered", words(hit).first ?? "?"); press(hit); wait(4) { shown(asking) == nil }; spin(1); return true
+}
+func startNow() { check(pressRecall("Start recording"), "Pressed Start recording", "No Start recording button") }
+func quitAndOpen() { restart(); show(welcome()); spin(2) }
+func allowAll() {
+    allowByScript("kTCCServiceAccessibility"); allowByScript("kTCCServiceScreenCapture"); allowByScript("kTCCServiceMicrophone"); quitAndOpen()
+}
+func wayEager() {
+    begin("Start recording at once, nothing allowed"); startNow(); spin(3)
+    while question(true, 4) {}
+    sees("eager after start"); check(has("can't record yet") || has("Access needed"), "It says that access is missing", "It doesn't say that access is missing")
+    _ = menuNow("eager after start"); keepStatus("eager after start")
+    if pressRecall("Review Permissions") { spin(3); sees("eager review"); check(has("Accessibility"), "Review Permissions shows them", "Review Permissions shows no permissions") } else { event("miss", "No Review Permissions button") }
+    allowByScript("kTCCServiceAccessibility"); let given = Date()
+    let going = wait(60) { appState()["state"] as? String == "recording" }
+    check(going, "Recording \(Int(Date().timeIntervalSince(given))) s after Accessibility, without opening Recall again", "Not recording 60 s after Accessibility, state \(appState()["state"] ?? "none")")
+    sees("eager with access"); _ = menuNow("eager with access"); keepStatus("eager with access")
+    let t = noteOnScreen("Garden", "The purple harbor lantern is number 4417."); spin(10); findAfter("eager", "purple harbor", "harbor", t)
+}
+func wayNo() {
+    begin("Say no first"); allowByScript("kTCCServiceAccessibility"); show(welcome())
+    if pressRecall("Screen & System Audio Recording: Allow"), wait(25, { settingsPane() != nil }) {
+        spin(4); closeSettings(); check(wait(6) { helper() == nil }, "The drag panel went with System Settings", "The drag panel stays without System Settings"); show(welcome()); sees("no after closing settings")
+    } else { event("miss", "Screen recording opened no System Settings") }
+    if pressRecall("Microphone: ") { if !question(false, 12) { event("note", "macOS didn't ask about the microphone") } }
+    spin(2); sees("no after the microphone")
+    if pressRecall("Microphone: ") {
+        let opened = wait(10) { settingsPane() != nil }; spin(2); survey("microphone again"); picture("no-microphone-again")
+        check(opened, "Pressing it again opens System Settings", "Pressing it again opens nothing"); closeSettings(); show(welcome())
+    } else { event("miss", "No microphone button after a no") }
+    startNow(); while question(true, 6) {}
+    spin(3); sees("no after start"); check(has("Access needed"), "It names the missing access", "It doesn't name the missing access")
+    let menu = menuNow("no after start"); keepStatus("no after start")
+    say("NAMED IN THE MENU \(menu.contains { $0.localizedCaseInsensitiveContains("microphone") || $0.localizedCaseInsensitiveContains("permission") || $0.localizedCaseInsensitiveContains("screen recording") })")
+    let t = noteOnScreen("Garden", "The purple harbor lantern is number 4417."); spin(10); findAfter("no", "purple harbor", "harbor", t)
+}
+func wayLater() {
+    begin("Screen recording allowed, Recall not opened again"); allowByScript("kTCCServiceAccessibility"); show(welcome())
+    if pressRecall("Microphone: ") { _ = question(true, 12) }
+    allowByScript("kTCCServiceScreenCapture"); show(welcome()); spin(4); sees("later before start")
+    startNow(); while question(true, 8) {}
+    spin(20); sees("later after start"); _ = menuNow("later after start"); keepStatus("later after start")
+    let t = noteOnScreen("Garden", "The purple harbor lantern is number 4417."); spin(20); findAfter("later", "purple harbor", "harbor", t); keepStatus("later at the end")
+}
+func wayClose() {
+    begin("Close the welcome window")
+    if let w = welcome(), let x = element(w, "AXCloseButton") { press(x) }
+    check(wait(4) { welcome() == nil }, "The window is closed", "The window doesn't close"); spin(2); picture("closed")
+    let menu = menuNow("closed"); check(menu.contains { $0.hasPrefix("Finish Setup") }, "The menu offers Finish Setup", "The menu has no Finish Setup")
+    key(3, .maskAlternate); let search = wait(5, panelOpen); spin(2); sees("closed option-f"); event("note", "Option-F after closing opens search \(search)"); closeSearch()
+    openMenu(); pick("Finish Setup"); check(wait(6) { welcome() != nil }, "Finish Setup brings the window back", "Finish Setup brings no window"); spin(1); sees("finish setup")
+    if let w = welcome(), let x = element(w, "AXCloseButton") { press(x) }; wait(4) { welcome() == nil }
+    tool("/usr/bin/open", [installed]); let back = wait(6) { !seen().isEmpty }; spin(1); sees("opened again after closing"); check(back, "Opening Recall again shows a window", "Opening Recall again shows nothing")
+    if welcome() == nil || recallButton("Start recording") == nil { openMenu(); pick("Finish Setup"); wait(6) { recallButton("Start recording") != nil } }
+    allowByScript("kTCCServiceAccessibility"); show(welcome()); startNow(); while question(true, 6) {}
+    let t = noteOnScreen("Garden", "The purple harbor lantern is number 4417."); spin(10); findAfter("close", "purple harbor", "harbor", t)
+}
+func copies() -> Int { NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier == "io.github.harsha0912.recall" && !$0.isTerminated }.count }
+func wayTwice() {
+    event("step", "Open Recall twice"); start("/usr/bin/open", [installed]); spin(0.4); start("/usr/bin/open", [installed]); spin(1); start("/usr/bin/open", [installed])
+    check(wait(40) { welcome() != nil }, "The welcome window came", "The welcome window didn't come"); spin(4)
+    check(copies() == 1, "One Recall runs", "\(copies()) copies of Recall run"); sees("twice")
+    allowByScript("kTCCServiceAccessibility"); show(welcome()); startNow(); while question(true, 6) {}
+    spin(3); _ = pressRecall("Done"); spin(2)
+    tool("/usr/bin/open", [installed]); let back = wait(6) { !seen().isEmpty }; spin(1); sees("opened while recording"); check(back, "Opening it while it records shows a window", "Opening it while it records shows nothing")
+    closeSearch(); for _ in 0..<2 where !seen().isEmpty { key(13, .maskCommand); spin(0.8) }
+    let other = NSHomeDirectory() + "/Downloads/Recall.app"; tool("/usr/bin/ditto", [installed, other])
+    start("/usr/bin/open", ["-n", other]); spin(12); event("note", "With a second copy from Downloads, \(copies()) run"); survey("second copy"); picture("second-copy")
+    for a in NSWorkspace.shared.runningApplications where a.bundleIdentifier == "io.github.harsha0912.recall" && a.bundleURL?.path != installed {
+        say("SECOND COPY \(collect(windows(a.processIdentifier)) { !words($0).isEmpty }.compactMap { words($0).first }.joined(separator: " | "))"); a.terminate()
+    }
+    if let q = shown(asking) { say("SECOND COPY ASKS \(collect(windows(q.pid)) { !words($0).isEmpty }.compactMap { words($0).first }.joined(separator: " | "))") }
+    spin(5); sees("after the second copy"); check(recallPid() != nil, "The first Recall still runs", "The first Recall is gone")
+    try? FileManager.default.removeItem(atPath: other)
+    let t = noteOnScreen("Garden", "The purple harbor lantern is number 4417."); spin(10); findAfter("twice", "purple harbor", "harbor", t)
+}
+func wayQuick() {
+    begin("Search right away"); allowAll(); startNow(); while question(true, 10) {}
+    spin(2); sees("quick after start"); _ = pressRecall("Done"); spin(1)
+    let t = noteOnScreen("Garden", "The purple harbor lantern is number 4417."); findAfter("quick", "purple harbor", "harbor", t)
+    spin(20)
+    for (name, query) in [("a typo", "purpel harbor"), ("parts of words", "purp lant"), ("a question", "what number is the lantern"), ("the number", "4417")] {
+        guard openSearch() else { event("miss", "Search can't be opened"); break }
+        key(0, .maskCommand); type(query, 0.07); let ok = wait(8) { rowWith("4417") || rowWith("harbor") }
+        event("note", "Search with \(name): \(ok ? "found" : "not found")"); if !ok { sees("quick \(name)") }; closeSearch(); spin(1)
+    }
+    keepStatus("quick at the end")
+}
+func sound(_ name: String) -> String {
+    let file = "\(folder)/sound-\(name).txt"; tool("/bin/bash", ["-c", "/usr/sbin/system_profiler SPAudioDataType > '\(file)' 2>&1"])
+    let text = (try? String(contentsOfFile: file, encoding: .utf8)) ?? ""; say("SOUND \(name): \(text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " / "))"); return text
+}
+func wayMic() {
+    let none = !sound("before").contains("Input Channels"); event("note", "This Mac has \(none ? "no" : "a") sound input")
+    begin("A Mac without a microphone"); allowAll(); let first = recallPid(); startNow(); while question(true, 10) {}
+    spin(8); sees("mic after start"); _ = pressRecall("Done"); _ = menuNow("mic after start"); keepStatus("mic after start")
+    let t = noteOnScreen("Garden", "The purple harbor lantern is number 4417."); spin(10); findAfter("mic", "purple harbor", "harbor", t)
+    let script = "set -e; cd '\(folder)'; curl -fsS -m 45 --retry 1 -o in.pkg https://existential.audio/downloads/BlackHole2ch-0.7.1.pkg; echo '57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf  in.pkg' | shasum -a 256 -c; sudo -n installer -pkg in.pkg -target /; rm in.pkg; sudo -n killall coreaudiod"
+    let added = tool("/bin/bash", ["-c", script]); spin(12); let there = sound("added").contains("BlackHole")
+    event("note", "A sound input was added: \(there), exit \(added)"); _ = menuNow("mic added"); keepStatus("mic added")
+    if there {
+        check(recallPid() == first && first != nil, "Recall still runs after a sound input came", "Recall ended when a sound input came")
+        let t = noteOnScreen("Kitchen", "The silver kettle bridge is number 5528."); spin(10); findAfter("mic added", "silver kettle", "kettle", t)
+        tool("/bin/bash", ["-c", "sudo -n rm -rf /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver; sudo -n killall coreaudiod"]); spin(12); event("note", "The sound input is gone again: \(!sound("removed").contains("BlackHole"))")
+        check(recallPid() == first && first != nil, "Recall still runs after the sound input went", "Recall ended when the sound input went"); _ = menuNow("mic removed"); keepStatus("mic removed")
+        let u = noteOnScreen("Office", "The amber window ladder is number 6639."); spin(10); findAfter("mic removed", "amber window", "ladder", u)
+    }
+}
+func wayReady() {
+    begin("Set up for an AI app"); allowAll(); let pressed = Date(); startNow(); while question(true, 10) {}
+    say("STARTED AT \(pressed.timeIntervalSince1970)"); spin(2); sees("ready"); _ = pressRecall("Done")
+}
+func wayPicker() {
+    begin("Say no to the private window picker"); allowAll(); startNow()
+    if !question(false, 15) { event("note", "macOS didn't ask about the window picker, this way isn't tested") }
+    spin(3); closeSettings(); spin(15); sees("picker after no"); _ = menuNow("picker after no"); keepStatus("picker after no")
+    let t = noteOnScreen("Garden", "The purple harbor lantern is number 4417."); spin(15); findAfter("picker", "purple harbor", "harbor", t)
+    if let q = shown(asking) { event("note", "macOS asks again"); say("ASKS AGAIN \(collect(windows(q.pid)) { !words($0).isEmpty }.compactMap { words($0).first }.joined(separator: " | "))"); picture("picker-asks-again") }
+    _ = menuNow("picker at the end"); keepStatus("picker at the end")
+}
 glide(CGPoint(x: 660, y: 540), 0.3); spin(1)
 let plans: [String: [() -> Void]] = [
     "probe": [stepProbe], "first": [stepAccessibility, stepFirstPanel], "panel": [stepAccessibility, stepPanel], "return": [stepAccessibility, stepReturn, stepPlus], "web": [stepWeb], "install": [stepInstall], "open": [stepOpen, stepWelcome, stepPaused],
     "allow": [stepAccessibility, stepScreen, stepMicrophone, stepRest], "start": [stepStart], "show": [stepShow],
+    "way-eager": [wayEager], "way-no": [wayNo], "way-later": [wayLater], "way-close": [wayClose], "way-twice": [wayTwice], "way-quick": [wayQuick], "way-picker": [wayPicker], "way-mic": [wayMic], "way-ready": [wayReady],
     "find": [stepNote, stepSearch, stepMenu], "again": [stepAgain],
 ]
 guard let plan = plans[mode] else { print("no such mode"); exit(2) }

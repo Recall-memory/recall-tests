@@ -1,0 +1,49 @@
+name: A newcomer's first minutes
+
+on:
+  push:
+    branches: [test/first-ways]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: first-ways
+  cancel-in-progress: false
+
+jobs:
+  ways:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        mac: [macos-26, macos-15]
+        ways: ["picker eager no later", "ai", "quick mic close twice"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: stranger
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-built
+          run-id: 52226381833
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/app
+      - name: The ways
+        timeout-minutes: 25
+        env:
+          WAYS: ${{ matrix.ways }}
+          MINUTES: 20
+        run: bash stranger/first.sh ways "$RUNNER_TEMP/app/Recall.zip" "$(echo $WAYS | wc -w | tr -d ' ')" "$RUNNER_TEMP/walk"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: ways-${{ matrix.mac }}-${{ matrix.ways == 'ai' && 'ai' || startsWith(matrix.ways, 'picker') && 'a' || 'b' }}
+          path: ${{ runner.temp }}/walk
+          if-no-files-found: warn
+          retention-days: 3
