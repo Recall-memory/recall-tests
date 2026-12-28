@@ -1,0 +1,77 @@
+name: Quick microphone changes
+
+on:
+  push:
+    branches: [test/quick-microphone-changes]
+
+concurrency:
+  group: quick-changes-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  tests:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Sound tests with the repair
+        run: |
+          set -o pipefail
+          swift test --no-parallel --filter RecallAudioTests 2>&1 | tee "$RUNNER_TEMP/with.txt" | tail -60
+      - name: The restart tests without it have to fail
+        if: always()
+        run: |
+          git show 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d:Sources/RecallAudio/StreamRecorder.swift > Sources/RecallAudio/StreamRecorder.swift
+          code=0
+          swift test --no-parallel --filter MicRestartWaitTests > "$RUNNER_TEMP/without.txt" 2>&1 || code=$?
+          grep -E "recorded an issue|passed after|failed after|error:" "$RUNNER_TEMP/without.txt" | tail -40 || true
+          [ "$code" != 0 ] && grep -q "twoMoreChangesRightAfterADeviceChangeRestartAfterTheShortWait.*recorded an issue" "$RUNNER_TEMP/without.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: quick-changes-tests
+          path: |
+            ${{ runner.temp }}/with.txt
+            ${{ runner.temp }}/without.txt
+          retention-days: 7
+
+  app:
+    runs-on: macos-26
+    timeout-minutes: 75
+    env:
+      APP_COMMIT: 3665d2b120cdd4a99c1050fc764a6fbe55b3f4b4
+      SOUND_CASES: same switch back double
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Build the repaired app
+        timeout-minutes: 40
+        run: |
+          set -o pipefail
+          RECALL_CLOUD_JOB=1 Tests/CrashRun/crash.sh build "$APP_COMMIT" /private/tmp/recallcrash 2>&1 | tee "$RUNNER_TEMP/build.txt"
+          mkdir -p zip
+          mv /private/tmp/recallcrash/Recall-test-only.zip zip/
+          rm -rf /private/tmp/recallcrash
+      - name: Change the microphone while it hears speech
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          caffeinate -d -i /usr/bin/python3 -B Tests/SoundChange/change.py zip/Recall-test-only.zip mic 5 2>&1 | tee "$RUNNER_TEMP/repaired.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: quick-changes-app
+          path: |
+            ${{ runner.temp }}/build.txt
+            ${{ runner.temp }}/repaired.txt
+            ${{ runner.temp }}/sound-change
+          retention-days: 7
