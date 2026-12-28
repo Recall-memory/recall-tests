@@ -151,6 +151,7 @@ class Recall:
             part.write_text(json.dumps(content))
             part.chmod(0o600)
             part.replace(target)
+        self.switched = time.time()
         self.process = spawn(self.log, APP / "RecallApp", env=self.env)
         time.sleep(10)
 
@@ -162,8 +163,8 @@ class Recall:
         except (OSError, ValueError, KeyError, TypeError):
             return False
 
-    def kept(self, since, until):
-        folder = KEPT / "local"
+    def kept(self, since, until, name="local"):
+        folder = KEPT / name
         folder.mkdir(exist_ok=True)
         code, text = run(READER, "debug", "kept-pictures", since, until, folder, env=self.env, limit=300)
         found, files, ordinary = {}, {}, None
@@ -270,14 +271,23 @@ def judge(recall, title, display, own, since, until, longest=LONGEST_HOLE):
     check(f"{title}: the page changes from picture to picture", len(bars) >= 3, f"{len(bars)} different")
 
 
-def judge_kept(title, own, times, files, since, until):
+def judge_marks(recall, name, until):
+    _, _, ordinary = recall.kept(recall.switched, until, f"{name}-from-the-switch")
+    check(f"{name}: no picture without the mark since the start with the choice on", ordinary == 0, f"{ordinary} ordinary pictures in {until - recall.switched:.0f} s")
+    if check(f"{name}: the saved history opens", recall.serve()):
+        listed = json.loads(recall.ask("/v1/frames", since=stamp(recall.switched), until=stamp(until + 1), limit=1000))["frames"]
+        check(f"{name}: the local server lists none of them", not listed, f"{len(listed)} listed")
+        end(recall.server)
+
+
+def judge_kept(title, own, times, files, since, until, longest=LONGEST_HOLE):
     other = "magenta" if own == "red" else "red"
     if not check(f"{title}: display has pictures kept only on this Mac", times, f"{len(times)} in {until - since:.0f} s"):
         return
     edges = [since, *sorted(times), until]
     holes = [after - before for before, after in zip(edges, edges[1:])]
-    long_ones = [f"{hole:.1f} s at {before - since:.0f} s" for before, hole in zip(edges, holes) if hole > LONGEST_HOLE]
-    check(f"{title}: no hole over {LONGEST_HOLE:.0f} s", not long_ones, f"longest {max(holes):.1f} s, {len(long_ones)} too long {long_ones[:6]}")
+    long_ones = [f"{hole:.2f} s at {before - since:.0f} s" for before, hole in zip(edges, holes) if hole > longest]
+    check(f"{title}: no hole over {longest:.0f} s", not long_ones, f"longest {max(holes):.2f} s, {len(long_ones)} too long {long_ones[:6]}")
     wrong, bars = [], set()
     for at, file in files:
         words = run(WORK / "page", "look", file)[1].split()
@@ -318,12 +328,52 @@ def every_window(name):
     check(f"{name}: no picture without the mark", ordinary == 0, f"{ordinary} ordinary pictures")
     judge_kept(f"{name}, main display", "red", found.get(main, []), files.get(main, []), since, until)
     judge_kept(f"{name}, second display", "magenta", found.get(number, []), files.get(number, []), since, until)
-    if check(f"{name}: the saved history opens", recall.serve()):
-        listed = json.loads(recall.ask("/v1/frames", since=stamp(since - 1), until=stamp(until + 1), limit=1000))["frames"]
-        check(f"{name}: the local server lists none of them", not listed, f"{len(listed)} listed")
-        end(recall.server)
+    judge_marks(recall, name, until)
     check(f"{name}: both displays were there until the end", still)
     end(second)
+
+
+def every_change(name):
+    main = main_display()
+    recall = Recall(name)
+    recall.save_every_window()
+    first = show_page("first", main)
+    check(f"{name}: video starts", recall.wait_until_filming(), recall.video())
+    check(f"{name}: the choice is on at the start", recall.saves_every_window())
+    time.sleep(8)
+    began, turns = time.time(), []
+    time.sleep(25)
+    for turn in (1, 2):
+        asked = time.time()
+        second, number = add_display(1440, 900, 5000, 0)
+        if not check(f"{name}: a second display starts, turn {turn}", number):
+            break
+        page = show_page("second", number)
+        time.sleep(60)
+        left = time.time()
+        say(f"  TURN {turn}", recall.video())
+        end(second)
+        time.sleep(3)
+        end(page)
+        turns.append((turn, number, asked, left))
+        time.sleep(30)
+    until = time.time()
+    check(f"{name}: the choice is still on at the end", recall.saves_every_window())
+    recall.quit()
+    end(first)
+    found, files, ordinary = recall.kept(began, until, name)
+    check(f"{name}: no picture without the mark", ordinary == 0, f"{ordinary} ordinary pictures")
+    times = sorted(found.get(main, []))
+    judge_kept(f"{name}, main display all the time", "red", times, files.get(main, []), began, until, longest=15)
+    for turn, number, asked, left in turns:
+        for word, moment in (("added", asked), ("removed", left)):
+            near = [(before, after) for before, after in zip(times, times[1:]) if after > moment - 1 and before < moment + 20]
+            say(f"  TURN {turn} {word}, main display without a picture for over 2 s:", [f"{after - before:.1f} s at {before - moment:.1f} s" for before, after in near if after - before > 2])
+        shown = sorted(at for at in found.get(number, []) if asked <= at <= left)
+        say(f"  TURN {turn} display {number}, first picture", f"{shown[0] - asked:.1f} s after it was asked for" if shown else "never")
+        since = asked + 25
+        judge_kept(f"{name}, second display turn {turn}", "magenta", [at for at in shown if at >= since], [one for one in files.get(number, []) if since <= one[0] <= left], since, left)
+    judge_marks(recall, name, until)
 
 
 def main_display():
@@ -408,6 +458,7 @@ CASE = {
     "change": lambda: coming_and_going("change"),
     "place": lambda: two_displays("place", 1280, 720, -5000, -300, "window", 80),
     "every": lambda: every_window("every"),
+    "every-change": lambda: every_change("every-change"),
     "full": lambda: two_displays("full", 1600, 1000, 5000, 0, "full", 80),
 }
 

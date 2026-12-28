@@ -2,7 +2,7 @@ name: Both displays, every window
 
 on:
   push:
-    branches: [test/both-displays-every]
+    branches: [test/both-displays-every-27]
 
 concurrency:
   group: both-displays-${{ github.ref }}
@@ -14,8 +14,8 @@ permissions:
 
 jobs:
   both-displays-every:
-    runs-on: macos-26
-    timeout-minutes: 55
+    runs-on: xcode-27
+    timeout-minutes: 65
     env:
       APP_COMMIT: cea044fd280720a3278322b077aced658f5b3e98
     steps:
@@ -46,12 +46,12 @@ jobs:
           once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, KeptPicturesCommand.self]")
           P
           swift build --product recall
-      - name: Two displays from the start, every window saved
-        timeout-minutes: 15
+      - name: Two displays from the start, then coming and going, every window saved
+        timeout-minutes: 22
         run: |
           set -o pipefail
           export KEPT_READER="$RUNNER_TEMP/src/.build/debug/recall"
-          caffeinate -d -i /usr/bin/python3 -B Tests/BothDisplays/run.py zip/Recall-test-only.zip every 2>&1 | tee "$RUNNER_TEMP/every.txt"
+          caffeinate -d -i /usr/bin/python3 -B Tests/BothDisplays/run.py zip/Recall-test-only.zip every every-change 2>&1 | tee "$RUNNER_TEMP/every.txt"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
