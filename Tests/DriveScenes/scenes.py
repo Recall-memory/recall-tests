@@ -17,12 +17,13 @@ HERE = pathlib.Path(__file__).resolve().parent
 ZIP, SCENES = pathlib.Path(sys.argv[1]).resolve(), [part.split(":") for part in sys.argv[2:]]
 WORK = pathlib.Path("/private/tmp/recallcrash")
 APP = WORK / "app/build/Recall.app/Contents/MacOS"
-READER, COMMIT = pathlib.Path(os.environ["SAVED_READER"]), os.environ["APP_COMMIT"]
+READER, COMMIT = APP / "recall", (HERE / "app.txt").read_text().split()[0]
 HANDS, TOOL, SHARE, DRIVE = WORK / "hands", WORK / "tool", WORK / "share", WORK / "drive"
 LEAVE_OUT, EVERY = "Leave private windows out", "Record private windows too"
 OUT = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sealed"
 LATE, LONGEST, LAST_START, STARTED = 2.0, 1500, 5700, time.time()
 LEAST_WAIT = 60
+LEAST_COLOR, HIDDEN_WORD = 0.1, "wisteria"
 WORDS = ["marmalade", "trombone", "saffron", "pelican", "umbrella", "walnut", "bicycle", "cinnamon", "lighthouse", "accordion", "blueberry", "telescope", "porcelain", "dandelion", "xylophone"]
 is_locked, lines, results = False, [], []
 
@@ -129,6 +130,7 @@ def prepare():
     subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-O", str(HERE / "hands.swift"), "-o", str(HANDS)], check=True, timeout=300)
     subprocess.run(["/usr/bin/xcrun", "clang", "-O1", "-Wall", "-Werror", "-o", str(TOOL), str(HERE / "main.c")], check=True, timeout=300)
     bundle(WORK, "Clock")
+    bundle(WORK, "Secret")
     bundle(SHARE, "Drive")
     bundle(SHARE, "Late")
     (SHARE / "unread").write_text("made-up words\n" * 400)
@@ -433,6 +435,20 @@ def by_kind(rows, marks):
     return found
 
 
+def hidden(rows, marks, word):
+    colors = [(row[1], float(row[2]), None if row[3] == "closed" else float(row[3])) for row in rows if row[0] == "COLOR"]
+    swapped = marks.get("swapped", 0)
+    seen = lambda kind, since, until: sum(one == kind and since < at <= until and share is not None and share > LEAST_COLOR for one, at, share in colors)
+    return {
+        "looked_at": len(colors), "closed": sum(share is None for _, _, share in colors),
+        "local_before_the_choice": seen("local", 0, swapped),
+        "local_late_after_the_choice": seen("local", swapped + LATE, float("inf")),
+        "ordinary": seen("ordinary", 0, float("inf")),
+        "largest_ordinary": max((share for kind, _, share in colors if kind == "ordinary" and share is not None), default=None),
+        "texts": sum(row[0] == "TEXT" and row[3] == "Secret" for row in rows), "word_found": word,
+    }
+
+
 class Scene:
     def __init__(self, kind, mode, number):
         self.kind, self.mode, self.name, self.marks, self.found = kind, mode, f"{number}-{kind}-{mode}", {}, {}
@@ -460,6 +476,9 @@ class Scene:
             self.stay, _ = start_late()
         if self.kind in ("swap", "stay") and not self.choose_every():
             return
+        if self.kind == "swap":
+            quietly("/usr/bin/open", "-g", WORK / "Secret.app")
+            check(f"{self.name}: the hidden window is open", hands("shows", "Secret") not in ("", "0"))
         quietly("/usr/bin/open", "-a", "Terminal")
         self.mark("ready")
         time.sleep(30 if self.kind in ("front", "shut", "late", "calm") else 70)
@@ -588,7 +607,7 @@ class Scene:
         self.saved_by_then = self.recall.saved(self.marks["began"], time.time() + 5)
         self.back()
         hands("nudge")
-        time.sleep(600)
+        time.sleep(180)
 
     def look_before(self, name):
         recall = self.recall
@@ -603,7 +622,7 @@ class Scene:
             "was_at_rest": was_at_rest,
             "at_rest": recall.control().get("paused") is True,
             "pictures": after - kept if None not in (kept, after) else 0,
-            "texts": sum(row[0] == "TEXT" and max(map(float, row[1:])) >= since for row in rows),
+            "texts": sum(row[0] == "TEXT" and max(map(float, row[1:3])) >= since for row in rows),
             "sounds": sum(row[0] == "SOUND" and float(row[2]) >= since for row in rows),
         }
         self.before[name]["plays"] = what_plays()
@@ -713,6 +732,14 @@ class Scene:
             self.mark("shown")
             self.found[word].update(after_it_came_to_the_front=recall.found_after(word, self.marks["shown"], 30), in_front_at_the_end=hands("front"))
         note("  WORDS", json.dumps(self.found))
+        if self.kind == "swap":
+            quietly("/usr/bin/open", "-a", WORK / "Secret.app")
+            time.sleep(12)
+            self.mark("hidden_in_front")
+            note("  IN FRONT", hands("front"), "windows", hands("shows", "Secret"))
+            quietly("/usr/bin/open", "-a", "Terminal")
+            time.sleep(15)
+            self.hidden_word = recall.finds(HIDDEN_WORD)
 
     do_stay = do_swap
 
@@ -860,7 +887,7 @@ class Scene:
         if recall and recall.process.poll() is None:
             note("  AT THE END", recall.video()[:160])
             recall.quit()
-        for name in ("Clock", "Terminal"):
+        for name in ("Clock", "Secret", "Terminal"):
             close(name)
         quietly("/usr/bin/pkill", "-KILL", "-f", WORK / "talk.sh")
         close("afplay")
@@ -870,7 +897,7 @@ class Scene:
         if mounted():
             quietly("sudo", "/sbin/umount", "-f", DRIVE, limit=30)
         if recall:
-            rows = recall.saved(self.marks["began"], time.time() + 5)
+            rows = recall.saved(self.marks["began"], time.time() + 5, *(["--colors"] if self.kind == "swap" else []))
             if check(f"{self.name}: what was saved can be read", rows is not None):
                 self.count(rows)
 
@@ -881,6 +908,7 @@ class Scene:
         texts = [(float(row[1]), float(row[2])) for row in rows if row[0] == "TEXT"]
         sounds = [(float(row[1]), float(row[2])) for row in rows if row[0] == "SOUND"]
         note("  SAVED", kinds, "texts", len(texts), "sounds", len(sounds))
+        owners = [(float(row[1]), float(row[2]), row[3]) for row in rows if row[0] == "TEXT"]
         for (start, name), (end, following) in zip(marks, marks[1:]):
             inside = lambda at: start < at <= end
             note("  FROM", name, "TO", following, json.dumps({
@@ -888,6 +916,7 @@ class Scene:
                 "pictures": sum(map(inside, pictures)),
                 "last_picture": max((round(at - start, 2) for at in pictures if inside(at)), default=None),
                 "texts": sum(inside(new) for new, _ in texts),
+                "text_from": sorted({owner for new, updated, owner in owners if inside(new) or inside(updated)}),
                 "texts_updated": sum(inside(updated) and not inside(new) for new, updated in texts),
                 "last_text": max((round(max(one) - start, 2) for one in texts if inside(max(one))), default=None),
                 "sounds": sum(inside(new) for new, _ in sounds),
@@ -939,6 +968,12 @@ class Scene:
         if self.kind in ("swap", "stay"):
             found["by_file"] = getattr(self, "by_file", None)
             found["by_kind"] = by_kind(rows, self.marks)
+        if self.kind == "swap":
+            one = found["hidden_window"] = hidden(rows, self.marks, getattr(self, "hidden_word", None))
+            shown = one["local_before_the_choice"] >= 3 and one["closed"] == 0 and one["word_found"] is not None
+            if not shown:
+                found["unclear"].append("hidden window")
+            check(f"{self.name}: nothing of the hidden window was saved after the choice", shown and not (one["local_late_after_the_choice"] or one["ordinary"] or one["texts"] or one["word_found"]), json.dumps(one))
         if self.saved_by_then is not None:
             since, until = self.marks["met"], self.marks["back"]
             found["from_the_hanging_time"] = {"before_the_drive_was_back": tally(self.saved_by_then, since, until), "at_the_end": tally(rows, since, until)}

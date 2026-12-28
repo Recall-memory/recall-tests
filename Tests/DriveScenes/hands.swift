@@ -90,14 +90,20 @@ final class Shown: NSObject, NSApplicationDelegate {
     var beat: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let places: [String: (CGFloat, NSColor)] = ["clock": (30, .black), "drive": (330, .blue), "late": (630, .green)]
+        let places: [String: (CGFloat, NSColor)] = ["clock": (30, .black), "drive": (330, .blue), "late": (630, .green), "secret": (930, .magenta)]
         let (x, color) = places[bundle.split(separator: ".").last.map(String.init) ?? ""] ?? (30, .black)
         let screen = NSScreen.main?.frame ?? .zero
         let window = NSWindow(contentRect: NSRect(x: screen.minX + x, y: screen.minY + 110, width: 240, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
-        window.title = "Patch"
+        let isSecret = bundle.hasSuffix("secret")
+        window.title = isSecret ? "Plan - Private Browsing" : "Patch"
         window.level = .floating
         window.isReleasedWhenClosed = false
         window.backgroundColor = color
+        if isSecret {
+            let words = NSTextField(labelWithString: "wisteria lanterns drift")
+            words.frame = NSRect(x: 10, y: 10, width: 220, height: 20)
+            window.contentView?.addSubview(words)
+        }
         window.orderFrontRegardless()
         kept = [window]
         guard bundle.hasSuffix("clock") else { return }
@@ -148,7 +154,7 @@ case "menu" where args.count == 4:
     }
 case "top" where args.count == 3:
     let all = openMenu(pid)
-    print("TOP \(all.map(\.0).prefix { !$0.hasPrefix("Search Recall") }.prefix(5).map { String($0.prefix(60)) })")
+    print("TOP \(all.count) lines \(all.map { String($0.0.prefix(120)) })")
     key(53, [])
 case "message" where args.count == 3:
     let windows = attribute(AXUIElementCreateApplication(pid), "AXWindows") as? [AXUIElement] ?? []

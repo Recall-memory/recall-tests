@@ -1,0 +1,24 @@
+{
+  "rehearsal": [
+    {"mac": "macos-26", "part": "a", "scenes": "swap:off swap:off"},
+    {"mac": "xcode-27", "part": "a", "scenes": "swap:off swap:off"}
+  ],
+  "january": [
+    {"mac": "macos-26", "part": "a", "scenes": "rest:on end:on leave:on"},
+    {"mac": "xcode-27", "part": "a", "scenes": "rest:on end:on leave:on"},
+    {"mac": "macos-26", "part": "b", "scenes": "swap:off swap:off away:on"},
+    {"mac": "xcode-27", "part": "b", "scenes": "swap:off swap:off away:on"},
+    {"mac": "macos-26", "part": "c", "scenes": "still:on"},
+    {"mac": "xcode-27", "part": "c", "scenes": "still:on"},
+    {"mac": "macos-26", "part": "d", "scenes": "late:on front:on"},
+    {"mac": "xcode-27", "part": "d", "scenes": "late:on front:on"},
+    {"mac": "macos-26", "part": "e", "scenes": "rest:off end:off"},
+    {"mac": "xcode-27", "part": "e", "scenes": "rest:off end:off"}
+  ],
+  "ordinary": [
+    {"mac": "macos-26", "part": "a", "scenes": "rest:off end:off leave:off"},
+    {"mac": "xcode-27", "part": "a", "scenes": "rest:off end:off leave:off"},
+    {"mac": "macos-26", "part": "b", "scenes": "still:off away:off"},
+    {"mac": "xcode-27", "part": "b", "scenes": "still:off away:off"}
+  ]
+}

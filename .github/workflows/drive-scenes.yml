@@ -13,17 +13,54 @@ permissions:
   actions: read
 
 jobs:
-  scenes:
+  build:
     if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 45
+    outputs:
+      scenes: ${{ steps.plan.outputs.scenes }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Read the plan
+        id: plan
+        run: |
+          read -r _ set < Tests/DriveScenes/app.txt
+          echo "scenes=$(jq -ec --arg set "$set" '.[$set]' Tests/DriveScenes/scenes.json)" >> "$GITHUB_OUTPUT"
+      - name: Build the app once
+        run: Tests/DriveScenes/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: drive-app
+          path: ${{ runner.temp }}/Recall-test-only.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  scenes:
+    needs: build
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 6
       matrix:
-        include:
-          - { mac: macos-26, part: s, scenes: "swap:off swap:off stay:off page:off" }
-          - { mac: xcode-27, part: s, scenes: "swap:off swap:off stay:off page:off" }
-    uses: ./.github/workflows/drive-scenes-job.yml
-    with:
-      mac: ${{ matrix.mac }}
-      part: ${{ matrix.part }}
-      scenes: ${{ matrix.scenes }}
+        include: ${{ fromJSON(needs.build.outputs.scenes) }}
+    name: ${{ matrix.mac }}, ${{ matrix.part }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: drive-app
+          path: zip
+      - name: Play the scenes
+        timeout-minutes: 80
+        run: caffeinate -d -i /usr/bin/python3 -B Tests/DriveScenes/scenes.py zip/Recall-test-only.zip ${{ matrix.scenes }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: drive-scenes-${{ matrix.mac }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/sealed
+          retention-days: 7
