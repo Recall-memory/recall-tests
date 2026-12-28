@@ -1,8 +1,8 @@
-name: Page address
+name: Page fields
 
 on:
   push:
-    branches: [test/address-read]
+    branches: [test/page-fields]
 
 permissions:
   contents: read
@@ -12,12 +12,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-26, macos-15]
+        mac: [macos-26, xcode-27]
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 25
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - run: CLOUD_JOB=1 caffeinate -di ./run.sh
+      - run: CLOUD_JOB=1 caffeinate -di ./fields.sh "$RUNNER_TEMP/sealed"
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: fields-${{ matrix.mac }}
+          path: ${{ runner.temp }}/sealed
+          retention-days: 3
