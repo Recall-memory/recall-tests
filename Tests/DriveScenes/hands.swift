@@ -104,7 +104,7 @@ final class Shown: NSObject, NSApplicationDelegate {
     var beat: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let places: [String: (CGFloat, NSColor)] = ["clock": (30, .black), "drive": (330, .blue), "child": (630, .yellow), "late": (630, .green)]
+        let places: [String: (CGFloat, NSColor)] = ["clock": (30, .black), "drive": (330, .blue), "late": (630, .green)]
         let (x, color) = places[bundle.split(separator: ".").last.map(String.init) ?? ""] ?? (30, .black)
         let screen = NSScreen.main?.frame ?? .zero
         let window = NSWindow(contentRect: NSRect(x: screen.minX + x, y: screen.minY + 110, width: 240, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
@@ -130,16 +130,11 @@ final class Shown: NSObject, NSApplicationDelegate {
 }
 
 if bundle.hasPrefix("test.example.") {
-    if bundle.hasSuffix("late") {
-        while access(args.last ?? "", F_OK) != 0 {
-            if touchOwnPages() == -1 { exit(1) }
-            usleep(200_000)
-        }
-    }
+    if touchOwnPages() == -1 { exit(1) }
     let app = NSApplication.shared
     let shown = MainActor.assumeIsolated { Shown() }
     app.delegate = shown
-    app.setActivationPolicy(bundle.hasSuffix("child") || bundle.hasSuffix("late") ? .accessory : .regular)
+    app.setActivationPolicy(bundle.hasSuffix("late") ? .accessory : .regular)
     app.run()
     exit(0)
 }
@@ -176,7 +171,7 @@ case "reply" where args.count == 3:
     let isThere = attribute(app, "AXRole") != nil
     print("REPLY \(isThere) \(Int(Date().timeIntervalSince(began) * 1000))")
 case "shows" where args.count == 3:
-    print(windows().filter { $0["kCGWindowOwnerName"] as? String == args[2] }.count)
+    print(windows().filter { ($0["kCGWindowOwnerName"] as? String)?.lowercased() == args[2].lowercased() }.count)
 case "end" where args.count == 4:
     guard let app = NSRunningApplication(processIdentifier: pid), app.bundleIdentifier == "test.example.drive" else {
         print("END not there")
