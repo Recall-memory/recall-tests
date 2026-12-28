@@ -6,7 +6,7 @@ if os.environ.get("CLOUD_JOB") != "1" or subprocess.run(["/usr/sbin/sysctl", "-n
 ROUND, SECONDS, OUT = sys.argv[1], int(sys.argv[2]), pathlib.Path(sys.argv[3])
 if ROUND not in ("without", "with", "other-owner"):
     sys.exit("Unknown round. Nothing was opened.")
-OPTION, LONGEST, SIZE = "--disable-updater-scheduler", 240, 200_000
+OPTION, LONGEST, PATIENCE, SIZE = "--disable-updater-scheduler", 240, 120, 200_000
 HERE, HOME, BEGAN = pathlib.Path(__file__).resolve().parent, pathlib.Path.home(), time.time()
 CHROME = pathlib.Path("/Applications/Google Chrome.app")
 MAIN = str(CHROME / "Contents/MacOS/Google Chrome")
@@ -42,7 +42,7 @@ def names():
 
 
 def programs():
-    code, said = run("/bin/ps", "-axww", "-o", "pid=,args=", limit=10)
+    code, said = run("/bin/ps", "-axww", "-o", "pid=,user=,args=", limit=10)
     if code != 0 or not said:
         raise RuntimeError("macOS doesn't give the list of programs")
     return [line.strip() for line in said.splitlines()]
@@ -53,7 +53,7 @@ def is_updater(text):
 
 
 def updaters():
-    found = {line.split(None, 1)[1][:160] for line in programs() if is_updater(line) or "/Updater.app/" in line}
+    found = {"as " + line.split(None, 1)[1][:200] for line in programs() if is_updater(line) or "/Updater.app/" in line}
     return found | {"job " + line.split()[-1] for line in run("/bin/launchctl", "list")[1].splitlines() if "google" in line.lower() and "com.google.Chrome" not in line}
 
 
@@ -64,7 +64,7 @@ def version():
 
 class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        asked.append(self.path)
+        asked.append((self.path, time.time()))
         body = b"<!doctype html><title>Made-up page</title><h1>Made-up page for a test</h1>"
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
@@ -81,8 +81,8 @@ def main():
     note("CHROME BELONGS TO", CHROME.stat().st_uid, "| this account is", os.geteuid(), "| administrator:", "admin" in run("/usr/bin/id", "-Gn")[1].split())
     before, running = names(), updaters()
     note("BEFORE", sorted(before), "| updater running:", sorted(running) or "no")
-    if (CHROME.stat().st_uid != os.geteuid()) != (ROUND == "other-owner"):
-        note("RESULT", ROUND, SECONDS, "NOTHING PROVEN, Chrome's owner isn't as planned")
+    if CHROME.stat().st_uid != os.geteuid():
+        note("RESULT", ROUND, SECONDS, "NOTHING PROVEN, Chrome doesn't belong to this account at the start")
         return
     fresh = not any(is_updater(name) for name in before) and not running
     if not fresh:
@@ -101,6 +101,9 @@ def main():
     def chrome():
         return [int(line.split()[0]) for line in programs() if MAIN + " " in line and f"--user-data-dir={profile}" in line]
 
+    def pages():
+        return [when for path, when in asked if path == "/"]
+
     seen, opened, looks, gone = {}, None, 0, 0
 
     def look():
@@ -117,11 +120,25 @@ def main():
             time.sleep(0.25)
         else:
             raise RuntimeError("Chrome didn't open: " + said[1][:200])
-        opened = time.time()
+        note("OPEN, macOS said:", said[0], said[1][:200])
         line = next(line for line in programs() if MAIN + " " in line and f"--user-data-dir={profile}" in line)
         note("OPEN, the option is in its command line:", OPTION in line.split())
         if (OPTION in line.split()) != (ROUND == "with"):
             raise RuntimeError("the option isn't as planned")
+        began = time.time()
+        while not pages() and time.time() - began < PATIENCE:
+            time.sleep(0.1)
+        if not pages():
+            note("WHERE IT HANGS", run("/usr/bin/sample", chrome()[0], "2", "-mayDie")[1][:6000])
+            note("RESULT", ROUND, SECONDS, f"NOTHING PROVEN, Chrome opened no page in {PATIENCE} s")
+            return
+        opened = pages()[0]
+        note("FIRST PAGE after", round(opened - began, 1), "s, the time counts from here")
+        if ROUND == "other-owner":
+            code, words = run("/usr/bin/sudo", "-n", "/usr/sbin/chown", "599", CHROME)
+            note("CHROME BELONGS TO", CHROME.stat().st_uid, "since", round(time.time() - opened, 1), "s after the first page", words[:200])
+            if CHROME.stat().st_uid != 599 or time.time() - opened > 10:
+                raise RuntimeError("the owner wasn't changed in time")
         while time.time() - opened < SECONDS or ROUND == "without" and time.time() - opened < LONGEST and not any(map(is_updater, seen)):
             looks += 1
             gone += not chrome()
@@ -145,8 +162,8 @@ def main():
         time.sleep(2)
     shutil.rmtree(profile.parent, ignore_errors=True)
     updater, other = sorted(one for one in seen if is_updater(one)), sorted(one for one in seen if not is_updater(one))
-    note("CHROME open", lasted, "s,", looks, "looks, not running in", gone, "of them, still running at the end:", left or "no", "| page asked for", asked.count("/"), "times | version after:", version())
-    sound = not gone and not left and asked.count("/") > 0
+    note("CHROME open", lasted, "s,", looks, "looks, not running in", gone, "of them, still running at the end:", left or "no", "| page asked for", len(pages()), "times | version after:", version())
+    sound = not gone and not left and len(pages()) > 0
     note("NEW, updater:", updater or "nothing")
     note("NEW, other:", other or "nothing")
     note("RESULT", ROUND, SECONDS, "UPDATER CAME" if updater else "NO UPDATER" if sound else "NOTHING PROVEN, Chrome wasn't open the whole time or showed no page")
@@ -169,7 +186,7 @@ def too_long(*_):
 
 
 signal.signal(signal.SIGALRM, too_long)
-signal.alarm(SECONDS + 330)
+signal.alarm(SECONDS + 330 + PATIENCE)
 try:
     main()
 except BaseException:

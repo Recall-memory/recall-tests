@@ -21,15 +21,12 @@ jobs:
           - { round: with, seconds: 600, number: 1 }
           - { round: other-owner, seconds: 60, number: 1 }
           - { round: other-owner, seconds: 60, number: 2 }
-          - { round: other-owner, seconds: 60, number: 3 }
     runs-on: xcode-27
-    timeout-minutes: 18
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-
-      - run: sudo chown "$([ "${{ matrix.round }}" = other-owner ] && echo 599 || id -u)" "/Applications/Google Chrome.app" || true
 
       - run: CLOUD_JOB=1 caffeinate -di /usr/bin/python3 -I -B option.py "${{ matrix.round }}" "${{ matrix.seconds }}" "$RUNNER_TEMP/sealed"
 
