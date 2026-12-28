@@ -636,6 +636,30 @@ def seal(hidden):
         kit.say("NOT SEALED, so the logs aren't uploaded:", type(error).__name__)
 
 
+def beside_the_video(memory, first):
+    page = memory.call("get_transcript", since=utc(first), limit=1000)
+    (OUT / "transcript.json").write_text(json.dumps(page, indent=1))
+    made = {}
+    for line in pathlib.Path(speech.state["log"]).read_text().splitlines():
+        step = json.loads(line)
+        if step.get("step") == "made" and step.get("clip_text"):
+            made[step["id"]] = step
+    for remark in PLAN["remarks"]:
+        if remark["id"] not in made or "ended" not in remark:
+            continue
+        speech.save(remark, OUT / f"scene-{remark['id']}.wav")
+        clip = set(plain(made[remark["id"]]["clip_text"]).split())
+        begin, end = remark["began"] - speech.lead(remark) - 2, remark["ended"] + 6
+        kit.say("  SCENE", remark["id"], "pause", remark.get("pause", "none, both at once"), "whole", remark["whole"], "words", len(words_found(remark, remark["words"][-1]["value"])) if remark.get("words") else 0, "of", len(remark["important"]))
+        for entry in sorted(page["entries"], key=lambda one: one["startedAt"]):
+            at = unix(entry["startedAt"])
+            if not begin <= at <= end:
+                continue
+            said = plain(entry["text"]).split()
+            source = "words from the video" if said and sum(word in clip for word in said) >= 0.7 * len(said) else "other words"
+            kit.say(f"    {at - remark['began']:+.1f} s, {source}: {entry['text'][:200]!r}")
+
+
 def web_pages(memory):
     class Pages(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -757,6 +781,11 @@ def main():
         kit.say("  TALK, asked", talk.get("asked"), "times, whole", talk.get("whole"), "seconds the newest words are behind, by seconds after the end:", newest_words(talk))
     name = f"run-{os.environ.get('GITHUB_RUN_ID', 'x')}-{MONITORS}-{SAMPLING}"
     (OUT / f"{name}.json").write_text(json.dumps(shaped(name, pictures, dropped, talk), default=str))
+    if any(remark["kind"] == "after_video" for remark in PLAN["remarks"]):
+        try:
+            beside_the_video(memory, first)
+        except Exception as error:
+            trouble("the video's words", error)
     for born, kind, size in pieces(recall, first):
         kit.say("  FILE", born, "s", kind, size)
     if only:

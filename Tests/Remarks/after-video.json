@@ -1,0 +1,197 @@
+{
+ "version": 1,
+ "starts": "when Recall has saved its first picture",
+ "pages": [
+  {
+   "id": 4,
+   "title": "Watering Clip",
+   "lines": [
+    "How to water a tomato"
+   ],
+   "buttons": [
+    "Pause"
+   ],
+   "moving": true
+  }
+ ],
+ "remarks": [
+  {
+   "id": 100,
+   "at": 45,
+   "text": "The video jumps right here.",
+   "important": [
+    "video",
+    "jumps",
+    "here"
+   ],
+   "kind": "after_video",
+   "page": 4,
+   "display": "main",
+   "shown": 5,
+   "screen": [
+    "Watering Clip"
+   ],
+   "pause": 0
+  },
+  {
+   "id": 101,
+   "at": 90,
+   "text": "The video jumps right here.",
+   "important": [
+    "video",
+    "jumps",
+    "here"
+   ],
+   "kind": "after_video",
+   "page": 4,
+   "display": "main",
+   "shown": 5,
+   "screen": [
+    "Watering Clip"
+   ],
+   "pause": 1
+  },
+  {
+   "id": 103,
+   "at": 135,
+   "text": "The video jumps right here.",
+   "important": [
+    "video",
+    "jumps",
+    "here"
+   ],
+   "kind": "after_video",
+   "page": 4,
+   "display": "main",
+   "shown": 5,
+   "screen": [
+    "Watering Clip"
+   ],
+   "pause": 3
+  },
+  {
+   "id": 110,
+   "at": 190,
+   "text": "The video jumps right here.",
+   "important": [
+    "video",
+    "jumps",
+    "here"
+   ],
+   "kind": "after_video",
+   "page": 4,
+   "display": "main",
+   "shown": 5,
+   "screen": [
+    "Watering Clip"
+   ],
+   "pause": 10
+  },
+  {
+   "id": 199,
+   "at": 235,
+   "text": "The video jumps right here.",
+   "important": [
+    "video",
+    "jumps",
+    "here"
+   ],
+   "kind": "video",
+   "page": 4,
+   "display": "main",
+   "shown": 5,
+   "screen": [
+    "Watering Clip"
+   ]
+  },
+  {
+   "id": 200,
+   "at": 280,
+   "text": "The video jumps right here.",
+   "important": [
+    "video",
+    "jumps",
+    "here"
+   ],
+   "kind": "after_video",
+   "page": 4,
+   "display": "main",
+   "shown": 5,
+   "screen": [
+    "Watering Clip"
+   ],
+   "pause": 0
+  },
+  {
+   "id": 201,
+   "at": 325,
+   "text": "The video jumps right here.",
+   "important": [
+    "video",
+    "jumps",
+    "here"
+   ],
+   "kind": "after_video",
+   "page": 4,
+   "display": "main",
+   "shown": 5,
+   "screen": [
+    "Watering Clip"
+   ],
+   "pause": 1
+  },
+  {
+   "id": 203,
+   "at": 370,
+   "text": "The video jumps right here.",
+   "important": [
+    "video",
+    "jumps",
+    "here"
+   ],
+   "kind": "after_video",
+   "page": 4,
+   "display": "main",
+   "shown": 5,
+   "screen": [
+    "Watering Clip"
+   ],
+   "pause": 3
+  },
+  {
+   "id": 210,
+   "at": 425,
+   "text": "The video jumps right here.",
+   "important": [
+    "video",
+    "jumps",
+    "here"
+   ],
+   "kind": "after_video",
+   "page": 4,
+   "display": "main",
+   "shown": 5,
+   "screen": [
+    "Watering Clip"
+   ],
+   "pause": 10
+  },
+  {
+   "id": 299,
+   "at": 470,
+   "text": "The video jumps right here.",
+   "important": [
+    "video",
+    "jumps",
+    "here"
+   ],
+   "kind": "video",
+   "page": 4,
+   "display": "main",
+   "shown": 5,
+   "screen": [
+    "Watering Clip"
+   ]
+  }
+ ]
+}

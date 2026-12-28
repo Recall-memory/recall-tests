@@ -226,24 +226,28 @@ def make(remark):
         samples = without_long_pauses(samples, longest)
     quiet = remark["id"] in QUIET_ONES
     samples = loudness(samples, QUIET if quiet else NORMAL)
-    lead = 0.0
-    if remark.get("kind") == "video":
-        lead = VIDEO_BEFORE
+    if remark.get("kind") in ("video", "after_video"):
         _, _, first, last = spoken(samples)
         whole = loudness(say(f"{name}-clip", state["clip_voice"], CLIP), NORMAL)
-        length = int((VIDEO_BEFORE + VIDEO_AFTER) * RATE) + last * WINDOW
-        clip = array.array("f", (whole[at % len(whole)] for at in range(length)))
-        with wave.open(str(state["folder"] / "clip-out.wav"), "wb") as sound:
+        if remark["kind"] == "after_video":
+            clip = whole[:spoken(whole)[3] * WINDOW]
+            before = len(clip) / RATE + remark["pause"] - first * WINDOW / RATE
+            clip.extend(array.array("f", bytes(4 * max(0, int(before * RATE) + len(samples) - len(clip)))))
+        else:
+            before = VIDEO_BEFORE
+            length = int((VIDEO_BEFORE + VIDEO_AFTER) * RATE) + last * WINDOW
+            clip = array.array("f", (whole[at % len(whole)] for at in range(length)))
+        with wave.open(str(state["folder"] / f"{name}-clip-out.wav"), "wb") as sound:
             sound.setparams((1, 2, RATE, 0, "NONE", ""))
             sound.writeframes(array.array("h", (int(max(-1, min(1, one)) * 32767) for one in clip)).tobytes())
         inside = "" if os.environ.get("REMARKS_VIDEO") == "headphones" else "in the room"
         gain = 10 ** (-BELOW / 20) if inside else 0.0
-        voice_from = int(VIDEO_BEFORE * RATE)
+        voice_from = int(before * RATE)
         mixed = array.array("f", (one * gain for one in clip))
         for at, one in enumerate(samples[:len(mixed) - voice_from]):
             mixed[voice_from + at] += one
-        made = finished(name, mixed, {"video": inside or "headphones"})
-        made["first"], made["last"] = VIDEO_BEFORE + first * WINDOW / RATE, VIDEO_BEFORE + last * WINDOW / RATE
+        made = finished(name, mixed, {"video": inside or "headphones", "clip_voice": state["clip_voice"], "clip_text": CLIP, "pause": remark.get("pause")})
+        made["first"], made["last"] = before + first * WINDOW / RATE, before + last * WINDOW / RATE
     else:
         made = finished(name, samples, {})
     said = made["last"] - made["first"]
@@ -251,6 +255,14 @@ def make(remark):
     state["made"][remark["id"]] = made
     note(step="made", id=remark["id"], **{key: value for key, value in made.items() if key != "path"})
     return made
+
+
+def save(remark, path):
+    """Writes the exact sound of one remark, with the video's voice but without the room's noise, as a WAV file."""
+    samples = array.array("f", state["made"][remark["id"]]["path"].read_bytes())
+    with wave.open(str(path), "wb") as sound:
+        sound.setparams((1, 2, RATE, 0, "NONE", ""))
+        sound.writeframes(array.array("h", (int(max(-1, min(1, one)) * 32767) for one in samples)).tobytes())
 
 
 def lead(remark):
@@ -296,7 +308,7 @@ def play(remark, at=None):
     state["last_end"] = None
     beside = None
     if made.get("video"):
-        beside = threading.Timer(max(0, at - made["first"] - time.time()), lambda: subprocess.Popen(["/usr/bin/afplay", str(state["folder"] / "clip-out.wav")], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        beside = threading.Timer(max(0, at - made["first"] - time.time()), lambda: subprocess.Popen(["/usr/bin/afplay", str(state["folder"] / f"remark-{remark['id']}-clip-out.wav")], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     state["helper"].stdin.write(f"play {remark['id']} {at - made['first']:.4f} {made['path']}\n")
     state["helper"].stdin.flush()
     began = float(answer(f"BEGINS {remark['id']} ", 5).split()[2])
