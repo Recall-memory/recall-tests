@@ -1,0 +1,38 @@
+name: A chat opened early, in the running app
+
+on:
+  push:
+    branches: [test/early-chat-app]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: early-chat-app
+  cancel-in-progress: false
+
+jobs:
+  early:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: swiftc -typecheck -swift-version 5 stranger/drive.swift
+      - run: python3 -I stranger/test-key.py && RECALL_SIGN_IDENTITY=- scripts/build-app.sh
+      - run: ditto -ck --keepParent build/Recall.app "$RUNNER_TEMP/Recall.zip"
+      - name: One chat from before the first start to the end
+        timeout-minutes: 25
+        env:
+          WAYS: early early
+          MINUTES: 20
+        run: bash stranger/first.sh ways "$RUNNER_TEMP/Recall.zip" 2 "$RUNNER_TEMP/walk"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: early-macos-26
+          path: ${{ runner.temp }}/walk
+          if-no-files-found: warn
+          retention-days: 3
