@@ -1,18 +1,18 @@
-name: One row of the live page
+name: The ticket row of the live page
 
 on:
   push:
-    branches: [test/site-row]
+    branches: [test/site-ticket]
 
 permissions:
   contents: read
 
 concurrency:
-  group: site-row
+  group: site-ticket
   cancel-in-progress: false
 
 jobs:
-  row:
+  ticket:
     if: github.repository == 'Recall-memory/recall-tests'
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 25
@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {mac: macos-15, run: row.sh}
+          - {mac: macos-15, run: ticket.sh}
           - {mac: xcode-27, run: site.sh}
     steps:
       - uses: actions/checkout@v7
@@ -37,6 +37,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ always() }}
         with:
-          name: row-${{ matrix.mac }}
+          name: ticket-${{ matrix.mac }}
           path: ${{ runner.temp }}/look
           retention-days: 3

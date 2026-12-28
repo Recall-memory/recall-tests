@@ -4,12 +4,12 @@ here=$(cd "$(dirname "$0")" && pwd); out=$1; kind=$2; mkdir -p "$out/pics"; p=$(
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "Only for a GitHub Mac"; exit 2; }
 live=https://recall-memory.com; mkdir -p "$p/www/new"
 cp -R "$here/pack/files/." "$p/www/new/"
-python3 -I "$here/files.py" list "$here/pack" > "$p/live.txt"
+if [ -n "${ROW_ONLY:-}" ]; then : > "$p/live.txt"; else python3 -I "$here/files.py" list "$here/pack" > "$p/live.txt"; fi
 while IFS= read -r f; do
   mkdir -p "$p/www/new/$(dirname "$f")"; from=$f; case "$f" in *.html) from=${f%.html};; esac
   curl -fsS "$live/$from" -o "$p/www/new/$f" < /dev/null || echo "MISS live file $f"
 done < "$p/live.txt"
-python3 -I "$here/files.py" verify "$here/pack" "$p/www/new" || bad=1
+[ -n "${ROW_ONLY:-}" ] || python3 -I "$here/files.py" verify "$here/pack" "$p/www/new" || bad=1
 cp -R "$p/www/new" "$p/www/nogl"; cp -R "$p/www/new" "$p/www/today"
 curl -fsS "$live/" -o "$p/www/today/index.html"; for f in site.css site.js; do curl -fsS "$live/$f" -o "$p/www/today/$f"; done
 python3 -I - "$p/www/nogl/index.html" <<'P'

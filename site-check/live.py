@@ -117,10 +117,10 @@ try:
         tell(any(b.endswith("/Recall.dmg") for b in button), f"Download for Mac is there {button}")
     else:
         print("NOTE", KIND, "Download for Mac in sight on a phone:", button)
-    files = js("const a=[...document.querySelectorAll('a')].find(e=>/Download all six/.test(e.textContent));if(!a)return null;for(let e=a;e;e=e.parentElement)if(e.matches('details'))e.open=true;a.scrollIntoView({block:'center',behavior:'instant'});return [a.checkVisibility(),a.href]")
-    tell(bool(files) and files[0], f"Download all six is there {files}")
+    files = js("const a=[...document.querySelectorAll('a')].find(e=>/Download all seven/.test(e.textContent));if(!a)return null;for(let e=a;e;e=e.parentElement)if(e.matches('details'))e.open=true;a.scrollIntoView({block:'center',behavior:'instant'});return [a.checkVisibility(),a.href]")
+    tell(bool(files) and files[0], f"Download all seven is there {files}")
     time.sleep(0.6)
-    picture("all-six")
+    picture("all-seven")
     js("scrollTo({top:0,behavior:'instant'})")
     time.sleep(0.6)
     press(js("return document.querySelector('.hero [data-watch]')"))
