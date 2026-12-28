@@ -1,0 +1,34 @@
+name: Browser page order, short
+
+on:
+  push:
+    branches: [test/page-order-short]
+
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    name: ${{ matrix.browser }}
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [edge, brave]
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - run: |
+          for part in order-1 order-2 order-3 places kinds-1; do
+            CLOUD_JOB=1 COUNT=3 LIMIT=390 caffeinate -di ./run.sh "${{ matrix.browser }}" "$part" "$RUNNER_TEMP/result/$part" || true
+          done
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: short-${{ matrix.browser }}
+          path: ${{ runner.temp }}/result
+          retention-days: 3
