@@ -125,7 +125,11 @@ func serve() {
             answer = "\(Int(place.x)) \(Int(place.y))"
         case "count": answer = "\(windows().count)"
         case "title":
-            let front = windows().first { $0["kCGWindowLayer"] as? Int == 0 && $0["kCGWindowOwnerName"] as? String == rest }
+            let front = windows().first {
+                let size = $0["kCGWindowBounds"] as? [String: Double]
+                return $0["kCGWindowLayer"] as? Int == 0 && $0["kCGWindowOwnerName"] as? String == rest
+                    && min(size?["Width"] ?? 0, size?["Height"] ?? 0) >= 200
+            }
             answer = (front?["kCGWindowName"] as? String ?? "").replacingOccurrences(of: "\n", with: " ")
         default: answer = "unknown"
         }
