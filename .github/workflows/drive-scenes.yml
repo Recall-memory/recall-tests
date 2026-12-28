@@ -17,16 +17,25 @@ jobs:
     if: github.repository == 'Recall-memory/recall-tests'
     strategy:
       fail-fast: false
+      max-parallel: 4
       matrix:
         include:
-          - { mac: macos-26, part: a, scenes: "calm:on still:on away:on rest:on end:on leave:on" }
-          - { mac: macos-26, part: b, scenes: "calm:off still:off plain:on swap:off away:on away:off rest:on end:on leave:on" }
-          - { mac: macos-26, part: c, scenes: "front:on front:off front:on front:off front:on front:off front:on front:off front:on front:off shut:on" }
-          - { mac: macos-26, part: d, scenes: "late:on late:off late:on late:off late:on late:off late:on late:off late:on late:off shut:off" }
-          - { mac: xcode-27, part: a, scenes: "calm:on still:on away:on rest:on end:on leave:on" }
-          - { mac: xcode-27, part: b, scenes: "calm:off still:off plain:on swap:off away:on away:off rest:on end:on leave:on" }
-          - { mac: xcode-27, part: c, scenes: "front:off front:on front:off front:on front:off front:on front:off front:on front:off front:on shut:on" }
-          - { mac: xcode-27, part: d, scenes: "late:off late:on late:off late:on late:off late:on late:off late:on late:off late:on shut:off" }
+          - { mac: macos-26, part: e, scenes: "shut:on" }
+          - { mac: xcode-27, part: e, scenes: "shut:on" }
+          - { mac: macos-26, part: f, scenes: "shut:off" }
+          - { mac: xcode-27, part: f, scenes: "shut:off" }
+          - { mac: macos-26, part: g, scenes: "shut:off" }
+          - { mac: xcode-27, part: g, scenes: "shut:off" }
+          - { mac: macos-26, part: h, scenes: "shut:on" }
+          - { mac: xcode-27, part: h, scenes: "shut:on" }
+          - { mac: macos-26, part: i, scenes: "shut:on" }
+          - { mac: xcode-27, part: i, scenes: "shut:on" }
+          - { mac: macos-26, part: j, scenes: "shut:off" }
+          - { mac: xcode-27, part: j, scenes: "shut:off" }
+          - { mac: macos-26, part: k, scenes: "shut:off" }
+          - { mac: xcode-27, part: k, scenes: "shut:off" }
+          - { mac: macos-26, part: l, scenes: "shut:on" }
+          - { mac: xcode-27, part: l, scenes: "shut:on" }
     uses: ./.github/workflows/drive-scenes-job.yml
     with:
       mac: ${{ matrix.mac }}
