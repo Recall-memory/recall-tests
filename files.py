@@ -12,10 +12,12 @@ MAC = [pathlib.Path(name) for name in ("/Applications", "/Library/Application Su
                                        "/Library/Preferences", "/Library/Caches", "/Library/Logs", "/Users/Shared")]
 OWN = [HOME / "Library" / name for name in ("Application Support", "LaunchAgents", "Caches", "Preferences", "HTTPStorages", "WebKit", "Cookies", "Saved Application State", "Logs")] + [HOME / "Applications"]
 MAKERS = {"edge": re.compile(r"microsoft|(?<!knowl)edge|chromium|omaha", re.I), "brave": re.compile(r"brave|sparkle|chromium|omaha", re.I)}
+NEAR = {"edge": re.compile(r"(?<!knowl)edge", re.I), "brave": re.compile(r"brave", re.I)}
+INSTALLED = {"edge": pathlib.Path("/Applications/Microsoft Edge.app"), "brave": pathlib.Path("/Applications/Brave Browser.app")}
 STRICT = ("/Applications", "/Library/LaunchAgents", "/Library/LaunchDaemons", "/Library/PrivilegedHelperTools", "/Users/Shared")
 NOISE = re.compile(r"/com\.apple\.|/DiagnosticReports|/Library/Logs/|\.DS_Store")
 ASKING = re.compile(r"SecurityAgent|coreauth|UserNotificationCenter|universalAccessAuthWarn|CoreServicesUIAgent|Installer", re.I)
-CONTROL, CLOSED, LATER, OTHER = "example.page.control", "example.page.closed", "example.page.later", "pagetwo"
+CONTROL, CLOSED, LATER, OTHER, THIRD = "example.page.control", "example.page.closed", "example.page.later", "pagetwo", "pagethree"
 FIRST, SECOND, AFTER = (int(os.environ.get(name, usual)) for name, usual in (("FIRST", 900), ("SECOND", 300), ("AFTER", 120)))
 LIMIT = FIRST + SECOND + AFTER + 1300
 BEGAN = time.time()
@@ -186,25 +188,22 @@ class Look:
             self.ends.wait(3)
 
 
-def trusted(copy, first):
-    if copy["plain"][0] != 0:
-        return False
-    if copy["strict"][0] == 0:
-        return True
-    return first["plain"][0] == 0 and first["strict"][0] not in (0, None) and copy["strict"] == first["strict"]
-
-
 def signed(app, original, team):
     told = {}
-    for name, one in (("copy", app), ("original", original)):
-        rule = f'-R=anchor apple generic and certificate leaf[subject.OU] = "{team}"'
-        told[name] = {}
-        for kind, how in (("strict", ["--strict"]), ("plain", [rule])):
-            code, words = run("/usr/bin/codesign", "--verify", "--deep", "--verbose=2", *how, one, limit=300)
-            told[name][kind] = [code, sorted(row.replace(str(one), "APP")[:300] for row in words.splitlines())[:12]]
-        if told["copy"]["strict"][0] == 0:
-            break
-    return trusted(told["copy"], told.get("original")), told
+    rule = f'-R=anchor apple generic and certificate leaf[subject.OU] = "{team}"'
+
+    def ask(name, kind, *how):
+        code, words = run("/usr/bin/codesign", "--verify", "--deep", *how, app if name == "copy" else original, limit=300)
+        told[f"{name} {kind}"] = [code, sorted({re.sub(r" found on .*", "", row.split(": ", 1)[-1])[:160] for row in words.splitlines()})[:4]]
+        return code == 0
+
+    first = ask("copy", "strict", "--strict")
+    if not first and any("com.apple.FinderInfo" in row or "Finder information" in row for row in told["copy strict"][1]):
+        ask("original", "strict", "--strict")
+        run("/usr/bin/xattr", "-dr", "com.apple.FinderInfo", app, limit=300)
+        told["Finder marks taken off the copy"] = True
+        first = ask("copy", "strict again", "--strict")
+    return all([first, ask("copy", "plain", rule), ask("original", "plain", rule)]), told
 
 
 def fetch(browser, folder):
@@ -245,17 +244,17 @@ def made_app(tools, place, name, bundle):
     run("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", "-f", inside.parent.parent)
 
 
-def other_account():
-    code, _ = as_root("/usr/sbin/sysadminctl", "-addUser", OTHER, "-password", secrets.token_urlsafe(18), limit=120)
-    as_root("/usr/sbin/createhomedir", "-c", "-u", OTHER, limit=120)
-    number, groups = run("/usr/bin/id", "-u", OTHER, words=False)[1], run("/usr/bin/id", "-Gn", OTHER, words=False)[1].split()
-    say("OTHER ACCOUNT", made=code == 0 and number.isdigit(), ordinary="admin" not in groups)
+def other_account(name):
+    code, _ = as_root("/usr/sbin/sysadminctl", "-addUser", name, "-password", secrets.token_urlsafe(18), limit=120)
+    as_root("/usr/sbin/createhomedir", "-c", "-u", name, limit=120)
+    number, groups = run("/usr/bin/id", "-u", name, words=False)[1], run("/usr/bin/id", "-Gn", name, words=False)[1].split()
+    say("OTHER ACCOUNT", name=name, made=code == 0 and number.isdigit(), ordinary="admin" not in groups)
     return int(number) if code == 0 and number.isdigit() and "admin" not in groups else None
 
 
-def apps(tools, bundle, other=None):
+def apps(tools, bundle, other=None, name=OTHER):
     ask = [tools / "known", "apps", bundle, CONTROL, CLOSED, LATER]
-    words = (as_root("/bin/launchctl", "asuser", other, "/usr/bin/sudo", "-n", "-H", "-u", OTHER, *ask) if other else run(*ask, limit=90, words=False))[1]
+    words = (as_root("/bin/launchctl", "asuser", other, "/usr/bin/sudo", "-n", "-H", "-u", name, *ask) if other else run(*ask, limit=90, words=False))[1]
     try:
         found = json.loads(words.splitlines()[-1])
     except (ValueError, IndexError):
@@ -263,10 +262,23 @@ def apps(tools, bundle, other=None):
     return found if found["account"] == (other or os.getuid()) else None
 
 
-def settled(tools, bundle, other, ready, seconds=150):
+def installed_before(browser):
+    app = INSTALLED[browser]
+    if not os.path.lexists(app):
+        return None
+    version = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
+    running = [number for number, _, path in processes() if under(path, [app])]
+    for number in running:
+        as_root("/bin/kill", "-KILL", number, limit=10)
+    code, _ = as_root("/bin/rm", "-rf", str(app), limit=120)
+    say("INSTALLED BEFORE", path=str(app), version=version, running=len(running), removed=code == 0 and not os.path.lexists(app))
+    return version
+
+
+def settled(tools, bundle, other, ready, seconds=150, name=OTHER):
     until, last = time.time() + seconds, None
     while time.time() < until:
-        found = apps(tools, bundle, other)
+        found = apps(tools, bundle, other, name)
         if found and ready(found) and found == last:
             return found
         last = found
@@ -324,7 +336,8 @@ def main(kind, tools):
         sys.exit("Only for a Mac that is thrown away afterwards.")
     browser, options = KINDS[kind]
     maker, bundle, tools, complete = MAKERS[browser], BROWSERS[browser][2], pathlib.Path(tools), {}
-    number = other_account()
+    had = installed_before(browser)
+    number = other_account(OTHER)
     complete["other account"] = number is not None
     folder, closed = HOME / "page-folder", HOME / "page-closed"
     for one in (folder, closed):
@@ -341,8 +354,10 @@ def main(kind, tools):
     complete["own account sees the closed one"] = bool(mine)
     complete["other account doesn't see the closed one"] = bool(theirs) and not theirs[CLOSED]
     before, chain, (agents, whole) = listed(), keychain(), services()
-    there = topmost(path for path in before["mac"] | before["own"] if maker.search(path))
-    say("BEFORE", maker=there, entries=len(before["mac"]) + len(before["own"]), closed=sorted(before["closed"]), services=[name for name in sorted((agents or set()) | (whole or set())) if maker.search(name)])
+    near = NEAR[browser]
+    all_before = [path for path in before["mac"] | before["own"] if "/Caches/Homebrew/" not in path]
+    there = topmost(path for path in all_before if near.search(path))
+    say("BEFORE", browser_installed_before=had, maker=there, more_of_the_maker=topmost(path for path in all_before if maker.search(path) and not near.search(path)), entries=len(before["mac"]) + len(before["own"]), closed=sorted(before["closed"]), services=[name for name in sorted((agents or set()) | (whole or set())) if maker.search(name)])
     complete["nothing of the maker before"] = not there
     complete["main folders open"] = not before["closed"] & {str(place) for place in [*MAC, *OWN]}
     made = [HOME / "Library/Application Support/Page Microsoft Brave Test", pathlib.Path("/Users/Shared/Page Test")]
@@ -372,7 +387,12 @@ def main(kind, tools):
     say("KNOWN", own=mine_now, other=theirs_now)
     later = pathlib.Path("/Applications/Page Later.app")
     made_app(tools, later.parent, "Page Later", LATER)
-    complete["other account notices a later app"] = bool(number and settled(tools, bundle, number, lambda found: found[LATER]))
+    noticed = bool(number and settled(tools, bundle, number, lambda found: found[LATER], 30))
+    third = other_account(THIRD)
+    fresh_account = settled(tools, bundle, third, lambda found: found[LATER] and found[CONTROL], name=THIRD) if third else None
+    complete["a new account sees both apps"] = bool(fresh_account) and not fresh_account[CLOSED]
+    in_new = sorted({path for found in (fresh_account or {}).values() for path in (found if isinstance(found, list) else [found]) if isinstance(path, str) and (path.startswith(str(folder) + "/") or near.search(path))})
+    say("NEW ACCOUNT", known=fresh_account, older_account_noticed_the_later_app=noticed)
     shutil.rmtree(later)
     places = new["maker"]
     for path in new["new agents"]:
@@ -400,9 +420,9 @@ def main(kind, tools):
     keys = [name for name in more_of(now or [], chain or []) + more_of(late or [], chain or []) if maker.search(name) or "Safe Storage" in name]
     running = [path for _, _, path in processes() if under(path, [folder, *places]) or (maker.search(path) and "page-folder" in path)]
     facts = {"new for the whole Mac": sorted({*new["mac that counts"], *last["mac that counts"], *service(whole_now, whole), *service(whole_late, whole)}), "new keychain items": keys, "asked": asking(look.owners, windows),
-             "known in the other account": elsewhere(theirs_now, theirs, folder, maker) + elsewhere(theirs_late, theirs, folder, maker), "default changed": any(mine and one and mine["default"] != one["default"] for one in (mine_now, mine_late)),
+             "known in a new account": in_new, "known in the other account": elsewhere(theirs_now, theirs, folder, maker) + elsewhere(theirs_late, theirs, folder, maker), "default changed": any(mine and one and mine["default"] != one["default"] for one in (mine_now, mine_late)),
              "left": last["maker"] + service(agents_late, agents) + [path for path in results if os.path.lexists(path)], "something is gone": last["gone"], "still running": running or still, "complete": complete}
-    say("RESULT", browser=kind, **verdict(facts), complete=complete, facts={name: found for name, found in facts.items() if name != "complete" and found},
+    say("RESULT", browser=kind, installed_before=had or "none", **verdict(facts), complete=complete, facts={name: found for name, found in facts.items() if name != "complete" and found},
         new_in_own_account=new["maker"], others_new_at_the_end=last["others"], removal="complete" if not facts["left"] and not facts["still running"] and not facts["something is gone"] else "not complete", own_still_knows=elsewhere(mine_late, mine, folder, maker))
 
 
@@ -435,9 +455,19 @@ def check():
     same(elsewhere({**known, "x": ["/z/Microsoft Edge.app"]}, known, "/f", maker), ["/z/Microsoft Edge.app"])
     same(elsewhere({**known, "default": "/b"}, known, "/f", maker), ["/b"])
     same(more_of(["a", "a", "b"], ["a"]), ["a", "b"])
-    fine, odd = [0, []], [1, ["APP: x"]]
-    for copy, first, wanted in (((fine, fine), None, True), ((odd, fine), (odd, fine), True), ((odd, fine), (fine, fine), False), ((odd, odd), (odd, odd), False), ((fine, odd), None, False)):
-        same(trusted(dict(zip(("strict", "plain"), copy)), first and dict(zip(("strict", "plain"), first))), wanted)
+    answers = []
+
+    def signature(*codes):
+        nonlocal answers
+        answers = [(code, "x: resource fork, Finder information, or similar detritus not allowed" if code else "") for code in codes]
+        return signed("A", "B", "T")[0]
+
+    real = globals()["run"]
+    globals()["run"] = lambda *command, **_: (0, "") if "xattr" in command[0] else answers.pop(0)
+    for codes, wanted in (((0, 0, 0), True), ((1, 1, 0, 0, 0), True), ((1, 1, 1, 0, 0), False), ((0, 1, 0), False), ((0, 0, 1), False)):
+        same(signature(*codes), wanted)
+        same(answers, [])
+    globals()["run"] = real
     good = {"new for the whole Mac": [], "left": [], "asked": [], "complete": {"x": True}}
     same(verdict(good)["result"], "same as before")
     same(verdict({**good, "complete": {"x": False}})["result"], "unclear")

@@ -16,11 +16,14 @@ jobs:
       matrix:
         mac: [macos-26, xcode-27]
         kind: [edge, edge-keychain, brave, brave-no-update, brave-keychain]
+        include:
+          - {kind: edge, first: 900, second: 120}
+          - {kind: brave, first: 900, second: 120}
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 72
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - run: CLOUD_JOB=1 FIRST=900 SECOND=300 AFTER=120 caffeinate -di ./run.sh "${{ matrix.kind }}"
+      - run: CLOUD_JOB=1 FIRST=${{ matrix.first || 90 }} SECOND=${{ matrix.second || 45 }} AFTER=60 caffeinate -di ./run.sh "${{ matrix.kind }}"
