@@ -1,0 +1,124 @@
+name: Spoken remarks
+
+on:
+  push:
+    branches: [test/remarks-27]
+
+concurrency:
+  group: remarks-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  try:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      APP_COMMIT: 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
+      REMARKS_ONLY: "1 3"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: zip
+          run-id: 52181950038
+          github-token: ${{ github.token }}
+      - name: Speak the remarks
+        timeout-minutes: 40
+        run: |
+          set -o pipefail
+          caffeinate -d -i /usr/bin/python3 -B Tests/Remarks/remarks.py zip/Recall-test-only.zip Tests/Remarks/remarks.json 1 off pictures 2>&1 | tee "$RUNNER_TEMP/remarks.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: remarks-try
+          path: |
+            ${{ runner.temp }}/remarks.txt
+            ${{ runner.temp }}/remarks
+          retention-days: 7
+
+  newest:
+    needs: try
+    name: ${{ matrix.mac }}, ${{ matrix.monitors }} monitor, steady ${{ matrix.steady }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { mac: xcode-27, monitors: 1, steady: "off", turn: 0 }
+          - { mac: xcode-27, monitors: 1, steady: "on", turn: 1 }
+          - { mac: xcode-27, monitors: 2, steady: "off", turn: 3 }
+          - { mac: xcode-27, monitors: 2, steady: "on", turn: 4 }
+    env:
+      APP_COMMIT: 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
+      REMARKS_RUN: ${{ matrix.turn }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: zip
+          run-id: 52181950038
+          github-token: ${{ github.token }}
+      - name: Speak the remarks
+        timeout-minutes: 40
+        run: |
+          set -o pipefail
+          caffeinate -d -i /usr/bin/python3 -B Tests/Remarks/remarks.py zip/Recall-test-only.zip Tests/Remarks/remarks.json ${{ matrix.monitors }} ${{ matrix.steady }} pictures 2>&1 | tee "$RUNNER_TEMP/remarks.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: remarks-${{ matrix.mac }}-${{ matrix.monitors }}-${{ matrix.steady }}
+          path: |
+            ${{ runner.temp }}/remarks.txt
+            ${{ runner.temp }}/remarks
+          retention-days: 7
+
+  before:
+    needs: try
+    name: ${{ matrix.mac }}, ${{ matrix.monitors }} monitor, steady ${{ matrix.steady }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - { mac: macos-26, monitors: 1, steady: "off", turn: 2 }
+          - { mac: macos-26, monitors: 2, steady: "off", turn: 5 }
+    env:
+      APP_COMMIT: 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
+      REMARKS_RUN: ${{ matrix.turn }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: zip
+          run-id: 52181950038
+          github-token: ${{ github.token }}
+      - name: Speak the remarks
+        timeout-minutes: 40
+        run: |
+          set -o pipefail
+          caffeinate -d -i /usr/bin/python3 -B Tests/Remarks/remarks.py zip/Recall-test-only.zip Tests/Remarks/remarks.json ${{ matrix.monitors }} ${{ matrix.steady }} pictures 2>&1 | tee "$RUNNER_TEMP/remarks.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: remarks-${{ matrix.mac }}-${{ matrix.monitors }}-${{ matrix.steady }}
+          path: |
+            ${{ runner.temp }}/remarks.txt
+            ${{ runner.temp }}/remarks
+          retention-days: 7

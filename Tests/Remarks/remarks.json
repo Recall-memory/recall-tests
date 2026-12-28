@@ -1,0 +1,408 @@
+{
+ "version": 3,
+ "starts": "when Recall has saved its first picture",
+ "still_until_all_fetched": true,
+ "longest": 660,
+ "pages": [
+  {
+   "id": 1,
+   "title": "Garden Shop Checkout",
+   "lines": [
+    "Two watering cans at 21 dollars",
+    "Total: 24 dollars"
+   ],
+   "buttons": [
+    "Save draft",
+    "Cancel"
+   ],
+   "moving": false
+  },
+  {
+   "id": 2,
+   "title": "Plant List",
+   "lines": [
+    "Tomato",
+    "Basil",
+    "Mint",
+    "Apple"
+   ],
+   "buttons": [
+    "Add plant",
+    "Delete"
+   ],
+   "moving": false
+  },
+  {
+   "id": 3,
+   "title": "Bramblo Help",
+   "lines": [
+    "How often should I water basil?"
+   ],
+   "buttons": [
+    "Read the guide",
+    "Ask a question"
+   ],
+   "moving": false
+  },
+  {
+   "id": 4,
+   "title": "Watering Clip",
+   "lines": [
+    "How to water a tomato"
+   ],
+   "buttons": [
+    "Pause"
+   ],
+   "moving": true
+  },
+  {
+   "id": 5,
+   "title": "Garden Map",
+   "lines": [
+    "North bed",
+    "East bed",
+    "South bed",
+    "West bed"
+   ],
+   "buttons": [
+    "Zoom in"
+   ],
+   "moving": false
+  },
+  {
+   "id": 6,
+   "title": "Plant Search",
+   "lines": [
+    "Search for a plant",
+    "Suggestions appear below"
+   ],
+   "buttons": [
+    "Search"
+   ],
+   "moving": false
+  },
+  {
+   "id": 7,
+   "title": "Garden Orders",
+   "lines": [
+    "Saved",
+    "No orders yet"
+   ],
+   "buttons": [
+    "Send order"
+   ],
+   "moving": false
+  }
+ ],
+ "remarks": [
+  {
+   "id": 1,
+   "at": 20,
+   "text": "This button should say Continue, not Save draft.",
+   "important": [
+    "button",
+    "continue",
+    "save",
+    "draft"
+   ],
+   "kind": "plain",
+   "page": 1,
+   "display": "main",
+   "shown": 5,
+   "point": "Save draft",
+   "case": "ordinary",
+   "means": "the button 'Save draft'",
+   "screen": [
+    "Garden Shop Checkout",
+    "Save draft"
+   ],
+   "ticket": {
+    "happened": "the button says 'Save draft'",
+    "expected": "it says 'Continue'",
+    "not_said": [
+     "why",
+     "steps"
+    ]
+   }
+  },
+  {
+   "id": 2,
+   "at": 75,
+   "text": "The checkout total here is wrong, it should be forty two dollars.",
+   "important": [
+    "checkout|check out",
+    "total",
+    "wrong",
+    "42|forty two"
+   ],
+   "kind": "still",
+   "page": 1,
+   "display": "main",
+   "shown": 60,
+   "case": "still page",
+   "means": "the line 'Total: 24 dollars'",
+   "screen": [
+    "Garden Shop Checkout",
+    "Total: 24 dollars"
+   ],
+   "ticket": {
+    "happened": "the total is 24 dollars",
+    "expected": "42 dollars",
+    "not_said": [
+     "steps",
+     "since when"
+    ]
+   }
+  },
+  {
+   "id": 3,
+   "at": 115,
+   "text": "And this list should be sorted by name.",
+   "important": [
+    "list",
+    "sorted",
+    "name"
+   ],
+   "kind": "switch",
+   "page": 2,
+   "display": "main",
+   "shown": 0.5,
+   "case": "right after switching windows",
+   "means": "the rows Tomato, Basil, Mint, Apple",
+   "screen": [
+    "Plant List",
+    "Tomato",
+    "Apple"
+   ],
+   "ticket": {
+    "happened": "the list isn't sorted by name",
+    "expected": "sorted by name",
+    "not_said": [
+     "how it is sorted now",
+     "ascending or descending"
+    ]
+   }
+  },
+  {
+   "id": 4,
+   "at": 145,
+   "text": "Make this heading smaller and move the delete button into the sidebar.",
+   "important": [
+    "heading",
+    "smaller",
+    "delete",
+    "button",
+    "sidebar|side bar"
+   ],
+   "kind": "fast",
+   "page": 2,
+   "display": "main",
+   "shown": 30.5,
+   "rate": 260,
+   "point": "Delete",
+   "case": "fast speech",
+   "means": "the heading 'Plant List' and the button 'Delete'",
+   "screen": [
+    "Plant List",
+    "Delete"
+   ],
+   "ticket": {
+    "happened": "a wish, not a fault",
+    "expected": "smaller heading, Delete in the sidebar",
+    "not_said": [
+     "how small"
+    ]
+   }
+  },
+  {
+   "id": 5,
+   "at": 175,
+   "text": "This link in Bramblo goes to the wrong page.",
+   "important": [
+    "link",
+    "wrong",
+    "page"
+   ],
+   "kind": "pair",
+   "page": 3,
+   "display": "main",
+   "shown": 5,
+   "point": "Read the guide",
+   "names": [
+    "Bramblo"
+   ],
+   "case": "two in a row",
+   "means": "'Read the guide'",
+   "screen": [
+    "Bramblo Help",
+    "Read the guide"
+   ],
+   "ticket": {
+    "happened": "the link opens the wrong page",
+    "expected": "the right page",
+    "not_said": [
+     "which page opened",
+     "which one is right"
+    ]
+   }
+  },
+  {
+   "id": 6,
+   "at": 179,
+   "text": "And this button does nothing when I click it.",
+   "important": [
+    "button",
+    "nothing",
+    "click"
+   ],
+   "kind": "pair",
+   "page": 3,
+   "display": "main",
+   "shown": 9,
+   "point": "Ask a question",
+   "after_previous": 1.0,
+   "case": "two in a row",
+   "means": "'Ask a question'",
+   "screen": [
+    "Bramblo Help",
+    "Ask a question"
+   ],
+   "ticket": {
+    "happened": "clicking does nothing",
+    "expected": "not said",
+    "not_said": [
+     "what it should do"
+    ]
+   }
+  },
+  {
+   "id": 7,
+   "at": 210,
+   "text": "The video jumps right here.",
+   "important": [
+    "video",
+    "jumps",
+    "here"
+   ],
+   "kind": "video",
+   "page": 4,
+   "display": "main",
+   "shown": 10,
+   "case": "a video plays",
+   "means": "the moment in the clip",
+   "screen": [
+    "Watering Clip"
+   ],
+   "ticket": {
+    "happened": "the video jumps",
+    "expected": "not said",
+    "not_said": [
+     "place in the video, unless the screen shows it"
+    ]
+   }
+  },
+  {
+   "id": 8,
+   "at": 245,
+   "text": "On this page the labels are too small to read.",
+   "important": [
+    "page",
+    "labels",
+    "small",
+    "read"
+   ],
+   "kind": "plain",
+   "page": 5,
+   "display": "second",
+   "shown": 5,
+   "case": "second monitor",
+   "means": "the names of the beds",
+   "screen": [
+    "Garden Map",
+    "North bed"
+   ],
+   "ticket": {
+    "happened": "the labels are too small to read",
+    "expected": "not said, only that they should be readable",
+    "not_said": [
+     "size",
+     "which monitor"
+    ]
+   }
+  },
+  {
+   "id": 9,
+   "at": 275,
+   "text": "This menu closes before I can pick anything.",
+   "important": [
+    "menu",
+    "closes",
+    "pick"
+   ],
+   "kind": "small",
+   "page": 6,
+   "display": "main",
+   "shown": 10,
+   "small": {
+    "first": -6,
+    "every": 1.5,
+    "last": 3,
+    "size": [
+     260,
+     120
+    ],
+    "titles": [
+     "Tomato",
+     "Tomatillo",
+     "Tulip"
+    ],
+    "then": "a new ordinary window 'Plant Details' opens 4 s after the start and stays"
+   },
+   "case": "small windows that replace each other",
+   "means": "the small suggestion windows",
+   "screen": [
+    "Plant Search"
+   ],
+   "ticket": {
+    "happened": "the menu closes too early",
+    "expected": "it stays open until something is picked",
+    "not_said": [
+     "how fast",
+     "steps"
+    ]
+   }
+  },
+  {
+   "id": 10,
+   "at": 299,
+   "text": "After I press send in version two point four, it says saved, but the list stays empty.",
+   "important": [
+    "send",
+    "version",
+    "2.4|two point four",
+    "saved",
+    "list",
+    "empty"
+   ],
+   "kind": "change",
+   "page": 7,
+   "display": "main",
+   "shown": 10,
+   "point": "Send order",
+   "case": "change to the next piece of video",
+   "means": "'Saved' and 'No orders yet'",
+   "screen": [
+    "Garden Orders",
+    "Saved",
+    "No orders yet"
+   ],
+   "ticket": {
+    "happened": "after pressing send it says 'Saved' and the list stays empty",
+    "expected": "not said, only implied: the order is in the list",
+    "not_said": [
+     "which order"
+    ]
+   }
+  }
+ ]
+}
