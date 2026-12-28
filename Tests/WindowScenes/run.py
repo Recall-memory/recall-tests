@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Plays the same scenes with every window saved and with single windows left out, and counts the saved pictures. Only made-up pages on a throwaway cloud Mac."""
-import collections, datetime, http.server, json, os, pathlib, plistlib, re, shutil, subprocess, sys, threading, time, traceback, urllib.parse
+import collections, datetime, http.server, json, os, pathlib, plistlib, re, select, shutil, signal, subprocess, sys, threading, time, traceback, urllib.parse
 
 
 def answer_of(*command):
@@ -19,6 +19,8 @@ READER, COMMIT = pathlib.Path(os.environ["KEPT_READER"]), os.environ["APP_COMMIT
 HANDS = WORK / "hands"
 WEB, SHELL, LEFT_OUT = "com.google.Chrome", "com.apple.Terminal", "test.example.leftout"
 LEAST, LONGEST, WARM = 80, 3.0, 10
+MODE_LIMIT, PROFILE = 1020, None
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 SCENES = [("title.fixed", 60), ("tabs", 110), ("tips", 110), ("page.count", 60), ("title.dots", 60)]
 os.environ["RECALL_CLOUD_JOB"] = "1"
 checks, asked = [], collections.Counter()
@@ -42,8 +44,11 @@ def run(*command, env=None, limit=60):
         return None, f"no answer in {limit} s"
 
 
-def quietly(*command):
-    subprocess.run([str(word) for word in command], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def quietly(*command, limit=30):
+    try:
+        subprocess.run([str(word) for word in command], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=limit)
+    except subprocess.TimeoutExpired:
+        say("  NO ANSWER", pathlib.Path(str(command[0])).name, f"in {limit} s")
 
 
 def close(name):
@@ -75,6 +80,8 @@ class Hands:
     def __call__(self, line):
         self.process.stdin.write(line + "\n")
         self.process.stdin.flush()
+        if not select.select([self.process.stdout], [], [], 30)[0]:
+            raise TimeoutError("hands: " + line.split()[0])
         answer = self.process.stdout.readline().strip()
         if line.startswith("focus"):
             self.answers[answer] += 1
@@ -225,11 +232,30 @@ def area(x):
 
 
 def browse(path):
+    global PROFILE
     if subprocess.run(["/usr/bin/pgrep", "-x", "Google Chrome"], capture_output=True).returncode:
-        quietly("/usr/bin/open", "-na", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", f"--user-data-dir={WORK}/chrome-{time.time():.0f}", BASE + path)
-        time.sleep(4)
-    else:
-        quietly("/usr/bin/open", "-a", "Google Chrome", BASE + path)
+        PROFILE = WORK / f"chrome-{time.time():.0f}"
+    subprocess.Popen([CHROME, "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", f"--user-data-dir={PROFILE}", BASE + path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    time.sleep(4)
+
+
+def try_the_browser():
+    hands = Hands()
+    browse("/first")
+    for _ in range(40):
+        if asked["first"] and int(hands("shows Google Chrome")) > 0:
+            break
+        time.sleep(1)
+    say("BROWSER pages", asked["first"], "windows", hands("shows Google Chrome"), "in front", hands("focus " + WEB), hands("title"))
+    ready = asked["first"] > 0 and int(hands("shows Google Chrome")) > 0 and hands("focus " + WEB) == "ok"
+    hands.process.kill()
+    close("Google Chrome")
+    time.sleep(2)
+    return ready
+
+
+def too_long(*_):
+    raise TimeoutError("this mode took too long")
 
 
 def terminal(kind):
@@ -260,6 +286,7 @@ class Scene:
 
     def play(self, hands):
         quietly("/usr/bin/open", "-g", WORK / "Leftout.app")
+        say("  PLAYS", self.name)
         if self.kind == "title":
             terminal(self.way)
             hands("focus " + SHELL)
@@ -439,15 +466,21 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{server.server_address[1]}"
 prepare()
 say(run(HANDS, "access")[1])
+if not check("the browser opens and comes to the front", try_the_browser()):
+    sys.exit("Without the browser nothing is measured.")
+signal.signal(signal.SIGALRM, too_long)
 for mode in MODES:
     try:
         asked.clear()
+        signal.alarm(MODE_LIMIT)
         measure(mode)
     except Exception as error:
         check(f"{mode}: ran to its end", False, type(error).__name__)
         hide(mode, "error.txt", traceback.format_exc())
+        signal.alarm(0)
         for name in ("RecallApp", "Google Chrome", "Terminal", "Clock", "Shown", "Leftout", "Twin"):
             close(name)
+    signal.alarm(0)
     seal(mode)
     time.sleep(5)
 say(f"CHECKS: {len(checks)} ran, {checks.count(False)} failed")

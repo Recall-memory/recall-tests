@@ -80,13 +80,17 @@ func mouse(_ kind: CGEventType, _ point: CGPoint, _ button: CGMouseButton = .lef
 func focus(_ id: String) -> String {
     guard let app = running(id) else { return "missing" }
     if frontPID() == app.processIdentifier { return "ok" }
-    let open = Process()
-    open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    open.arguments = ["-b", id]
-    try? open.run()
-    open.waitUntilExit()
-    for _ in 0..<20 {
+    let element = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(element, 3)
+    AXUIElementSetAttributeValue(element, "AXFrontmost" as CFString, kCFBooleanTrue)
+    for turn in 0..<40 {
         if frontPID() == app.processIdentifier { return "ok" }
+        if turn == 10 {
+            let open = Process()
+            open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            open.arguments = ["-b", id]
+            try? open.run()
+        }
         usleep(100_000)
     }
     return "late"
