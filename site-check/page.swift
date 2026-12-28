@@ -159,6 +159,22 @@ struct Page: UIViewRepresentable {
         let jumped = await ended(within: 15)
         say("NOTE a jump to 2.5 s before the end: \(jumped ? "ends" : "doesn't end") \(await ask("JSON.stringify(seenFilm)")) \(await ask("film.state()"))")
     }
+    func pausing() async {
+        _ = await ask(PAUSE + ";'ok'")
+        for name in ["step", "question"] {
+            judge(await ask("pauseLook.show('\(name)')") == "ok", "\(name) is on the page")
+            await rest(1.5)
+            if name == "question" {
+                judge(await ask("pauseLook.press()") == "open", "the question opens")
+                await rest(1)
+                _ = await ask("pauseLook.show('question')")
+                await rest(1.5)
+            }
+            let seen = await ask("pauseLook.look('\(name)')")
+            await shot(name)
+            judge(seen.contains("\"faults\":[]"), "\(name) \(seen)")
+        }
+    }
     func fold() async {
         _ = await ask(ROW + ";'ok'")
         var place = ""
@@ -183,6 +199,7 @@ struct Page: UIViewRepresentable {
             let lines = await ask("String([...document.querySelectorAll('p')].filter(e=>e.checkVisibility()&&/^On your (phone|iPad)\\?\\s*Open recall-memory.com on your Mac\\.$/.test(e.innerText.trim())).length)")
             judge((Int(lines) ?? 0) >= 1, "the line that points to the Mac is in sight \(lines) times")
             judge(await ask("String([...document.querySelectorAll('a')].filter(e=>e.checkVisibility()&&/\\.dmg$/.test(e.href)).length)") == "0", "no button leads to the file")
+            if CommandLine.arguments.contains("pause") { await pausing(); say("end"); return }
             if CommandLine.arguments.contains("cover") { await covers(); await ending(); say("end"); return }
             if CommandLine.arguments.contains("film") { await playFilm(); await fold(); say("end"); return }
             let short = CommandLine.arguments.contains("row")

@@ -1,18 +1,18 @@
-name: The film's cover on the live page
+name: Two sentences about pausing on the live page
 
 on:
   push:
-    branches: [test/site-cover]
+    branches: [test/site-pause]
 
 permissions:
   contents: read
 
 concurrency:
-  group: site-cover
+  group: site-pause
   cancel-in-progress: false
 
 jobs:
-  cover:
+  look:
     if: github.repository == 'Recall-memory/recall-tests'
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 15
@@ -20,7 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {mac: macos-15, run: cover.sh}
+          - {mac: macos-15, run: pause.sh}
+          - {mac: xcode-27, run: site.sh}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,10 +34,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           LIVE: https://recall-memory.com/
           ROW_ONLY: 1
-          COVER_ONLY: 1
+          PAUSE_ONLY: 1
       - uses: actions/upload-artifact@v7
         if: ${{ always() }}
         with:
-          name: cover-${{ matrix.mac }}
+          name: pause-${{ matrix.mac }}
           path: ${{ runner.temp }}/look
           retention-days: 3
