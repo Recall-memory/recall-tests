@@ -27,7 +27,7 @@ window.openRow = {
     return JSON.stringify({ height: Math.round(b.height), bottom: Math.round(b.bottom), screen: innerHeight, lastWords: all.at(-1)?.textContent.trim().slice(-60), lastInside: !!last && last.bottom <= b.bottom + 1 && last.bottom <= innerHeight, nextBelow: !next || next.top >= b.bottom - 1 });
   },
   fold(n) {
-    const f = [...document.querySelectorAll("details")].find((e) => e.querySelector("summary").innerText.trim() === "How do I mark one test?");
+    const f = [...document.querySelectorAll("details")].find((e) => e.querySelector("summary").textContent.trim() === "How do I mark one test?");
     if (!f) return "none";
     for (let e = f.parentElement; e; e = e.parentElement) if (e.matches("details")) e.open = true;
     if (!f.open) f.querySelector("summary").click();

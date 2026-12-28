@@ -92,6 +92,17 @@ try:
         picture(f"cover-{width}")
         tell(look["rows"] == 3 and look["clearOfButton"] and look["inside"], f"the cover's three lines are clear of the button {json.dumps(look)}")
     call("POST", S + "/window/rect", {"width": 1280, "height": 900})
+    js(pathlib.Path(__file__).with_name("row.js").read_text())
+    for number in range(1, 5):
+        fold = js("return openRow.fold(arguments[0])", number - 1)
+        time.sleep(1.5)
+        if fold == "none":
+            break
+        picture(f"mark-{number}")
+        if json.loads(fold)["last"]:
+            break
+    mark = {} if fold == "none" else json.loads(fold)
+    tell(mark.get("open") and mark.get("ticket") and not mark.get("outside"), f"How do I mark one test? opens and stays inside the screen {fold}")
     time.sleep(1)
     js("return film.see()")
     time.sleep(1)

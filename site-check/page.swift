@@ -115,6 +115,7 @@ struct Page: UIViewRepresentable {
         judge(end.contains("\"cover\":true") && end.contains("Watch again"), "at the end the cover is back with Watch again \(end)")
     }
     func fold() async {
+        _ = await ask(ROW + ";'ok'")
         var place = ""
         for number in 1...6 {
             place = await ask("openRow.fold(\(number - 1))")
@@ -137,7 +138,7 @@ struct Page: UIViewRepresentable {
             let lines = await ask("String([...document.querySelectorAll('p')].filter(e=>e.checkVisibility()&&/^On your (phone|iPad)\\?\\s*Open recall-memory.com on your Mac\\.$/.test(e.innerText.trim())).length)")
             judge((Int(lines) ?? 0) >= 1, "the line that points to the Mac is in sight \(lines) times")
             judge(await ask("String([...document.querySelectorAll('a')].filter(e=>e.checkVisibility()&&/\\.dmg$/.test(e.href)).length)") == "0", "no button leads to the file")
-            if CommandLine.arguments.contains("film") { await playFilm(); say("end"); return }
+            if CommandLine.arguments.contains("film") { await playFilm(); await fold(); say("end"); return }
             let short = CommandLine.arguments.contains("row")
             if short { await shot("top"); await row(); await fold() }
             if CommandLine.arguments.contains("steps") { await steps(); say("end"); return }
@@ -175,7 +176,7 @@ struct Page: UIViewRepresentable {
             judge(!some.hasPrefix("0 ") && some.contains("moment") && none.hasPrefix("0 "), "the search demo answers: \(some), then \(none)")
             _ = await ask(search.replacingOccurrences(of: "WORD", with: "launch"))
             await shot("search")
-            let folds = await ask("(()=>{const all=[...document.querySelectorAll('details')];let n=0;for(const d of all){for(let e=d.parentElement;e;e=e.parentElement)if(e.matches('details'))e.open=true;const h=d.getBoundingClientRect().height,s=d.querySelector('summary');s.click();const up=d.open&&d.getBoundingClientRect().height>h+10;s.click();n+=up&&!d.open}return n+' of '+all.length})()")
+            let folds = await ask("(()=>{const all=[...document.querySelectorAll('details')];let n=0;for(const d of all){for(let e=d.parentElement;e;e=e.parentElement)if(e.matches('details'))e.open=true;d.open=false;const h=d.getBoundingClientRect().height,s=d.querySelector('summary');s.click();const up=d.open&&d.getBoundingClientRect().height>h+10;s.click();n+=up&&!d.open}return n+' of '+all.length})()")
             let parts = folds.components(separatedBy: " of ")
             judge(parts.count == 2 && parts[0] == parts[1] && parts[0] != "0", "\(folds) folded parts open and close")
             _ = await ask("(()=>{const d=document.querySelector('details.script');d.open=true;d.scrollIntoView({behavior:'instant'});return 'ok'})()")
