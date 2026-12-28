@@ -396,13 +396,11 @@ enum AskTool {
                 }
                 if scope.audio, source != .screen {
                     lookups += 1
-                    closest += try database.transcripts.segments(
-                        startedFrom: split,
+                    closest += try database.transcripts.firstSegments(
+                        from: split,
                         to: range.until,
-                        speaker: nil,
-                        limit: per,
-                        withTextOnly: true,
-                        micOnly: question.asksOwnWords
+                        micOnly: question.asksOwnWords,
+                        limit: per
                     ).map { .audio($0) }
                 }
             }
