@@ -44,7 +44,6 @@ struct KeptPicturesCommand: ParsableCommand {
     @Argument var folder: String
 
     func run() throws {
-        setbuf(stdout, nil)
         let directory = data.directory
         try TestHooksGate.check(directory)
         guard let database = try RecallDatabase.openExisting(in: directory) else {
@@ -108,7 +107,10 @@ struct KeptPicturesCommand: ParsableCommand {
                 let siblings = offsets[picture.movie] ?? []
                 let place = PiecePlace(offset: picture.offset, among: siblings)
                 triedIn[place, default: 0] += 1
-                if tried.isMultiple(of: 50) { print("SO FAR \(tried) tried, \(closed) closed") }
+                if tried.isMultiple(of: 50) {
+                    print("SO FAR \(tried) tried, \(closed) closed")
+                    fflush(nil)
+                }
                 let movie = { try bytes(of: picture, files: files, coverage: coverage) }
                 let open = { try image(of: picture, reader: reader, movie: movie) }
                 let opened: CGImage
@@ -124,6 +126,7 @@ struct KeptPicturesCommand: ParsableCommand {
                         "\(place.rawValue), \(words), \(again) of 3 more tries open, \(error)"
                     )
                     if closed <= 60 { explain(picture, movie: movie, number: closed) }
+                    fflush(nil)
                     continue
                 }
                 print("OPENED \(display)")
@@ -138,6 +141,7 @@ struct KeptPicturesCommand: ParsableCommand {
             print("GROUP \(place.rawValue) \(triedIn[place] ?? 0) \(closedIn[place] ?? 0)")
         }
         print("ALL TRIED \(tried), closed \(closed)")
+        fflush(nil)
     }
 
     private static func words(for picture: KeptPicture, among offsets: [Int]) -> String {
