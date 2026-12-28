@@ -1,0 +1,32 @@
+name: Half an hour in the Timeline
+
+on:
+  push:
+    branches: [test/half-hour]
+
+permissions:
+  contents: read
+
+jobs:
+  half-hour:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build
+        timeout-minutes: 30
+        run: swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: Half an hour in the Timeline and Replay
+        timeout-minutes: 28
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter '[./](halfAnHourOfFilm|halfAnHourOfFilmUntouched|halfAnHourOfCall|halfAnHourOfReading|halfAnHourOnTwoDisplays)[(/]' 2>&1 | tee "$RUNNER_TEMP/half.txt"
+          grep "^HALF-HOUR" "$RUNNER_TEMP/half.txt"
+          test "$(grep -c "^HALF-HOUR" "$RUNNER_TEMP/half.txt")" = 6
+          grep -Eq 'Test run with 5 tests? .*passed' "$RUNNER_TEMP/half.txt"
+          echo "HALF HOUR COMPLETE"
