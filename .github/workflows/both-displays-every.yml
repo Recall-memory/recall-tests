@@ -15,7 +15,7 @@ permissions:
 jobs:
   both-displays-every:
     runs-on: xcode-27
-    timeout-minutes: 65
+    timeout-minutes: 85
     env:
       APP_COMMIT: cea044fd280720a3278322b077aced658f5b3e98
     steps:
@@ -47,7 +47,7 @@ jobs:
           P
           swift build --product recall
       - name: Two displays from the start, then coming and going, every window saved
-        timeout-minutes: 22
+        timeout-minutes: 45
         run: |
           set -o pipefail
           export KEPT_READER="$RUNNER_TEMP/src/.build/debug/recall"

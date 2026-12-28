@@ -166,7 +166,7 @@ class Recall:
     def kept(self, since, until, name="local"):
         folder = KEPT / name
         folder.mkdir(exist_ok=True)
-        code, text = run(READER, "debug", "kept-pictures", since, until, folder, env=self.env, limit=300)
+        code, text = run(READER, "debug", "kept-pictures", since, until, folder, env=self.env, limit=900)
         found, files, ordinary = {}, {}, None
         for line in text.splitlines():
             words = line.split(" ", 3)
@@ -176,6 +176,11 @@ class Recall:
                 files.setdefault(int(words[1]), []).append((float(words[2]), pathlib.Path(words[3])))
             elif words[0] == "ORDINARY":
                 ordinary = int(words[1])
+        closed = [line for line in text.splitlines() if line.startswith("CLOSED")]
+        opened = sum(line.startswith("OPENED") for line in text.splitlines())
+        check(f"{name}: every kept picture opens", code == 0 and "ALL TRIED" in text and opened and not closed, f"{opened} opened, {len(closed)} not, of {sum(map(len, found.values()))}")
+        for line in closed[:40]:
+            say("   ", line)
         if code != 0 or ordinary is None:
             say("  reader:", code, text[-400:])
         return found, files, ordinary

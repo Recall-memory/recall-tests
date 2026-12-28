@@ -1,3 +1,4 @@
+import AVFoundation
 import ArgumentParser
 import Foundation
 import RecallCore
@@ -28,28 +29,63 @@ struct KeptPicturesCommand: ParsableCommand {
         for frame in frames {
             print("KEPT \(frame.displayID) \(frame.capturedAt.timeIntervalSince1970)")
         }
+        print("ORDINARY \(try database.video.frames(from: start, to: end).count)")
+        var movies: [String: Data] = [:]
         for (display, all) in Dictionary(grouping: frames, by: \.displayID) {
             let step = max(1, all.count / 12)
-            for index in stride(from: 0, to: all.count, by: step).prefix(14) {
-                let frame = all[index]
-                let movie = frame.movie
-                let bytes = try coverage.movieStore().read(
-                    movie.file,
-                    sealedSHA256: movie.sealedSHA256
-                )
-                let image = try RunLoopWait.run {
-                    try await MemoryMovieFrame.image(
-                        movie: bytes,
-                        offsetMilliseconds: frame.offsetMilliseconds,
-                        elapsed: frame.capturedAt.timeIntervalSince(movie.startedAt)
-                    )
+            for (index, frame) in all.enumerated() {
+                let bytes = try movies[frame.movie.file] ?? read(frame.movie, from: coverage)
+                movies[frame.movie.file] = bytes
+                let first = Result { try image(of: frame, in: bytes) }
+                guard case .success(let picture) = first else {
+                    report(frame, index: index, bytes: bytes)
+                    continue
                 }
+                print("OPENED \(display)")
+                guard index.isMultiple(of: step), index / step < 14 else { continue }
                 let file = URL(fileURLWithPath: folder)
                     .appendingPathComponent("\(display)-\(index).png")
-                try FrameReader.writePNG(image, to: file)
+                try FrameReader.writePNG(picture, to: file)
                 print("FILE \(display) \(frame.capturedAt.timeIntervalSince1970) \(file.path)")
             }
         }
-        print("ORDINARY \(try database.video.frames(from: start, to: end).count)")
+        print("ALL TRIED")
+    }
+
+    private func read(_ movie: LocalOnlyMovie, from coverage: CoverageReader) throws -> Data {
+        try coverage.movieStore().read(movie.file, sealedSHA256: movie.sealedSHA256)
+    }
+
+    private func image(of frame: LocalOnlyFrame, in bytes: Data) throws -> CGImage {
+        try RunLoopWait.run {
+            try await MemoryMovieFrame.image(
+                movie: bytes,
+                offsetMilliseconds: frame.offsetMilliseconds,
+                elapsed: frame.capturedAt.timeIntervalSince(frame.movie.startedAt)
+            )
+        }
+    }
+
+    private func report(_ frame: LocalOnlyFrame, index: Int, bytes: Data) {
+        let elapsed = frame.capturedAt.timeIntervalSince(frame.movie.startedAt)
+        let again = (try? image(of: frame, in: bytes)) != nil
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let fromFile =
+            (try? bytes.write(to: file)) != nil
+            && (try? RunLoopWait.run {
+                try await ExactFrameImage.image(
+                    in: AVURLAsset(url: file),
+                    milliseconds: frame.offsetMilliseconds,
+                    elapsed: elapsed
+                )
+            }) != nil
+        let apart = elapsed * 1000 - Double(frame.offsetMilliseconds)
+        print(
+            "CLOSED \(frame.displayID) \(frame.capturedAt.timeIntervalSince1970) index \(index)",
+            "offset \(frame.offsetMilliseconds) ms apart \(apart) ms",
+            "second try \(again) from a file \(fromFile)"
+        )
     }
 }
