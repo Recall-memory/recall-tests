@@ -122,10 +122,12 @@ def show_page(name, display, how="window"):
 
 
 class Recall:
-    def __init__(self, name):
+    def __init__(self, name, pieces=30):
         self.data = WORK / name / "data"
         self.data.mkdir(parents=True, mode=0o700)
-        self.env = dict(os.environ, RECALL_DATA_DIR=str(self.data), RECALL_MODELS_DIR=str(WORK / "models"), RECALL_KEYCHAIN_SERVICE=f"crashtest.displays.{name}", RECALL_TEST_HOOKS="1", RECALL_VIDEO_SEGMENT_SECONDS="30")
+        self.env = dict(os.environ, RECALL_DATA_DIR=str(self.data), RECALL_MODELS_DIR=str(WORK / "models"), RECALL_KEYCHAIN_SERVICE=f"crashtest.displays.{name}", RECALL_TEST_HOOKS="1")
+        if pieces:
+            self.env["RECALL_VIDEO_SEGMENT_SECONDS"] = str(pieces)
         config = self.data / "config.json"
         config.write_text(json.dumps({"visualRecord": {"maxFramesPerSecond": 1}, "server": {"port": PORT + 1}}))
         config.chmod(0o600)
@@ -384,6 +386,66 @@ def every_change(name):
     judge_marks(recall, name, until)
 
 
+def open_all(recall, name, since, until):
+    folder = KEPT / name
+    folder.mkdir(exist_ok=True)
+    log = KEPT / f"{name}-pictures.txt"
+    command = [str(word) for word in (READER, "debug", "kept-pictures", since - 3600, until + 3600, folder)]
+    tried = closed = None
+    ways, kept = {}, 0
+    with open(log, "w") as out:
+        reading = subprocess.Popen(command, env=recall.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        children.append(reading)
+        for line in reading.stdout:
+            out.write(line)
+            kept += line.startswith("KEPT")
+            if line.startswith(("CLOSED", "    ", "GROUP", "WAY", "PIECES", "ORDINARY", "SO FAR", "ALL TRIED", "Error")):
+                say("  ", line.rstrip()[:1400])
+            if line.startswith("WAY"):
+                words = line.split()
+                ways[words[1]] = (int(words[2]), int(words[4]))
+            if line.startswith("ALL TRIED"):
+                words = line.replace(",", "").split()
+                tried, closed = int(words[2]), int(words[4])
+        reading.wait()
+    check(f"{name}: every saved picture was tried", reading.returncode == 0 and tried, f"{tried} tried, code {reading.returncode}")
+    say(f"   {kept} of {tried} only on this Mac")
+    for way in ("memory", "file"):
+        count, shut = ways.get(way, (0, 0))
+        check(f"{name}: every saved picture opens from {way}", count and shut == 0, f"{shut} of {count} stay closed at the first try")
+    check(f"{name}: no saved picture stays closed either way", tried and closed == 0, f"{closed} of {tried}")
+
+
+def count_all(name, pieces, alone, turns, together, every=False):
+    main = main_display()
+    recall = Recall(name, pieces)
+    if every:
+        recall.save_every_window()
+    first = show_page("first", main)
+    check(f"{name}: video starts", recall.wait_until_filming(), recall.video())
+    since = time.time()
+    time.sleep(alone)
+    for turn in range(1, turns + 1):
+        say(f"  ADDING at {time.time():.1f}")
+        second, number = add_display(1440, 900, 5000, 0)
+        if not check(f"{name}: a second display starts, turn {turn}", number):
+            break
+        page = show_page("second", number)
+        time.sleep(together)
+        say(f"  REMOVING at {time.time():.1f}", recall.video())
+        end(second)
+        time.sleep(3)
+        end(page)
+        time.sleep(20)
+    until = time.time()
+    if every:
+        check(f"{name}: the choice is still on at the end", recall.saves_every_window())
+    recall.quit()
+    end(first)
+    say("  ROWS", recall.total(since - 3600, until + 3600))
+    open_all(recall, name, since, until)
+
+
 def main_display():
     return next(number for number, place in displays().items() if place == "main")
 
@@ -467,6 +529,12 @@ CASE = {
     "place": lambda: two_displays("place", 1280, 720, -5000, -300, "window", 80),
     "every": lambda: every_window("every"),
     "every-change": lambda: every_change("every-change"),
+    "short": lambda: count_all("short", 10, 30, 1, 150),
+    "count": lambda: count_all("count", 30, 45, 2, 220),
+    "normal": lambda: count_all("normal", None, 10, 1, 330),
+    "short-every": lambda: count_all("short-every", 10, 30, 1, 150, every=True),
+    "count-every": lambda: count_all("count-every", 30, 45, 2, 220, every=True),
+    "normal-every": lambda: count_all("normal-every", None, 10, 1, 330, every=True),
     "full": lambda: two_displays("full", 1600, 1000, 5000, 0, "full", 80),
 }
 

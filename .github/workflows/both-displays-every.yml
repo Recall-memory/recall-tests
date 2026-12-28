@@ -1,4 +1,4 @@
-name: Both displays, every window
+name: Both displays, every window, open every picture
 
 on:
   push:
@@ -13,7 +13,7 @@ permissions:
   actions: read
 
 jobs:
-  both-displays-every:
+  both-displays-open:
     runs-on: xcode-27
     timeout-minutes: 85
     env:
@@ -30,7 +30,7 @@ jobs:
           run-id: 52141886736
           github-token: ${{ github.token }}
       - name: Build the reader from the same code
-        timeout-minutes: 35
+        timeout-minutes: 30
         run: |
           git diff --exit-code "$APP_COMMIT" HEAD -- Sources Package.swift Package.resolved
           git worktree add -q --detach "$RUNNER_TEMP/src" "$APP_COMMIT"
@@ -46,17 +46,45 @@ jobs:
           once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, KeptPicturesCommand.self]")
           P
           swift build --product recall
-      - name: Two displays from the start, then coming and going, every window saved
-        timeout-minutes: 45
+          echo "KEPT_READER=$RUNNER_TEMP/src/.build/debug/recall" >> "$GITHUB_ENV"
+      - name: Pieces of 10 seconds
+        timeout-minutes: 15
         run: |
           set -o pipefail
-          export KEPT_READER="$RUNNER_TEMP/src/.build/debug/recall"
-          caffeinate -d -i /usr/bin/python3 -B Tests/BothDisplays/run.py zip/Recall-test-only.zip every every-change 2>&1 | tee "$RUNNER_TEMP/every.txt"
+          caffeinate -d -i /usr/bin/python3 -B Tests/BothDisplays/run.py zip/Recall-test-only.zip short-every 2>&1 | tee "$RUNNER_TEMP/short.txt"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: both-displays-every
+          name: open-short
           path: |
-            ${{ runner.temp }}/every.txt
+            ${{ runner.temp }}/short.txt
+            ${{ runner.temp }}/kept
+          retention-days: 7
+      - name: Pieces of 30 seconds
+        if: ${{ !cancelled() && env.KEPT_READER != '' }}
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          caffeinate -d -i /usr/bin/python3 -B Tests/BothDisplays/run.py zip/Recall-test-only.zip count-every 2>&1 | tee "$RUNNER_TEMP/count.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: open-count
+          path: |
+            ${{ runner.temp }}/count.txt
+            ${{ runner.temp }}/kept
+          retention-days: 7
+      - name: Pieces of 5 minutes, as in real use
+        if: ${{ !cancelled() && env.KEPT_READER != '' }}
+        timeout-minutes: 25
+        run: |
+          set -o pipefail
+          caffeinate -d -i /usr/bin/python3 -B Tests/BothDisplays/run.py zip/Recall-test-only.zip normal-every 2>&1 | tee "$RUNNER_TEMP/normal.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: open-normal
+          path: |
+            ${{ runner.temp }}/normal.txt
             ${{ runner.temp }}/kept
           retention-days: 7
