@@ -1,0 +1,131 @@
+name: Search hint and replay list
+
+on:
+  push:
+    branches: [test/window-hint-15]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: window-hint-15
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        run: swift build -c release --product RecallApp -Xswiftc -enable-testing
+      - name: Pack
+        shell: bash
+        run: |
+          from="$(swift build -c release --product RecallApp -Xswiftc -enable-testing --show-bin-path)"
+          mkdir -p "$RUNNER_TEMP/program"
+          cp "$from/RecallApp" "$RUNNER_TEMP/program/WindowPictures"
+          find "$from" -maxdepth 1 \( -name '*.framework' -o -name '*.bundle' -o -name '*.dylib' \) -exec cp -R {} "$RUNNER_TEMP/program/" \;
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/program.tgz" program
+          ls "$RUNNER_TEMP/program"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program
+          path: ${{ runner.temp }}/program.tgz
+          if-no-files-found: error
+          retention-days: 2
+  draw:
+    needs: build
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15, macos-26]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: program
+          path: ${{ runner.temp }}/got
+      - name: Draw the pictures
+        shell: bash
+        run: |
+          sw_vers
+          tar -C "$RUNNER_TEMP/got" -xzf "$RUNNER_TEMP/got/program.tgz"
+          area=com.apple.universalaccess
+          defaults write "$area" reduceTransparency -bool false || sudo -n defaults write "$HOME/Library/Preferences/$area" reduceTransparency -bool false || echo "Reduce Transparency can't be switched off here."
+          WINDOW_PICTURES="$RUNNER_TEMP/pictures" "$RUNNER_TEMP/got/program/WindowPictures"
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: hint-pictures-${{ matrix.mac }}
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: warn
+          retention-days: 7
+  tests:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        run: scripts/ci.sh build
+      - name: The new tests and those of the themes and Settings
+        shell: bash
+        run: |
+          red=0
+          for name in aLongerReplayKeepsTheCurrentMomentInViewAndARefreshStaysPut WindowThemeTests SettingsSearchTests; do
+            swift test --skip-build --no-parallel --filter "[./]$name[(/]" 2>&1 | tee "$RUNNER_TEMP/one.txt" || red=1
+            grep -Eq 'Test run with [1-9][0-9]* tests?.* passed after' "$RUNNER_TEMP/one.txt" || { echo "RED $name"; red=1; }
+          done
+          exit "$red"
+      - name: Without the repair the list test must fail
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          python3 - <<'END'
+          import pathlib
+          place = pathlib.Path("Sources/RecallApp/MomentTimeline.swift")
+          text = place.read_text()
+          part = """            .onChange(of: player.window.map { Int($0.duration.rounded()) }) {
+                          if let current = player.currentLine { proxy.scrollTo(current, anchor: .center) }
+                      }
+          """
+          assert text.count(part) == 1
+          place.write_text(text.replace(part, ""))
+          END
+          scripts/ci.sh build
+          if swift test --skip-build --no-parallel --filter '[./]aLongerReplayKeepsTheCurrentMomentInViewAndARefreshStaysPut[(/]' > "$RUNNER_TEMP/without.txt" 2>&1; then
+            cat "$RUNNER_TEMP/without.txt"; echo "GREEN WITHOUT THE REPAIR"; exit 1
+          fi
+          grep -E 'Expectation failed' "$RUNNER_TEMP/without.txt"
+      - name: A list that jumps at every refresh must fail
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          git checkout -- Sources/RecallApp/MomentTimeline.swift
+          python3 - <<'END'
+          import pathlib
+          place = pathlib.Path("Sources/RecallApp/MomentTimeline.swift")
+          text = place.read_text()
+          part = ".onChange(of: player.window.map { Int($0.duration.rounded()) })"
+          assert text.count(part) == 1
+          place.write_text(text.replace(part, ".onChange(of: player.window?.end)"))
+          END
+          scripts/ci.sh build
+          if swift test --skip-build --no-parallel --filter '[./]aLongerReplayKeepsTheCurrentMomentInViewAndARefreshStaysPut[(/]' > "$RUNNER_TEMP/jumps.txt" 2>&1; then
+            cat "$RUNNER_TEMP/jumps.txt"; echo "GREEN ALTHOUGH IT JUMPS"; exit 1
+          fi
+          grep -E 'Expectation failed' "$RUNNER_TEMP/jumps.txt"
