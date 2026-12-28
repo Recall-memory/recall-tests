@@ -5,16 +5,15 @@ if os.environ.get("CLOUD_JOB") != "1" or subprocess.run(["/usr/sbin/sysctl", "-n
 here = pathlib.Path(__file__).resolve().parent
 work = pathlib.Path(sys.argv[1])
 out = pathlib.Path(sys.argv[2])
-BEGAN, SIZE, LIMIT = time.time(), 3_000_000, 1500
+BEGAN, SIZE, LIMIT = time.time(), 3_000_000, 1200
 OPTIONS = ["--no-first-run", "--no-default-browser-check"]
 BROWSERS = {
     "Google Chrome": ("com.google.Chrome", "chrome"),
     "Microsoft Edge": ("com.microsoft.edgemac", "edge"),
-    "Safari": ("com.apple.Safari", None),
 }
-WAITS = (0, 1, 3, 8)
-WAYS = ("link", "typed", "tab", "letters")
-TABS = 60
+WAITS = (1, 3, 8)
+WAYS = ("letters", "into")
+COUNTS = (1, 10, 20)
 notes, seen = [], {}
 
 
@@ -104,7 +103,7 @@ def one_round(look, hands, bundle, middle, name, number, way, wait, state):
     a, b = f"{bundle[-4:]}{number:02d}a", f"{bundle[-4:]}{number:02d}b"
     target = address(b, wait)
     hands("key 37 cmd")
-    hands("type " + address(a, to=target if way in ("link", "letters") else ""))
+    hands("type " + address(a, to=target if way in ("letters", "into") else ""))
     hands("key 36")
     if not wait_for("loaded", a, 20):
         return note(f"ROUND {name} {state} {number} {way} wait {wait} NOT PLAYED, the first page")
@@ -118,21 +117,15 @@ def one_round(look, hands, bundle, middle, name, number, way, wait, state):
             hands("type zq")
             steps.append((time.time(), "two letters typed"))
             time.sleep(0.8)
-        if way == "tab":
-            hands("key 17 cmd")
-            steps.append((time.time(), "new tab"))
-            time.sleep(0.8)
-        if way in ("link", "letters"):
-            steps.append((time.time(), "click"))
+        steps.append((time.time(), "click"))
+        hands(f"click {middle[0]} {middle[1]}")
+        if way == "letters" and not wait_for("drawn", b, 1):
+            steps.append((time.time(), "second click"))
             hands(f"click {middle[0]} {middle[1]}")
-        else:
+        if way == "into" and wait_for("drawn", b, 15):
+            time.sleep(0.3)
+            steps.append((time.time(), "field chosen while loading"))
             hands("key 37 cmd")
-            steps.append((time.time(), "field chosen"))
-            hands("type " + target)
-            steps.append((time.time(), "typed"))
-            time.sleep(0.4)
-            steps.append((time.time(), "return"))
-            hands("key 36")
         drawn = wait_for("drawn", b, 15)
         time.sleep(max(0, (drawn or time.time()) + wait + 1.5 - time.time()))
         over.set()
@@ -148,13 +141,11 @@ def one_round(look, hands, bundle, middle, name, number, way, wait, state):
         time.sleep(0.02)
     actor.join(30)
     drawn, loaded = seen.get(("drawn", b)), seen.get(("loaded", b))
-    if way == "tab":
-        hands("key 13 cmd")
-        time.sleep(0.8)
     if not drawn:
-        return note(f"ROUND {name} {state} {number} {way} wait {wait} NOT PLAYED, the second page")
+        note(f"ROUND {name} {state} {number} {way} wait {wait} NOT PLAYED, the second page", [step for _, step in steps])
+        return note("   LAST LOOK", json.dumps(reads[-1][1])[:420] if reads else "none")
     kinds = ("title", "document", "area", "bar", "heading")
-    start = steps[-1][0]
+    start = next(at for at, step in steps if step == "click")
     news = {kind: next((round(at - drawn, 2) for at, read in reads if at >= start and whose(read.get(kind), a, b) == "new"), None) for kind in kinds}
     found = next((at_read for at_read, (at, read) in enumerate(reads) if at >= start and whose(read.get("title"), a, b) == "new"), None)
     note(f"ROUND {name} {state} {number} {way} wait {wait} | loaded {loaded - drawn if loaded else -1:.2f} after drawn | first new, seconds after drawn", json.dumps(news))
@@ -180,7 +171,6 @@ def about(look, bundle, tabs, name):
 
 
 def main():
-    note("ORDER every look asks title, window address, field, page address, heading, one after the other")
     note("ACCESS", run(work / "look", "access")[1], "MACOS", run("/usr/bin/sw_vers", "-productVersion")[1])
     look, hands = Helper("read"), Helper("hands")
     played = 0
@@ -189,37 +179,34 @@ def main():
         if not pathlib.Path(app).exists():
             note("MISSING", name)
             continue
-        if folder:
-            note("MARK", name, run("/usr/bin/xattr", "-p", "com.apple.quarantine", app)[0] == 0, "REMOVED", run("/usr/bin/sudo", "-n", "/usr/bin/xattr", "-dr", "com.apple.quarantine", app, limit=120)[0])
+        note("MARK", name, run("/usr/bin/xattr", "-p", "com.apple.quarantine", app)[0] == 0, "REMOVED", run("/usr/bin/sudo", "-n", "/usr/bin/xattr", "-dr", "com.apple.quarantine", app, limit=120)[0])
         first = f"{bundle[-4:]}xxa"
         show(name, folder, address(first))
         note("START", name, bool(wait_for("loaded", first, 90)), run("/usr/bin/defaults", "read", app + "/Contents/Info", "CFBundleShortVersionString")[1])
         time.sleep(3)
         try:
-            place = about(look, bundle, 1, name + " plain")
+            place = about(look, bundle, 1, name)
             middle = (place["x"], place["y"])
         except (ValueError, KeyError):
             note("NO WINDOW", name)
             continue
-        ways = WAYS if folder else ("link", "typed")
-        halves = [[(way, wait, half) for way in ways for wait in WAITS] for half in range(2 if folder else 1)]
-        for half in halves:
-            random.Random(5).shuffle(half)
-        enhanced = False
-        for number, (way, wait, half) in enumerate(one for part in halves for one in part):
-            if time.time() - BEGAN > LIMIT - 200:
+        rounds = [(way, wait) for _ in range(2) for way in WAYS for wait in WAITS]
+        random.Random(5).shuffle(rounds)
+        for number, (way, wait) in enumerate(rounds):
+            if time.time() - BEGAN > LIMIT - 300:
                 note("NO TIME", name, number)
                 break
-            if half and not enhanced and bundle == "com.google.Chrome":
-                enhanced = True
-                note("ENHANCED", name, look("enhance " + bundle))
-                time.sleep(3)
-            played += one_round(look, hands, bundle, middle, name, number, way, wait, "enhanced" if enhanced else "plain") is True
-        if folder:
-            show(name, folder, *[address(f"{bundle[-4:]}t{at:02d}a") for at in range(TABS - 1)])
-            wait_for("loaded", f"{bundle[-4:]}t{TABS - 2:02d}a", 60)
-            time.sleep(5)
-            about(look, bundle, TABS, name + (" enhanced" if enhanced else " plain"))
+            played += one_round(look, hands, bundle, middle, name, number, way, wait, "plain") is True
+        opened = 1
+        for count in COUNTS:
+            while opened < count:
+                n = f"{bundle[-4:]}w{opened:02d}a"
+                show(name, folder, "--new-window", address(n))
+                wait_for("loaded", n, 20)
+                opened += 1
+            time.sleep(3)
+            for turn in range(3):
+                note("MANY", name, "windows wanted", count, "turn", turn, look("many " + bundle))
         run("/usr/bin/killall", "-KILL", name)
         time.sleep(2)
     note("PLAYED", played)

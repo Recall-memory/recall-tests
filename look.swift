@@ -106,7 +106,9 @@ final class Reader {
 
     func read() -> [String: Any] {
         let began = Date()
-        guard let windows = value(app, "AXWindows") as? [AXUIElement], let window = windows.first else {
+        guard let windows = value(app, "AXWindows") as? [AXUIElement],
+            let window = windows.first(where: { !["none", ""].contains(text(value($0, "AXTitle"))) })
+        else {
             return ["error": "no window"]
         }
         var answer: [String: Any] = [
@@ -158,6 +160,63 @@ final class Reader {
         return [count, index, queue.count]
     }
 
+    func several(_ element: AXUIElement, _ names: [String]) -> [AnyObject]? {
+        var found: CFArray?
+        let result = AXUIElementCopyMultipleAttributeValues(element, names as CFArray, [], &found)
+        guard result == .success, let all = found as? [AnyObject], all.count == names.count else { return nil }
+        return all
+    }
+
+    func bar(in window: AXUIElement) -> (AXUIElement?, Int) {
+        var queue = [window]
+        var index = 0
+        while index < queue.count, index < 2000 {
+            let node = queue[index]
+            index += 1
+            guard let both = several(node, ["AXRole", "AXChildren"]) else { continue }
+            let role = both[0] as? String ?? ""
+            if role == "AXWebArea" { continue }
+            if role == "AXTextField" { return (node, index - 1) }
+            queue += both[1] as? [AXUIElement] ?? []
+        }
+        return (nil, index)
+    }
+
+    func many() -> [String: Any] {
+        var listed: [AXUIElement] = []
+        let listing = microseconds { listed = value(app, "AXWindows") as? [AXUIElement] ?? [] }
+        var bars: [AXUIElement] = []
+        var searches: [Int] = []
+        var before: [Int] = []
+        for window in listed {
+            var found: (AXUIElement?, Int) = (nil, 0)
+            searches.append(microseconds { found = bar(in: window) })
+            before.append(found.1)
+            if let one = found.0 { bars.append(one) }
+        }
+        var single: [Int] = []
+        var rounds: [Int] = []
+        for _ in 0..<50 {
+            var sum = 0
+            for one in bars {
+                let took = microseconds { _ = several(one, ["AXRole", "AXValue", "AXFocused", "AXWindow"]) }
+                single.append(took)
+                sum += took
+            }
+            rounds.append(sum)
+            usleep(20_000)
+        }
+        single.sort()
+        rounds.sort()
+        return [
+            "windows": listed.count, "listing_us": listing, "fields": bars.count,
+            "search_us": searches, "search_sum_us": searches.reduce(0, +), "elements_before": before,
+            "question_middle_us": single.isEmpty ? -1 : single[single.count / 2],
+            "question_slowest_us": single.last ?? -1,
+            "all_windows_middle_us": rounds[rounds.count / 2], "all_windows_slowest_us": rounds.last ?? -1,
+        ]
+    }
+
     func enhance() -> [String: Any] {
         let result = AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
         return ["enhanced": Int(result.rawValue)]
@@ -194,6 +253,7 @@ func serveReads() {
         switch parts[0] {
         case "about": line(reader!.1.about())
         case "enhance": line(reader!.1.enhance())
+        case "many": line(reader!.1.many())
         default: line(reader!.1.read())
         }
     }

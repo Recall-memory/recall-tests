@@ -1,8 +1,8 @@
-name: Page fields
+name: Window count
 
 on:
   push:
-    branches: [test/page-fields]
+    branches: [test/window-count]
 
 permissions:
   contents: read
