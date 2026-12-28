@@ -8,6 +8,14 @@ struct AskQuestion: Equatable, Sendable {
         let prefix: Bool
         let weight: Double
         var exact = false
+        var version = false
+
+        func matches(_ token: String, at offset: Int) -> Bool {
+            let piece = pieces[offset]
+            if token == piece { return true }
+            if prefix, offset == pieces.count - 1 { return token.hasPrefix(piece) }
+            return version && offset == 0 && token.first == "v" && token.dropFirst() == piece
+        }
     }
 
     struct Time: Equatable, Sendable {
@@ -214,7 +222,8 @@ struct AskQuestion: Equatable, Sendable {
                 pieces: kept.pieces,
                 prefix: kept.prefix,
                 weight: max(kept.weight, term.weight),
-                exact: kept.exact || term.exact
+                exact: kept.exact || term.exact,
+                version: kept.version
             )
             places[index].append(position)
         }
@@ -388,6 +397,18 @@ struct AskQuestion: Equatable, Sendable {
         let proper = letters && !first && raw.first?.isUppercase == true
         guard letters, !identifier, !proper else {
             let weight: Double = identifier ? 3 : proper ? 2 : 1.5
+            if raw.wholeMatch(of: /[vV]?[0-9]+(\.[0-9]+)+/) != nil {
+                let number = raw.drop { "vV".contains($0) }
+                return Term(
+                    shown: raw,
+                    search: String(number),
+                    pieces: number.split(separator: ".").map(String.init),
+                    prefix: false,
+                    weight: weight,
+                    exact: true,
+                    version: true
+                )
+            }
             return Term(
                 shown: raw,
                 search: raw,
