@@ -2,7 +2,7 @@ name: Both displays
 
 on:
   push:
-    branches: [test/both-displays]
+    branches: [test/both-displays-27]
 
 concurrency:
   group: both-displays-${{ github.ref }}
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   both-displays:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
