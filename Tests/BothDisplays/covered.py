@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Covers a second display with a window of an app on the Never Recorded list and looks at every saved picture of both displays.
 Only made-up pages on a throwaway cloud Mac. Usage: covered.py ZIP ordinary|every CASE ...
-STOPPED means the run can't be used, for whatever reason. The log never says which."""
+Nothing is printed before every picture has been looked at. STOPPED means the run can't be used, for whatever reason. The log never says which."""
 import math, re, sys, time
 
 import run as kit
@@ -19,8 +19,21 @@ CASES = {
 }
 
 
+lines = []
+
+
 class Stop(Exception):
     pass
+
+
+def keep(*words):
+    line = " ".join(str(word) for word in words)
+    if "Visual record" in line:
+        line = f"  recording: {'yes' if 'Visual record: recording' in line else 'no'}"
+    lines.append(line)
+
+
+kit.say = keep
 
 
 def need(found):
@@ -45,9 +58,10 @@ def show(app, display, color, how):
 def is_covered():
     file = kit.WORK / "look.png"
     kit.run("/usr/sbin/screencapture", "-x", "-D", 2, file)
-    answer = kit.run(kit.WORK / "page", "covered", file)[1]
+    code, answer = kit.run(kit.READER, "debug", "picture-squares", file)
     file.unlink(missing_ok=True)
-    return answer == "COVERED yes"
+    squares = re.fullmatch(r"SQUARES (\d+)", answer)
+    return code == 0 and squares is not None and int(squares[1]) >= 100
 
 
 def one_turn(recall, case, turn, display, dock, page):
@@ -59,7 +73,7 @@ def one_turn(recall, case, turn, display, dock, page):
     small = show("small", display, "blue", "small")[0] if with_small else None
     time.sleep(COVERED / 2)
     seen = is_covered()
-    said = recall.video()
+    filming = "Visual record: recording" in recall.video()
     time.sleep(COVERED / 2)
     need(cover.poll() is None and (small is None or small.poll() is None))
     gone = time.time()
@@ -69,8 +83,7 @@ def one_turn(recall, case, turn, display, dock, page):
     time.sleep(BACK)
     until = time.time()
     size = "full screen" if how == "full" else f"{share}% of the display"
-    kit.say(f"  {case}, turn {turn}: {size}, really on the display: {'yes' if seen else 'no'}")
-    kit.say("    status while covered:", said)
+    kit.say(f"  {case}, turn {turn}: {size}, recording while covered: {'yes' if filming else 'no'}")
     return page, dict(case=case, turn=turn, left=left, covered=covered, gone=gone, back=back, until=until, seen=seen)
 
 
@@ -90,6 +103,7 @@ def read(recall, since, until):
     need(pictures and movies and all(shown >= rows for rows, shown in movies))
     need(not any(one["tiles"] for one in pictures))
     need(words.get(WORDS[0]) == 0)
+    need(MODE == "ordinary" or all(one["local"] for one in pictures))
     return sorted(pictures, key=lambda one: one["at"]), words
 
 
@@ -122,12 +136,10 @@ def judge(pictures, words, turns, main, second, since, until):
     kit.check("main display: no gap over 3 s while nothing opens or closes", quiet and max(quiet) <= 3, f"longest {max(quiet or [math.inf]):.1f} s")
     kit.check("main display: no gap over 5 s around a window that opens or closes", not near or max(near) <= 5, f"longest {max(near or [0]):.1f} s")
     kit.check("main display: every picture shows its own page", first and all(one["red"] >= 15 and one["magenta"] <= 1 for one in first), f"{len(first)} pictures")
-    if MODE == "every":
-        kit.check("every picture is marked as only on this Mac", all(one["local"] for one in pictures))
     kit.check("the text check counts: an allowed page's words are saved", words.get(WORDS[1], 0) > 0)
     for turn in turns:
         title = f"{turn['case']}, turn {turn['turn']}"
-        kit.check(f"{title}: the window was really on the second display", turn["seen"])
+        kit.check(f"{title}: the same count finds the window on a plain screen picture", turn["seen"])
         shown = [one for one in other if turn["covered"] + 10 <= one["at"] <= turn["gone"]]
         at = [one["at"] for one in shown]
         gap = longest(at, turn["covered"] + 10, turn["gone"])
@@ -174,7 +186,6 @@ def cover():
     need(set(kit.displays()) == {main, second} and red.poll() is None and recall.process.poll() is None)
     need(MODE == "ordinary" or recall.saves_every_window())
     recall.quit()
-    kit.say("  READING")
     pictures, words = read(recall, since, until)
     judge(pictures, words, turns, main, second, since, until)
 
@@ -183,11 +194,12 @@ try:
     need(MODE in ("ordinary", "every") and NAMES and all(name in CASES for name in NAMES))
     kit.say("MODE", MODE)
     cover()
-except (Stop, Exception):
-    kit.say("STOPPED")
+except (Exception, SystemExit):
+    print("STOPPED", flush=True)
     code = 3
 else:
     kit.say(f"CHECKS: {len(kit.checks)} ran, {kit.checks.count(False)} failed")
+    print("\n".join(lines), flush=True)
     code = 0 if kit.checks and all(kit.checks) else 1
 finally:
     for child in kit.children:

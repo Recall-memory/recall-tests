@@ -2,6 +2,7 @@ import AVFoundation
 import ArgumentParser
 import CoreVideo
 import Foundation
+import ImageIO
 import RecallCore
 import RecallKeychain
 import RecallKit
@@ -57,6 +58,44 @@ struct PictureColors {
     }
 
     func share(_ count: Int) -> Double { all > 0 ? Double(count) * 100 / Double(all) : 0 }
+}
+
+struct PictureSquaresCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "picture-squares")
+
+    @Argument var file: String
+
+    func run() throws {
+        var made: CVPixelBuffer?
+        guard
+            let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: file) as CFURL, nil),
+            let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+            let space = CGColorSpace(name: CGColorSpace.sRGB),
+            CVPixelBufferCreate(
+                nil,
+                image.width,
+                image.height,
+                kCVPixelFormatType_32BGRA,
+                nil,
+                &made
+            ) == kCVReturnSuccess,
+            let buffer = made
+        else { throw ValidationError("The picture can't be read.") }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        let context = CGContext(
+            data: CVPixelBufferGetBaseAddress(buffer),
+            width: image.width,
+            height: image.height,
+            bitsPerComponent: 8,
+            bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+            space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                | CGBitmapInfo.byteOrder32Little.rawValue
+        )
+        context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        print("SQUARES \(PictureColors(buffer).tiles)")
+    }
 }
 
 struct PictureColorsCommand: ParsableCommand {

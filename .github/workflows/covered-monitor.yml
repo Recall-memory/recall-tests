@@ -47,7 +47,7 @@ jobs:
               open(path, "w").write(text.replace(old, new))
           line = "    public func readKey(named name: KeyName) throws -> Data? {\n"
           once("Sources/RecallKeychain/KeychainKeyStore.swift", line, line + '        if service.hasPrefix("crashtest.") {\n            return Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &+ name.rawValue.count) })\n        }\n')
-          once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, PictureColorsCommand.self]")
+          once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, PictureColorsCommand.self, PictureSquaresCommand.self]")
           P
           swift build --product recall
           echo "KEPT_READER=$RUNNER_TEMP/src/.build/debug/recall" >> "$GITHUB_ENV"

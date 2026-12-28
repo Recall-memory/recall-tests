@@ -184,30 +184,6 @@ func look(at path: String) {
 
 if words.count == 3, words[1] == "look" {
     look(at: words[2])
-} else if words.count == 3, words[1] == "covered" {
-    guard
-        let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: words[2]) as CFURL, nil),
-        let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-        let space = CGColorSpace(name: CGColorSpace.sRGB)
-    else { exit(1) }
-    var pixel = [UInt8](repeating: 0, count: 4)
-    pixel.withUnsafeMutableBytes { buffer in
-        let context = CGContext(
-            data: buffer.baseAddress,
-            width: 1,
-            height: 1,
-            bitsPerComponent: 8,
-            bytesPerRow: 4,
-            space: space,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )
-        let (width, height) = (CGFloat(image.width), CGFloat(image.height))
-        context?.draw(
-            image,
-            in: CGRect(x: -width * 0.1, y: -height * 0.3, width: width, height: height)
-        )
-    }
-    print(pixel[1] > 150 && pixel[0] < 120 && pixel[2] < 120 ? "COVERED yes" : "COVERED no")
 } else if words.count == 2, words[1] == "dock" {
     let screen = NSScreen.screens[0]
     print("DOCK", Int(screen.visibleFrame.minY - screen.frame.minY))
