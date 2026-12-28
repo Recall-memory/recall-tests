@@ -1,0 +1,107 @@
+name: Dock scenes
+
+on:
+  push:
+    branches: [test/dock-scenes]
+
+concurrency:
+  group: dock-scenes
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  APP_COMMIT: d45bfddb9bb30f6edc34ef23136e237d7ce2d7e1
+
+jobs:
+  count:
+    if: github.repository == 'Recall-memory/recall-tests'
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Play
+        timeout-minutes: 38
+        run: caffeinate -d -i /usr/bin/python3 -B Tests/DockScenes/play.py
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: dock-scenes-${{ matrix.mac }}-count
+          path: ${{ runner.temp }}/sealed
+          retention-days: 7
+
+  build:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 20
+      - name: Build
+        run: |
+          set -euo pipefail
+          git diff --exit-code "$APP_COMMIT" HEAD -- Sources Package.swift Package.resolved scripts
+          git worktree add -q --detach "$RUNNER_TEMP/src" "$APP_COMMIT"
+          cp Tests/DockScenes/Saved.swift "$RUNNER_TEMP/src/Sources/RecallCLI/SavedTimesCommand.swift"
+          cd "$RUNNER_TEMP/src"
+          /usr/bin/python3 -I - <<'P'
+          def once(path, old, new):
+              text = open(path).read()
+              assert text.count(old) == 1, path
+              open(path, "w").write(text.replace(old, new))
+          line = "    public func readKey(named name: KeyName) throws -> Data? {\n"
+          once("Sources/RecallKeychain/KeychainKeyStore.swift", line, line + '        if service.hasPrefix("crashtest.") {\n            return Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &+ name.rawValue.count) })\n        }\n')
+          once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, SavedTimesCommand.self]")
+          P
+          for try in 1 2 3; do swift package resolve && break; sleep 45; done
+          RECALL_SIGN_IDENTITY=- scripts/build-app.sh
+          app=build/Recall.app
+          /usr/bin/plutil -replace CFBundleIdentifier -string test.example.recall-dock "$app/Contents/Info.plist"
+          /usr/bin/codesign --force --sign - --identifier test.example.recall-dock --preserve-metadata=entitlements,flags,runtime "$app"
+          /usr/bin/codesign --verify --deep --strict "$app"
+          mkdir pack
+          ditto "$app" pack/Recall.app
+          git rev-parse HEAD > pack/commit.txt
+          ditto -c -k pack "$RUNNER_TEMP/Recall-test-only.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-dock
+          path: ${{ runner.temp }}/Recall-test-only.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  record:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-dock
+          path: zip
+      - name: Play
+        timeout-minutes: 50
+        run: caffeinate -d -i /usr/bin/python3 -B Tests/DockScenes/play.py zip/Recall-test-only.zip
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: dock-scenes-${{ matrix.mac }}-record
+          path: ${{ runner.temp }}/sealed
+          retention-days: 7
