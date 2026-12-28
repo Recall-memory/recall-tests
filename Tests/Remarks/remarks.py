@@ -396,13 +396,14 @@ def fetch_words(memory, remark):
 
 
 def fetch_screen(memory, remark):
-    page = memory.call("get_timeline", since=utc(remark["began"] - 6), until=utc(remark["ended"] + 6), limit=200)
+    page = memory.call("get_timeline", since=utc(remark["began"] - 80), until=utc(remark["ended"] + 6), limit=200)
     best = []
+    before = [unix(entry["startedAt"]) for entry in page["entries"] if entry["kind"] == "screen" and unix(entry["startedAt"]) <= remark["began"]]
+    earliest = min(remark["began"] - 5.5, max(before, default=remark["began"]))
     for entry in page["entries"]:
         if entry["kind"] != "screen":
             continue
-        start, end = unix(entry["startedAt"]), unix(entry.get("endedAt") or entry["startedAt"])
-        if start > remark["began"] + 5 or end < remark["began"] - 5:
+        if not earliest <= unix(entry["startedAt"]) <= remark["began"] + 5:
             continue
         text = plain(" ".join([entry.get("windowTitle") or "", entry["text"]]))
         found = [wanted for wanted in remark["screen"] if plain(wanted) in text]

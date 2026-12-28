@@ -319,18 +319,20 @@ enum Look {
                 let start = x
                 while x < width, kind(x, y) == "m" { x += 1 }
                 let cell = x - start
-                guard cell >= 8, start + cell * 10 <= width + cell else { continue }
+                guard cell >= 6,
+                    let last =
+                        (start + 8 * cell..<max(start + 8 * cell, min(width, start + 11 * cell)))
+                        .first(where: { kind($0, y) == "m" })
+                else { continue }
+                var end = last
+                while end < width, kind(end, y) == "m" { end += 1 }
+                let unit = Double(end - start) / 10
                 var number = 0
                 var isWhole = true
-                for place in 1...9 {
-                    let middle = start + cell * place + cell / 2
-                    let shown = middle < width ? kind(middle, y) : "-"
-                    if place == 9 {
-                        isWhole = isWhole && shown == "m"
-                    } else {
-                        isWhole = isWhole && (shown == "c" || shown == "y")
-                        number = number * 2 + (shown == "c" ? 1 : 0)
-                    }
+                for place in 1...8 {
+                    let shown = kind(start + Int(unit * (Double(place) + 0.5)), y)
+                    isWhole = isWhole && (shown == "c" || shown == "y")
+                    number = number * 2 + (shown == "c" ? 1 : 0)
                 }
                 if isWhole { found[number, default: 0] += 1 }
             }
