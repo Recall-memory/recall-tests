@@ -25,13 +25,13 @@ enum Window {
     private static var isBright = false
     private static var moves = 0
 
-    static func run(_ shape: Shape, shift: CGFloat) {
+    static func run(_ shape: Shape, shift: CGPoint) {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         let count = shape == .filler ? 8 : 1
         for index in 0..<count {
             let window = made(
-                shape.frame.offsetBy(dx: shift, dy: CGFloat(index) * 30)
+                shape.frame.offsetBy(dx: shift.x, dy: shift.y + CGFloat(index) * 30)
             )
             window.backgroundColor = colour(shape, bright: true)
             windows.append(window)
@@ -56,13 +56,13 @@ enum Window {
         on(SIGUSR1) { windows[0].orderFrontRegardless() }
         on(SIGUSR2) {
             windows[0].orderOut(nil)
-            windows[0].setFrame(shape.frame.offsetBy(dx: shift, dy: 0), display: true)
+            windows[0].setFrame(shape.frame.offsetBy(dx: shift.x, dy: shift.y), display: true)
             windows[0].title = ""
         }
         on(SIGWINCH) {
             moves += 1
             let step = CGFloat(moves % 5) * 12
-            windows[0].setFrame(shape.frame.offsetBy(dx: shift + step, dy: 0), display: true)
+            windows[0].setFrame(shape.frame.offsetBy(dx: shift.x + step, dy: shift.y), display: true)
             windows[0].title = "Page \(moves)"
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1_500) { exit(0) }
@@ -230,10 +230,14 @@ func filter(
     )
 }
 
-func started(_ program: String, _ shape: Shape, shift: Double) throws -> Process {
+func lowerLeft(of display: CGRect, mainHeight: Double) -> CGPoint {
+    CGPoint(x: display.minX, y: mainHeight - display.maxY)
+}
+
+func started(_ program: String, _ shape: Shape, shift: CGPoint) throws -> Process {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: program)
-    process.arguments = ["window", shape.rawValue, String(shift)]
+    process.arguments = ["window", shape.rawValue, "\(shift.x)", "\(shift.y)"]
     try process.run()
     return process
 }
@@ -601,7 +605,11 @@ func measure(program: String, fillers count: Int, on chosen: Int, trials: Int) a
 {
     let displays = try await content().displays.sorted { $0.frame.minX < $1.frame.minX }
     guard displays.indices.contains(chosen) else { throw NotClear(reason: "no such screen") }
-    let shift = displays[chosen].frame.minX
+    let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+    let shift = lowerLeft(of: displays[chosen].frame, mainHeight: mainHeight)
+    Notes.shared.add(
+        "screens \(displays.map(\.frame)), main \(mainHeight) high, windows from \(shift)"
+    )
     var running: [Process] = []
     do {
         let base = try started(program, .base, shift: shift)
@@ -750,6 +758,10 @@ func check() -> Bool {
             .canRepeat
     }
     let checks = [
+        lowerLeft(of: CGRect(x: 0, y: 0, width: 1920, height: 1080), mainHeight: 1080)
+            == CGPoint(x: 0, y: 0),
+        lowerLeft(of: CGRect(x: 1920, y: 0, width: 1024, height: 768), mainHeight: 1080)
+            == CGPoint(x: 1920, y: 312),
         canRepeat([clean, clean, control]),
         canRepeat([clean, clean, clean]),
         canRepeat([clean, clean, lost, control]),
@@ -795,8 +807,8 @@ guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" else {
     print("Only for GitHub's Macs: it opens windows and records the screen.")
     exit(3)
 }
-if words.count == 3, words[0] == "window", let shape = Shape(rawValue: words[1]) {
-    Window.run(shape, shift: Double(words[2]) ?? 0)
+if words.count == 4, words[0] == "window", let shape = Shape(rawValue: words[1]) {
+    Window.run(shape, shift: CGPoint(x: Double(words[2]) ?? 0, y: Double(words[3]) ?? 0))
 } else if words.count == 2, words[0] == "run" {
     exit(await run(program: words[1]) ? 0 : 5)
 }
