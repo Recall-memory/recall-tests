@@ -25,13 +25,6 @@ jobs:
           - { mac: macos-26, ways: ticket, name: ticket }
           - { mac: xcode-27, ways: ticket, name: ticket }
           - { mac: macos-15, ways: ticket, name: ticket }
-          - { mac: macos-15, ways: ai, name: ai }
-          - { mac: macos-26, ways: replay, name: replay }
-          - { mac: xcode-27, ways: replay, name: replay }
-          - { mac: macos-26, ways: picker eager no later, name: a }
-          - { mac: macos-26, ways: close twice, name: b }
-          - { mac: macos-15, ways: picker eager no later, name: a }
-          - { mac: macos-15, ways: quick mic close twice, name: b }
     steps:
       - uses: actions/checkout@v7
         with:

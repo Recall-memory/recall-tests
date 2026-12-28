@@ -26,6 +26,13 @@ def drive(mode, limit=240):
     return part
 
 
+def microphone():
+    try:
+        return json.loads((pathlib.Path.home() / "Library/Application Support/Recall/app-status.json").read_text()).get("microphone")
+    except (OSError, ValueError):
+        return None
+
+
 def when(part, name):
     found = re.search(rf"{name} ([0-9.]+)", part)
     return float(found[1]) if found else None
@@ -90,12 +97,28 @@ def main():
     for name, text, *_ in SAID:
         speech.make({"id": name, "text": text})
     speech.make({"id": "first", "text": "Good morning. I am trying out the garden shop now."})
+    speech.make({"id": "next", "text": "This sentence is about a wooden bridge over the river."})
     drive("way-ready", 420)
-    speech.play({"id": "first"})
-    ready = time.time()
+    asked = time.time()
+    while microphone() != "granted" and time.time() - asked < 30:
+        time.sleep(1)
+    if microphone() != "granted":
+        tell("NOTE", f"DOESN'T COUNT: Recall has no microphone access, it says {microphone()!r}")
+        picture("no-microphone-access")
+        speech.close()
+        server.kill()
+        tell("COMPLETE", "the ticket part, stopped before the first word")
+        raise SystemExit(3)
+    _, first_end = speech.play({"id": "first"})
     drive("marker-on", 200)
-    took, text = aiapp.until("speech model", 420, 8, lambda: aiapp.fresh("get_transcript", since="30m", micOnly=True), lambda text: "garden" in text.lower())
-    tell("NOTE", f"the first sentence ever is {'in the transcript ' + str(round(time.time() - ready)) + ' s after it' if took is not None else 'NOT in the transcript after 420 s'}")
+    look = lambda: aiapp.fresh("get_transcript", since="30m", micOnly=True)
+    took, _ = aiapp.until("first sentence, nobody speaks", 45, 8, look, lambda text: "garden" in text.lower())
+    tell("NOTE", f"the first sentence is {'there' if took is not None else 'not there'} {time.time() - first_end:.0f} s after it, before anybody speaks again")
+    _, next_end = speech.play({"id": "next"})
+    took, text = aiapp.until("first sentence, after the next one", 420, 8, look, lambda text: "garden" in text.lower() and "bridge" in text.lower())
+    for name, word, whole in (("first", "garden", speech.was_whole({"id": "first"})), ("next", "bridge", speech.was_whole({"id": "next"}))):
+        there = word in (text or "").lower()
+        tell("GOOD" if there else "MISS" if whole else "NOTE", f"the {name} sentence is in the transcript: {there}, {time.time() - next_end:.0f} s after the next one, whole {whole}")
     drive("shop")
     start = when(drive("mark-start"), "MARKED")
     time.sleep(2)

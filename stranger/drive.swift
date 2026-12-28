@@ -1038,7 +1038,8 @@ func wayMic() {
     }
 }
 func wayReady() {
-    begin("Set up for an AI app"); allowAll(); let pressed = Date(); startNow(); while question(true, 10) {}
+    begin("Set up for an AI app"); allowByScript("kTCCServiceAccessibility"); allowByScript("kTCCServiceScreenCapture"); quitAndOpen()
+    stepMicrophone(); show(welcome()); let pressed = Date(); startNow(); while question(true, 10) {}
     say("STARTED AT \(pressed.timeIntervalSince1970)"); spin(2); sees("ready"); _ = pressRecall("Done")
 }
 func openShortcuts() {
