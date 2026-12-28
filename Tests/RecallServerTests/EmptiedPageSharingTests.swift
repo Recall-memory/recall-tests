@@ -120,7 +120,11 @@ func noRouteToAnAIAppShowsAnEmptiedPageOrItsPictures(settings: String) async thr
     let rig = try await EmptiedRig(settings: "{}")
     defer { rig.test.stop() }
     let origin = TestOrigin()
-    let surface = VisualSurface.witnessed(bundleIDs: ["com.example.Vaultlike"], browserWindows: 0)
+    let surface = VisualSurface.witnessed(
+        bundleIDs: ["com.example.Vaultlike"],
+        browserWindows: 0,
+        rules: VisualFixture.standard
+    )
     origin.fallback.update { $0 = surface }
     let frame = try #require(rig.frames.first)
     if case .failure(let reason) = await rig.test.queries.visualPreview(

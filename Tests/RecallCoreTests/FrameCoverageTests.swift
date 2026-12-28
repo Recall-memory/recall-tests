@@ -59,6 +59,118 @@ import Testing
         #expect(text.components(separatedBy: "com.example.one").count == 2)
     }
 
+    @Test func anUnprovenListIsSavedAsOneAndNeverReadAsProof() throws {
+        let apps = VisibleApps(bundleIDs: ["com.example.one"], browserWindows: 0)
+        var unproven = fresh(1)
+        unproven.seenApps = apps
+        let original = page([unproven, fresh(2, apps: apps)])
+        try original.check()
+        let data = try JSONEncoder().encode(original)
+        let read = try JSONDecoder().decode(CoveragePage.self, from: data)
+        #expect(read == original)
+        #expect(read.slots[0].apps == nil && read.slots[0].seenApps == apps)
+        #expect(read.slots[1].apps == apps && read.slots[1].seenApps == nil)
+        let saved = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let slots = try #require(saved["slots"] as? [[String: Any]])
+        let places = ["apps", "wideApps", "extendedApps"]
+        #expect(places.allSatisfy { slots[0][$0] == nil } && slots[1]["apps"] as? Int == 0)
+        #expect((saved["appSets"] as? [Any])?.count == 1)
+        #expect((saved["seenAppSets"] as? [Any])?.count == 1)
+        for count in [40, 200] {
+            var many = fresh(1)
+            many.seenApps = VisibleApps(
+                bundleIDs: (0..<count).map { "com.example.app\(1_000 + $0)" },
+                browserWindows: 0
+            )
+            let page = page([many])
+            try page.check()
+            let data = try JSONEncoder().encode(page)
+            #expect(try JSONDecoder().decode(CoveragePage.self, from: data) == page)
+            let saved = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let slot = try #require((saved?["slots"] as? [[String: Any]])?.first)
+            #expect(places.allSatisfy { slot[$0] == nil } && slot["seenApps"] as? Int == 0)
+            #expect((saved?["appSets"] as? [Any])?.isEmpty == true)
+        }
+        for place in [1, -1] {
+            var slots = slots
+            slots[0]["seenApps"] = place
+            var damaged = saved
+            damaged["slots"] = slots
+            let data = try JSONSerialization.data(withJSONObject: damaged)
+            #expect(throws: CoverageProblem.overLimit) {
+                try JSONDecoder().decode(CoveragePage.self, from: data)
+            }
+        }
+        #expect(page([unproven]).hasWitness && !page([unproven]).withoutWitnesses().hasWitness)
+
+        var both = fresh(1, apps: apps)
+        both.seenApps = apps
+        #expect(throws: CoverageProblem.badSlot(0)) { try page([both]).check() }
+        var blocked = CoverageSlot(start: at(1), end: at(2), state: .blocked(.away))
+        blocked.seenApps = apps
+        #expect(throws: CoverageProblem.badSlot(1)) { try page([fresh(0), blocked]).check() }
+    }
+
+    @Test func provenAndUnprovenListsShareOneLimit() throws {
+        let most = CoverageLimits.maxAppSets
+        func list(_ number: Int) -> VisibleApps {
+            VisibleApps(bundleIDs: ["com.example.app\(number)"], browserWindows: 0)
+        }
+        let slots = (0...most).map { number in
+            var slot = fresh(TimeInterval(number), apps: number < most / 2 ? list(number) : nil)
+            if number >= most / 2 { slot.seenApps = list(number - most / 2) }
+            return slot
+        }
+        #expect(throws: CoverageProblem.overLimit) { try page(slots).check() }
+        let fitted = page(slots).fittingWitnesses()
+        try fitted.check()
+        #expect(fitted.slots.filter { $0.listedApps != nil }.count == most)
+        #expect(fitted.slots.last?.listedApps == nil)
+        let data = try JSONEncoder().encode(fitted)
+        #expect(try JSONDecoder().decode(CoveragePage.self, from: data) == fitted)
+    }
+
+    @Test func aPageKeepsTheRulesOfItsRecordingAndLosesOnlyThemWhenDamaged() throws {
+        let list = ExclusionList(bundleIDs: [], hosts: ["clinic.example"], privateWindowMarkers: [])
+        let rules = try #require(RecordedRules(list, checks: ["one"]))
+        let apps = VisibleApps(bundleIDs: ["com.example.one"], browserWindows: 1)
+        var original = page([fresh(1, apps: apps)])
+        let older = try JSONEncoder().encode(original)
+        #expect(!String(decoding: older, as: UTF8.self).contains("rules"))
+        #expect(try JSONDecoder().decode(CoveragePage.self, from: older).rules == nil)
+        original.rules = rules
+        let data = try JSONEncoder().encode(original)
+        #expect(try JSONDecoder().decode(CoveragePage.self, from: data) == original)
+        #expect(original.withoutWitnesses().rules == nil)
+
+        var fields = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let saved = try #require(fields["rules"] as? [String: Any])
+        var damaged: [Any] = ["no rules", 7, [String: Any]()]
+        for key in saved.keys {
+            var part = saved
+            part[key] = nil
+            damaged.append(part)
+        }
+        for key in ["salt", "checks"] {
+            var part = saved
+            part[key] = "AAAA"
+            damaged.append(part)
+        }
+        var mark = saved
+        mark["sites"] = ["AAAA"]
+        damaged.append(mark)
+        for part in damaged {
+            fields["rules"] = part
+            let bytes = try JSONSerialization.data(withJSONObject: fields)
+            let read = try JSONDecoder().decode(CoveragePage.self, from: bytes)
+            #expect(read.rules == nil && read.slots == original.slots, "\(part)")
+            #expect(read.hasUnreadRules && !read.withoutWitnesses().hasUnreadRules, "\(part)")
+        }
+        for known in [older, data] {
+            #expect(try !JSONDecoder().decode(CoveragePage.self, from: known).hasUnreadRules)
+        }
+    }
+
     @Test func oneLocalOnlySlotRestrictsEveryKeptSlotOfThePage() throws {
         let mixed = page([fresh(1), fresh(2, restriction: .localOnly(.addressUnknown))])
         try mixed.check()

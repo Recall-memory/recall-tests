@@ -760,7 +760,7 @@ struct MCPVisualGateTests {
     #expect(rig.gate.lookupIssues == [first.recipient.session: .unverified])
     let next = try #require(rig.gate.reserve(on: first))
     #expect(rig.gate.lookupIssues.isEmpty)
-    rig.gate.noCandidates(for: missed, issue: .otherDisplay)
+    rig.gate.noCandidates(for: missed, issue: .severalDisplays)
     #expect(rig.gate.lookupIssues.isEmpty)
     rig.gate.noCandidates(for: next, issue: .noMatch)
     #expect(rig.gate.lookupIssues == [first.recipient.session: .noMatch])

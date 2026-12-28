@@ -423,7 +423,8 @@ struct MCPVisualTests {
         origin.surfaces.update {
             $0[ids[1]] = .witnessed(
                 bundleIDs: [VisualFixture.bundleID, "example.vault"],
-                browserWindows: 0
+                browserWindows: 0,
+                rules: VisualFixture.standard
             )
         }
         #expect(try picked(span) == [ids[0], ids[2], ids[3]])
@@ -634,7 +635,8 @@ struct MCPVisualTests {
                 origin.fallback.update {
                     $0 = .witnessed(
                         bundleIDs: ["example.notes", "example.sketch"],
-                        browserWindows: 0
+                        browserWindows: 0,
+                        rules: VisualFixture.standard
                     )
                 }
             }.isUnavailable
@@ -688,7 +690,11 @@ struct MCPVisualTests {
                 .hidden, #"{"claudeHiddenBundleIDs":["example.vault"]}"#
             ),
             (
-                .witnessed(bundleIDs: ["example.sketch", "example.vault"], browserWindows: 0),
+                .witnessed(
+                    bundleIDs: ["example.sketch", "example.vault"],
+                    browserWindows: 0,
+                    rules: VisualFixture.standard
+                ),
                 .protected, #"{"excludedBundleIDs":["example.vault"]}"#
             ),
             (
@@ -729,8 +735,9 @@ struct MCPVisualTests {
             ]
         }
         defer { browser.remove() }
+        let rules = try VisualFixture.rules()
         browser.origin.fallback.update {
-            $0 = .witnessed(bundleIDs: ["com.apple.Safari"], browserWindows: 1)
+            $0 = .witnessed(bundleIDs: ["com.apple.Safari"], browserWindows: 1, rules: rules)
         }
         #expect(try await browser.preview(browser.frames[1]) == .failure(.unknownAddress))
     }

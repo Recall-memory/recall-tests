@@ -94,6 +94,48 @@ extension JoinRig {
     #expect(await rig.recorder.problemLine() == nil)
 }
 
+@Test func anOpenVideoKeepsTheRulesItWasRecordedUnderWhenTheListChanges() async throws {
+    let trial = trialState(localOnly: false)
+    let rig = try await evidenceRig(trial: trial)
+    let exclusions = rig.test.context.exclusions
+    let config = rig.test.context.config
+    let before = exclusions.current
+    func record(x: Int, at seconds: Double) async {
+        var checked = stamped(x: x, at: seconds)
+        checked.frame.shareApps = VisibleApps(
+            bundleIDs: ["org.example.browser"],
+            browserWindows: 1
+        )
+        await rig.recorder.handle(checked)
+    }
+    await record(x: 0, at: 0)
+    #expect(await rig.recorder.frameCounts().kept == 1)
+    exclusions.replace(bundleIDs: before.bundleIDs, hosts: before.hosts + ["clinic.example"])
+    await rig.recorder.apply(trial)
+    let after = exclusions.current
+    await record(x: 100, at: 4)
+    exclusions.replace(bundleIDs: before.bundleIDs, hosts: before.hosts)
+    await rig.recorder.stop()
+
+    let proofs = try rig.savedFrames().map { frame -> ShareProof in
+        guard case .allowed(let proof) = try rig.reader.shareVerdict(for: frame) else {
+            throw WaitRanOut()
+        }
+        return proof
+    }
+    for (list, expected) in [(before, [true, true]), (after, [false, true])] {
+        let rules = PictureRules(list, config: config)
+        let found = proofs.map {
+            rules.leftOutEverything(
+                beside: $0.apps.bundleIDs,
+                browserWindows: $0.apps.browserWindows,
+                by: $0.rules
+            )
+        }
+        #expect(found == expected)
+    }
+}
+
 @Test func aPrivacyFlipSplitsSegmentsAndKeepsLocalOnlyPixelsOutOfRecentFramesAndRows()
     async throws
 {

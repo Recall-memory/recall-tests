@@ -20,7 +20,7 @@ public struct WindowCopyRules: Codable, Equatable, Sendable {
     static func fingerprint(_ config: RecallConfig) throws -> String {
         let exclusions = config.exclusions
         let hidden = config.claudeHidden
-        let parts: [[String]] = [
+        var parts: [[String]] = [
             exclusions.bundleIDs.sorted(),
             exclusions.hosts.sorted(),
             exclusions.privateWindowMarkers.sorted(),
@@ -31,6 +31,9 @@ public struct WindowCopyRules: Codable, Equatable, Sendable {
                 "\($0.bundleID) \($0.start.timeIntervalSince1970) \($0.end.timeIntervalSince1970)"
             }.sorted(),
         ]
+        let browsers = [config.alwaysBrowserBundleIDs, config.neverBrowserBundleIDs]
+            .map { Set($0.map { $0.lowercased() }).sorted() }
+        if browsers != [[], []] { parts += browsers }
         return SHA256.hash(data: try JSONEncoder().encode(parts))
             .map { String(format: "%02x", $0) }.joined()
     }

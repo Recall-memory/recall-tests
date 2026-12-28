@@ -1,5 +1,6 @@
 import Foundation
 import RecallCore
+import RecallScreen
 import RecallStorage
 import Testing
 
@@ -9,7 +10,8 @@ import Testing
 private func attest(
     _ fixture: VisualFixture,
     apps: VisibleApps?,
-    attribution: AppAttribution
+    attribution: AppAttribution,
+    rules: RecordedRules? = VisualFixture.standard
 ) throws {
     let writer = CoverageWriter(
         database: fixture.database,
@@ -33,7 +35,8 @@ private func attest(
             evidence: SegmentEvidence(
                 session: CaptureSessionID(),
                 slots: slots,
-                attribution: attribution
+                attribution: attribution,
+                rules: rules
             )
         )
     }
@@ -254,7 +257,8 @@ struct MCPVisualCoverageTests {
                         apps: VisibleApps(bundleIDs: apps.sorted(), browserWindows: 0)
                     )
                 },
-                attribution: .captureFilter
+                attribution: .captureFilter,
+                rules: VisualFixture.standard
             )
         )
         let frames = try database.video.frames(from: .distantPast, to: .distantFuture)
@@ -263,12 +267,21 @@ struct MCPVisualCoverageTests {
             .visualPreview(frameID: try #require(frames[1].id), origin: VisualCoverageOrigin())
         let isGiven = (try? preview.get()) != nil
         #expect(isGiven == isShown, "\(preview)")
+        try fixture.configure(
+            hiding.map {
+                #"{"claudeHiddenBundleIDs":["\#($0)"],"excludedHosts":["clinic.example"]}"#
+            } ?? #"{"excludedHosts":["clinic.example"]}"#
+        )
+        let later = await fixture.queries()
+            .visualPreview(frameID: try #require(frames[1].id), origin: VisualCoverageOrigin())
+        #expect((try? later.get()) == nil)
     }
 
     @Test func theCaptureReaderUsesTheHideRulesInEffectAtEachCheck() async throws {
+        let standard = try VisualFixture.rules()
         let fixture = try await VisualFixture.make()
         defer { fixture.remove() }
-        try attest(fixture, apps: Self.wide, attribution: .captureFilter)
+        try attest(fixture, apps: Self.wide, attribution: .captureFilter, rules: standard)
         let frame = fixture.frames[1]
         let id = try #require(frame.id)
         let origin = VisualCoverageOrigin()
@@ -279,7 +292,8 @@ struct MCPVisualCoverageTests {
         }
         let open = VisualSurface.witnessed(
             bundleIDs: Self.wide.bundleIDs,
-            browserWindows: Self.wide.browserWindows
+            browserWindows: Self.wide.browserWindows,
+            rules: standard
         )
 
         #expect(try check() == open)
@@ -295,11 +309,12 @@ struct MCPVisualCoverageTests {
     }
 
     @Test func hideRulesChangedAfterTheApprovedPreviewWithholdThePixels() async throws {
+        let standard = try VisualFixture.rules()
         let cases: [String?] = [nil] + Self.rules.map { $0 }
         for rule in cases {
             let fixture = try await VisualFixture.make()
             defer { fixture.remove() }
-            try attest(fixture, apps: Self.wide, attribution: .captureFilter)
+            try attest(fixture, apps: Self.wide, attribution: .captureFilter, rules: standard)
             var limits = VisualFixture.limits
             limits.wait = .milliseconds(200)
             let sharing = try CoveredSharing(fixture, limits: limits)
@@ -338,15 +353,17 @@ struct MCPVisualCoverageTests {
     }
 
     @Test func hideRulesChangedWhileRetrievingWithholdThePixels() async throws {
+        let standard = try VisualFixture.rules()
         let open = VisualSurface.witnessed(
             bundleIDs: Self.wide.bundleIDs,
-            browserWindows: Self.wide.browserWindows
+            browserWindows: Self.wide.browserWindows,
+            rules: standard
         )
         let cases: [String?] = [nil] + Self.rules.map { $0 }
         for rule in cases {
             let fixture = try await VisualFixture.make()
             defer { fixture.remove() }
-            try attest(fixture, apps: Self.wide, attribution: .captureFilter)
+            try attest(fixture, apps: Self.wide, attribution: .captureFilter, rules: standard)
             let folder = fixture.folder
             let origin = ChangeAfterApproval(beforeReading: false) {
                 try? VisualFixture.configure(rule ?? "{}", in: folder)
@@ -380,10 +397,155 @@ struct MCPVisualCoverageTests {
         }
     }
 
+    @Test func aPictureWithoutASavedListIsNeverShared() async throws {
+        let fixture = try await VisualFixture.make()
+        defer { fixture.remove() }
+        let queries = fixture.queries()
+        for config in ["{}", #"{"excludedHosts":["clinic.example"]}"#] {
+            try fixture.configure(config)
+            for frame in fixture.frames {
+                let id = try #require(frame.id)
+                let preview = await queries.visualPreview(
+                    frameID: id,
+                    origin: VisualCoverageOrigin()
+                )
+                #expect(preview == .failure(.unprovenOrigin))
+            }
+        }
+        let sharing = try CoveredSharing(fixture)
+        try sharing.approveNext(fixture.frames[1])
+        #expect(try await screenImage(sharing.server, ["at": fixture.at(2)]).isUnavailable)
+        #expect(sharing.user.requests.value.isEmpty)
+    }
+
+    @Test func aPictureWithABrowserNeedsEverythingExcludedNowToBeLeftOutThen() async throws {
+        let clinic = #"{"excludedHosts":["clinic.example"]}"#
+        let page = #"{"excludedHosts":["my.clinic.example"]}"#
+        let both = #"{"excludedBundleIDs":["example.vault"],"excludedHosts":["clinic.example"]}"#
+        let safari = VisibleApps(
+            bundleIDs: ["com.apple.Safari", VisualFixture.bundleID],
+            browserWindows: 1
+        )
+        let open = #"{"recordPrivateWindows":true}"#
+        let cases: [(name: String, apps: VisibleApps, then: String?, now: String, shared: Bool)] = [
+            ("same", Self.wide, "{}", "{}", true), ("same site", Self.wide, clinic, clinic, true),
+            ("site taken off the list", Self.wide, clinic, "{}", true),
+            ("narrower site", Self.wide, clinic, page, true),
+            ("wider site", Self.wide, page, clinic, false),
+            ("site added", Self.wide, "{}", clinic, false),
+            ("older version", Self.wide, nil, "{}", false),
+            ("private windows then", Self.wide, open, "{}", false),
+            ("private windows now", Self.wide, "{}", open, true),
+            ("app and site then", safari, both, both, true),
+            ("app added, elsewhere", safari, clinic, both, true),
+            ("app added, in the picture", Self.wide, clinic, both, false),
+            ("site added, app elsewhere", safari, "{}", both, false),
+            ("app and site added", Self.wide, "{}", both, false),
+        ]
+        for one in cases {
+            try await expectPicture(one.apps, one.then, one.now, one.shared, one.name)
+        }
+    }
+
+    @Test func aPictureWithoutABrowserNeedsOnlyTheSameWayOfChecking() async throws {
+        let clinic = #"{"excludedHosts":["clinic.example"]}"#
+        let open = #"{"recordPrivateWindows":true}"#
+        let fork = #"{"neverBrowserBundleIDs":["org.example.fork","org.example.other"]}"#
+        let same = #"{"neverBrowserBundleIDs":["org.example.Other","org.example.fork"]}"#
+        let always = #"{"alwaysBrowserBundleIDs":["\#(VisualFixture.bundleID)"]}"#
+        let bigger = VisibleApps(
+            bundleIDs: ["com.example.suite.viewer", VisualFixture.bundleID],
+            browserWindows: 0
+        )
+        let suite = #"{"excludedBundleIDs":["com.example.suite"]}"#
+        let cases: [(name: String, apps: VisibleApps, then: String?, now: String, shared: Bool)] = [
+            ("site added", Self.sketch, "{}", clinic, true),
+            ("older version", Self.sketch, nil, "{}", false),
+            ("private windows then", Self.sketch, open, "{}", false),
+            ("private windows then and now", Self.sketch, open, open, false),
+            ("a browser again", Self.sketch, fork, "{}", false),
+            ("a browser no longer", Self.sketch, "{}", fork, false),
+            ("another order", Self.sketch, fork, same, true),
+            ("a browser from now on", Self.sketch, "{}", always, false),
+            ("part of an app added", bigger, "{}", suite, false),
+            ("part of an app", bigger, "{}", "{}", true),
+        ]
+        for one in cases {
+            try await expectPicture(one.apps, one.then, one.now, one.shared, one.name)
+        }
+    }
+
+    private func expectPicture(
+        _ apps: VisibleApps,
+        _ then: String?,
+        _ now: String,
+        _ isShared: Bool,
+        _ name: String
+    ) async throws {
+        let fixture = try await VisualFixture.make()
+        defer { fixture.remove() }
+        let rules = try then.map { try VisualFixture.rules($0) }
+        try attest(fixture, apps: apps, attribution: .captureFilter, rules: rules)
+        try fixture.configure(now)
+        let id = try #require(fixture.frames[1].id)
+        let preview = await fixture.queries()
+            .visualPreview(frameID: id, origin: VisualCoverageOrigin())
+        if isShared {
+            #expect(try preview.get().frameID == id, "\(name)")
+        } else {
+            #expect(preview == .failure(.protected), "\(name)")
+        }
+    }
+
+    @Test func aListSavedUnderAnotherCheckIsRefused() async throws {
+        for (number, isShared) in [("3", true), ("2", false), ("1", false)] {
+            let fixture = try await VisualFixture.make()
+            defer { fixture.remove() }
+            let config = RecallConfig(dataDirectory: fixture.folder)
+            let checks = [number] + BrowserDetection.checks(config).dropFirst()
+            let rules = try #require(RecordedRules(config.exclusions, checks: checks))
+            try attest(fixture, apps: Self.sketch, attribution: .captureFilter, rules: rules)
+            let id = try #require(fixture.frames[1].id)
+            let preview = await fixture.queries()
+                .visualPreview(frameID: id, origin: VisualCoverageOrigin())
+            if isShared {
+                #expect(try preview.get().frameID == id)
+            } else {
+                #expect(preview == .failure(.protected))
+            }
+        }
+    }
+
+    @Test func aSiteExcludedAfterTheApprovalWithholdsThePicture() async throws {
+        let standard = try VisualFixture.rules()
+        for beforeReading in [true, false] {
+            let fixture = try await VisualFixture.make()
+            defer { fixture.remove() }
+            try attest(
+                fixture,
+                apps: Self.wide,
+                attribution: .captureFilter,
+                rules: standard
+            )
+            let folder = fixture.folder
+            let origin = ChangeAfterApproval(beforeReading: beforeReading) {
+                let clinic = #"{"excludedHosts":["clinic.example"]}"#
+                try? VisualFixture.configure(clinic, in: folder)
+            }
+            let sharing = try CoveredSharing(fixture, origin: origin)
+            origin.user.update { $0 = sharing.user }
+            try sharing.approveNext(fixture.frames[1])
+            let reply = try await completedScreenImage(sharing.server, ["at": fixture.at(2)])
+            #expect(reply.isUnavailable, "\(beforeReading)")
+            #expect(await sharing.user.eventually { $0.open.isEmpty }, "\(beforeReading)")
+        }
+    }
+
     @Test func losingTheCaptureRecordAfterApprovalWithholdsThePixels() async throws {
         let open = VisualSurface.witnessed(
             bundleIDs: Self.sketch.bundleIDs,
-            browserWindows: Self.sketch.browserWindows
+            browserWindows: Self.sketch.browserWindows,
+            rules: VisualFixture.standard
         )
         for beforeReading in [true, false] {
             let fixture = try await VisualFixture.make()

@@ -6,7 +6,7 @@ import Testing
 
 @testable import RecallServer
 
-private struct RemoteClient: VisualEndpoint {
+struct RemoteClient: VisualEndpoint {
     var port: UInt16
     let token: String
     var session: String?

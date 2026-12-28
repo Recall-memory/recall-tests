@@ -13,6 +13,7 @@ private final class Ended {
     var issues: [UUID: VisualLookupIssue] = [:]
     var outcomes: [UUID: VisualOutcome] = [:]
     var afterSave: () -> Void = {}
+    var closed: [VisualClientKind] = []
 
     @discardableResult
     func connect(
@@ -57,7 +58,8 @@ private func makeModel(
             ended.connections.removeAll { $0.session == id }
         },
         lookupIssues: { ended.issues },
-        outcomes: { ended.outcomes }
+        outcomes: { ended.outcomes },
+        closeRange: { ended.closed.append($0) }
     )
     return (model, store, root)
 }
@@ -74,14 +76,9 @@ private func makeModel(
     ended.issues = [session: .unverified, UUID(): .noMatch]
     model.refresh()
     #expect(model.imageHints.count == 1)
-    #expect(model.imageHints[session] == ScreenImagesNotice.brief)
+    #expect(model.imageHints[session]?.contains("Steady Video Sampling") == true)
     #expect(model.imageHints[other] == nil)
-    for issue in [VisualLookupIssue.noMatch, .withheld] {
-        ended.issues = [session: issue]
-        model.refresh()
-        #expect(model.imageHints[session] == ScreenImagesNotice.brief)
-    }
-    ended.issues = [session: .otherDisplay]
+    ended.issues = [session: .severalDisplays]
     model.refresh()
     #expect(model.imageHints[session]?.contains("display") == true)
     let connected = try #require(model.sessions.first { $0.id == session })
@@ -139,7 +136,7 @@ private func makeModel(
     #expect(heading.contains("Codex"))
     #expect(heading.contains("text tools"))
     #expect(heading.contains("transcripts"))
-    #expect(heading.contains("full image access"))
+    #expect(heading.contains("only after you share the last 10 minutes"))
     #expect(!heading.contains("Claude"))
     #expect(heading != VisualAccessModel.setupHeading(.claudeCode))
 
@@ -399,7 +396,9 @@ private func makeModel(
     model.refresh()
     let session = try #require(model.sessions.first)
     model.allowFullAccess(session)
+    #expect(ended.closed.isEmpty)
     model.remove(.claudeCode)
+    #expect(ended.closed == [.claudeCode])
     #expect(model.notice?.kind == .claudeCode)
     #expect(model.notice?.text.hasPrefix("Images are off for Claude Code") == true)
 
@@ -523,7 +522,6 @@ private func makeModel(
     #expect(
         VisualAccessModel.checkNote(.confirmed(.now)).contains("still depends on what was recorded")
     )
-    #expect(VisualAccessModel.checkNote(.confirmed(.now)).contains("Images don’t work yet."))
     #expect(!VisualAccessModel.checkNote(.issued(.now)).contains("confirmed."))
 
     let other = ended.connect(entry, host: "com.example.other", team: "OTHERTEAM1")
@@ -977,6 +975,7 @@ private func linkedPanel(check: Duration, root: URL) throws -> (
     let link = GateLink()
     var limits = VisualSharingService.limits
     limits.check = check
+    limits.sharesOpenRange = false
     let gate = VisualGate(
         trust: VisualRegisteredTrust(relay: relay, registrations: store),
         origin: VisualCoverageOrigin(),
@@ -1119,7 +1118,8 @@ private final class PanelSleeps: @unchecked Sendable {
     let sleeps = PanelSleeps()
     let link = GateLink()
     let notify: @Sendable () -> Void = { Task { @MainActor in link.model?.changed() } }
-    let limits = VisualSharingService.limits
+    var limits = VisualSharingService.limits
+    limits.sharesOpenRange = false
     let gate = VisualGate(
         trust: VisualRegisteredTrust(relay: relay, registrations: store),
         origin: VisualCoverageOrigin(),

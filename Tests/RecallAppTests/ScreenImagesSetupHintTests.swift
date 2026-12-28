@@ -30,16 +30,10 @@ struct ScreenImagesSetupHintTests {
         #expect(hint.contains("such as Steady Video Sampling"))
         #expect(hint.contains("Recording"))
         #expect(hint.contains("can’t be shared"))
-        #expect(
-            hint
-                == "Images don’t work yet: AI apps only get text from Recall. Allow only what "
-                + "you want to share. Recall keeps your choice, and it takes effect with a later "
-                + "update. "
-                + "Connected apps can request recorded screens or a close-up. Use Manage to grant "
-                + "full image access without prompts. Otherwise you review each request. For new "
-                + "images, turn on Save Screen Video and a sampling mode such as Steady Video Sampling "
-                + "in Recording. Screens recorded without them can’t be shared."
-        )
+        #expect(hint.contains("Share Pictures of the Last 10 Minutes"))
+        #expect(hint.contains("your whole screen"))
+        #expect(hint.contains("passwords you can see"))
+        #expect(hint.contains("the company behind the app"))
         #expect(!hint.contains("Without an Address"))
         for shown in [VisualSharingState.off, .on, .unavailable("Recall’s data isn’t open.")] {
             let listed = entries(shown)

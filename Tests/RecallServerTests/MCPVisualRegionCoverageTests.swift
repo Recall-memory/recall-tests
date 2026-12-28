@@ -24,7 +24,11 @@ extension RegionBoard {
         try await make(witness: VisualCoverageOrigin())
     }
 
-    fileprivate func attest(apps: VisibleApps?, attribution: AppAttribution) throws {
+    fileprivate func attest(
+        apps: VisibleApps?,
+        attribution: AppAttribution,
+        rules: RecordedRules? = VisualFixture.standard
+    ) throws {
         let writer = CoverageWriter(
             database: database,
             files: VisualFixture.media(folder, mediaKey)
@@ -47,7 +51,8 @@ extension RegionBoard {
                 evidence: SegmentEvidence(
                     session: CaptureSessionID(),
                     slots: slots,
-                    attribution: attribution
+                    attribution: attribution,
+                    rules: rules
                 )
             )
         }
@@ -183,7 +188,10 @@ struct MCPVisualRegionCoverageTests {
         for rule in cases {
             let board = try await RegionBoard.covered()
             defer { board.remove() }
-            try board.attest(apps: RegionBoard.wide, attribution: .captureFilter)
+            try board.attest(
+                apps: RegionBoard.wide,
+                attribution: .captureFilter
+            )
             let server = board.server()
             let label = rule ?? "unchanged"
 

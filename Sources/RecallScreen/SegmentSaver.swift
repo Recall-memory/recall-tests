@@ -167,19 +167,22 @@ extension SegmentEvidence {
         package var restriction: FrameRestriction
         package var affectedWindows: [UInt32]
         package var apps: VisibleApps?
+        package var seenApps: VisibleApps?
 
         package init(
             frame: KeptFrame,
             source: SampleSource = .stream,
             restriction: FrameRestriction = .shareable,
             affectedWindows: [UInt32] = [],
-            apps: VisibleApps? = nil
+            apps: VisibleApps? = nil,
+            seenApps: VisibleApps? = nil
         ) {
             self.frame = frame
             self.source = source
             self.restriction = restriction
             self.affectedWindows = affectedWindows
             self.apps = apps
+            self.seenApps = seenApps
         }
     }
 
@@ -230,7 +233,8 @@ extension SegmentEvidence {
                     ),
                     restriction: kept.restriction,
                     affectedWindows: kept.affectedWindows.sorted(),
-                    apps: kept.apps
+                    apps: kept.apps,
+                    seenApps: kept.seenApps
                 )
             )
         }

@@ -184,7 +184,7 @@ struct OwnWindowDrawingTests {
             windows.show(id, as: allowed)
             Task.detached {
                 try? await Task.sleep(for: .milliseconds(20))
-                windows.approve(allowed)
+                windows.approve(allowed, isProven: true)
             }
             stall(0.6)
             for _ in 0..<200 where kept.all.count < turn {
@@ -205,7 +205,7 @@ struct OwnWindowDrawingTests {
         let windows = OwnWindows()
         let token = UUID()
         windows.show(id, as: token)
-        windows.approve(token)
+        windows.approve(token, isProven: true)
         let approved = try #require(windows.approved())
         let take = OwnWindowDrawing.drawn(showsCursor: false)
         #expect(await take(id, { windows.approved() == approved }) != nil)

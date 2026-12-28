@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import RecallCore
 import RecallKit
+import RecallScreen
 import RecallStorage
 import RecallTestSupport
 import Testing
@@ -42,7 +43,8 @@ final class TestTrust: VisualTrust, @unchecked Sendable {
 final class TestOrigin: VisualOrigin, @unchecked Sendable {
     static let witnessed = VisualSurface.witnessed(
         bundleIDs: [VisualFixture.bundleID],
-        browserWindows: 0
+        browserWindows: 0,
+        rules: VisualFixture.standard
     )
 
     let surfaces = VisualLocks<[Int64: VisualSurface]>([:])
@@ -428,6 +430,15 @@ struct VisualFixture {
 
     func configure(_ json: String) throws {
         try Self.configure(json, in: folder)
+    }
+
+    static let standard = try? rules()
+
+    static func rules(_ json: String = "{}") throws -> RecordedRules {
+        let start = RecallConfig(dataDirectory: FileManager.default.temporaryDirectory)
+        let config = try UserSettings.decode(from: Data(json.utf8)).applied(to: start)
+        let checks = BrowserDetection.checks(config)
+        return try #require(RecordedRules(config.exclusions, checks: checks))
     }
 
     static func configure(_ json: String, in folder: URL) throws {

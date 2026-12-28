@@ -10,24 +10,30 @@ struct ScreenImagesChoice: Sendable {
 
     var fileURL: URL { dataDirectory.appendingPathComponent(Self.fileName) }
 
-    var isOn: Bool {
+    var isOn: Bool { saved?.enabled == true }
+
+    var since: Date? { saved?.since }
+
+    private var saved: Saved? {
         var info = stat()
         guard lstat(fileURL.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
             info.st_uid == getuid(), info.st_mode & 0o077 == 0, info.st_size <= Self.largest,
             let bytes = try? Data(contentsOf: fileURL),
             let saved = try? JSONDecoder().decode(Saved.self, from: bytes)
-        else { return false }
-        return saved.version == Self.version && saved.enabled
+        else { return nil }
+        return saved.version == Self.version ? saved : nil
     }
 
-    func save(_ enabled: Bool) throws {
+    func save(_ enabled: Bool, now: Date = Date()) throws {
         guard enabled else {
             guard unlink(fileURL.path) == 0 || errno == ENOENT else {
                 throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
             return
         }
-        let bytes = try JSONEncoder().encode(Saved(version: Self.version, enabled: true))
+        let bytes = try JSONEncoder().encode(
+            Saved(version: Self.version, enabled: true, since: now)
+        )
         let staging = dataDirectory.appendingPathComponent(".\(Self.fileName).\(UUID().uuidString)")
         guard
             FileManager.default.createFile(
@@ -46,5 +52,6 @@ struct ScreenImagesChoice: Sendable {
     private struct Saved: Codable {
         let version: Int
         let enabled: Bool
+        var since: Date?
     }
 }

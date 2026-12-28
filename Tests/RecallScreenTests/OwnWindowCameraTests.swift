@@ -57,7 +57,7 @@ func aCheckedRecallWindowIsPicturedAloneWithNoAppBesideIt() async throws {
     windows.show(9, as: token)
     try await Task.sleep(for: .milliseconds(80))
     #expect(studio.asked == 0)
-    windows.approve(token)
+    windows.approve(token, isProven: true)
     try await reached { studio.kept.count == 1 }
     let frame = try #require(studio.kept.first)
     #expect(frame.ownWindow == token && frame.displayID == 7)
@@ -79,7 +79,7 @@ func aPictureIsThrownAwayWhenTheWindowChangesWhileItIsTaken(_ change: String) as
         switch change {
         case "held":
             windows.hold(token)
-            windows.approve(token)
+            windows.approve(token, isProven: true)
             studio.whileTaking { windows.clear() }
         case "replaced": windows.show(9, as: UUID())
         case "refused": windows.leaveOut(token)
@@ -88,7 +88,7 @@ func aPictureIsThrownAwayWhenTheWindowChangesWhileItIsTaken(_ change: String) as
         }
     }
     windows.show(9, as: token)
-    windows.approve(token)
+    windows.approve(token, isProven: true)
     try await reached { studio.asked > 0 }
     try await Task.sleep(for: .milliseconds(700))
     #expect(studio.kept.isEmpty)
@@ -102,7 +102,7 @@ func anUnchangedRecallWindowIsPicturedOnceAndAScrolledOneAgain() async throws {
     defer { camera.stop() }
     let token = UUID()
     windows.show(9, as: token)
-    windows.approve(token)
+    windows.approve(token, isProven: true)
     try await reached { studio.kept.count == 1 }
     let asked = studio.asked
     try await reached { studio.asked >= asked + 2 }
@@ -121,7 +121,7 @@ func newContentNeverTakesMoreThanTwoPicturesASecond() async throws {
     for turn in 1...5 {
         let token = UUID()
         windows.show(9, as: token)
-        windows.approve(token)
+        windows.approve(token, isProven: true)
         try await reached { studio.kept.count == turn }
         #expect(studio.kept.last?.ownWindow == token)
     }
@@ -150,9 +150,29 @@ func aPictureThatTakesLongIsKeptWhileItsPageStays() async throws {
     defer { camera.stop() }
     let token = UUID()
     windows.show(9, as: token)
-    windows.approve(token)
+    windows.approve(token, isProven: true)
     try await reached { studio.kept.count == 1 || studio.asked > 1 }
     #expect(studio.kept.map(\.ownWindow) == [token])
+}
+
+@Test(.timeLimit(.minutes(5)), arguments: [true, false])
+func aWindowThatIsNotProvenGivesAPictureThatIsNotEither(isProven: Bool) async throws {
+    let windows = OwnWindows()
+    let studio = Studio()
+    let camera = studio.camera(windows)
+    defer { camera.stop() }
+    let token = UUID()
+    windows.show(9, as: token)
+    #expect(!windows.isProven(token))
+    windows.approve(token, isProven: isProven)
+    try await reached { studio.kept.count == 1 }
+    let frame = try #require(studio.kept.first)
+    #expect(frame.shareApps?.bundleIDs == (isProven ? [OwnApp.bundleID] : nil))
+    #expect(frame.seenApps?.bundleIDs == (isProven ? nil : [OwnApp.bundleID]))
+    windows.approve(token, isProven: true)
+    #expect(windows.isProven(token) == isProven)
+    windows.approve(token, isProven: false)
+    #expect(!windows.isProven(token) && windows.approved()?.isProven == false)
 }
 
 @Test(.timeLimit(.minutes(5)))
@@ -163,7 +183,7 @@ func aStoppedCameraKeepsNothing() async throws {
     let token = UUID()
     studio.whileTaking { camera.stop() }
     windows.show(9, as: token)
-    windows.approve(token)
+    windows.approve(token, isProven: true)
     try await reached { studio.asked == 1 }
     try await Task.sleep(for: .milliseconds(150))
     windows.show(9, as: UUID())
@@ -267,13 +287,13 @@ func anUnusedMacDoesNotDrawAnUnchangedWindowAgain() async throws {
     defer { camera.stop() }
     let token = UUID()
     windows.show(9, as: token)
-    windows.approve(token)
+    windows.approve(token, isProven: true)
     try await reached { studio.kept.count == 1 }
     try await Task.sleep(for: .milliseconds(1_800))
     #expect(studio.asked == 1)
     let next = UUID()
     windows.show(9, as: next)
-    windows.approve(next)
+    windows.approve(next, isProven: true)
     try await reached { studio.kept.count == 2 }
 }
 

@@ -51,6 +51,7 @@ public actor FrameRecorder: CaptureSource {
     var answeredDelete: Date?
     var privacySkip = PrivacySkip()
     var session: CaptureSessionID?
+    var rules: RecordedRules?
     var localOnlyDisplays: Set<UInt32> = []
     var ownWindowDisplays: [UInt32: UUID] = [:]
 
