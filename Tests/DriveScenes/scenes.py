@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Plays scenes with a made-up network drive and counts what a made-up Recall history saved. Only on a throwaway cloud Mac."""
 import json, os, pathlib, plistlib, re, shutil, signal, subprocess, sys, threading, time, traceback
+from pieces import closed_pictures, pieces, unclear
 
 
 def answer_of(*command):
@@ -89,6 +90,17 @@ def quietly(*command, limit=60):
         stop(process)
         note("  NO ANSWER", pathlib.Path(str(command[0])).name, f"in {limit} s")
         return None
+
+
+def shows(name, limit=10):
+    began = time.time()
+    while True:
+        said = hands("shows", name)
+        if said.isdigit() and int(said) > 0:
+            return True
+        if time.time() - began >= limit:
+            return False
+        time.sleep(0.5)
 
 
 def close(name):
@@ -478,7 +490,7 @@ class Scene:
             return
         if self.kind == "swap":
             quietly("/usr/bin/open", "-g", WORK / "Secret.app")
-            check(f"{self.name}: the hidden window is open", hands("shows", "Secret") not in ("", "0"))
+            check(f"{self.name}: the hidden window is open", shows("Secret"))
         quietly("/usr/bin/open", "-a", "Terminal")
         self.mark("ready")
         time.sleep(30 if self.kind in ("front", "shut", "late", "calm") else 70)
@@ -922,10 +934,12 @@ class Scene:
                 "sounds": sum(inside(new) for new, _ in sounds),
                 "sound_until": max((round(min(stop, end) - start, 2) for new, stop in sounds if new <= end and stop > start), default=None),
             }))
-        videos = [(row[1], float(row[2]), float(row[3])) for row in rows if row[0] == "VIDEO"]
-        unread = sum(kind == "unread" for kind, _, _ in videos)
-        for kind, start, end in videos:
-            note("  VIDEO", kind, round(start - self.marks["began"], 1), round(end - self.marks["began"], 1))
+        videos = pieces(rows)
+        unread = unclear(videos)
+        for one in videos:
+            note("  VIDEO", one["state"], one["kind"], round(one["start"] - self.marks["began"], 1), round(one["end"] - self.marks["began"], 1), "pictures", one["pictures"], "on the page", one["page"], "first from the start", one["first"], "last from the end", one["last"])
+        for one in closed_pictures(rows):
+            note("  CLOSED", one["kind"], round(one["at"] - self.marks["began"], 1), "from the start", one["from_start"], "file", one["file"], one["error"])
         going = max(self.marks.get(name, 0) for name in ("back", "again", "opened", "away", "resumed"))
         going = self.marks.get("away", self.marks.get("met", 0) if self.kind == "calm" else going)
         early = tally(rows, self.marks["began"], self.marks.get("cut", self.marks["done"]))

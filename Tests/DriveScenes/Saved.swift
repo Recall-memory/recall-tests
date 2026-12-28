@@ -29,18 +29,25 @@ struct SavedTimesCommand: ParsableCommand {
         var movies: [String: () throws -> Data] = [:]
         var looks: [Look] = []
         for segment in try database.video.segments(from: start, to: end) {
+            let since = segment.startedAt.addingTimeInterval(-1)
             let until = segment.endedAt.addingTimeInterval(1)
-            let isOrdinary = try database.video.frames(from: segment.startedAt, to: until)
-                .contains { $0.videoSegmentID == segment.id }
-            let isLocal = try coverage.localOnlyFrames(from: segment.startedAt, to: until)
-                .contains {
-                    $0.displayID == segment.displayID && $0.movie.startedAt == segment.startedAt
-                }
+            let ordinary = try database.video.frames(from: since, to: until)
+                .filter { $0.videoSegmentID == segment.id }
+                .map(\.capturedAt)
+            let localFile = CoverageFiles.localPath(forWitness: segment.file)
+            let local = try coverage.localOnlyFrames(from: since, to: until)
+                .filter { $0.movie.file == localFile }
+                .map(\.capturedAt)
+            let pictures = (ordinary + local).sorted()
             print(
                 "VIDEO",
-                isOrdinary || isLocal ? "read" : "unread",
+                local.isEmpty ? (ordinary.isEmpty ? "none" : "ordinary") : "local",
                 segment.startedAt.timeIntervalSince1970,
-                segment.endedAt.timeIntervalSince1970
+                segment.endedAt.timeIntervalSince1970,
+                pictures.count,
+                pictures.first.map { Self.apart($0, segment.startedAt) } ?? "none",
+                pictures.last.map { Self.apart($0, segment.endedAt) } ?? "none",
+                Self.onPage(of: segment.file, in: coverage)
             )
         }
         for frame in try database.video.frames(from: start, to: end) {
@@ -94,20 +101,55 @@ struct SavedTimesCommand: ParsableCommand {
             print("OPENED", opened, movies.count)
         }
         if colors {
-            var held: (file: String, bytes: Data?)?
+            var held: (file: String, bytes: Result<Data, any Error>)?
             for look in looks.sorted(by: { $0.at < $1.at }) {
-                if held?.file != look.file { held = (look.file, try? movies[look.file]?()) }
-                let share = held?.bytes.flatMap { try? Self.share(in: look, movie: $0) }
-                print(
-                    "COLOR",
-                    look.kind,
-                    look.at.timeIntervalSince1970,
-                    share.map { String(format: "%.2f", $0) } ?? "closed"
-                )
+                guard let read = movies[look.file] else { continue }
+                let bytes: Result<Data, any Error>
+                if let held, held.file == look.file {
+                    bytes = held.bytes
+                } else {
+                    bytes = Result { try read() }
+                    held = (look.file, bytes)
+                }
+                let share = bytes.flatMap { movie in
+                    Result { try Self.share(in: look, movie: movie) }
+                }
+                let start = Self.apart(look.at, look.began)
+                let time = look.at.timeIntervalSince1970
+                switch share {
+                case .success(let share):
+                    print("COLOR", look.kind, time, String(format: "%.2f", share), start)
+                case .failure(let error):
+                    let file = (try? bytes.get()) == nil ? "unread" : "read"
+                    print("COLOR", look.kind, time, "closed", start, file, Self.oneWord(error))
+                }
             }
         }
         print("ALL")
         fflush(nil)
+    }
+
+    private static func apart(_ time: Date, _ other: Date) -> String {
+        String(format: "%.3f", time.timeIntervalSince(other) * 1_000_000)
+    }
+
+    private static func oneWord(_ error: any Error) -> String {
+        let words = String(reflecting: error).split(whereSeparator: \.isWhitespace)
+        return words.isEmpty ? "unnamed" : String(words.joined(separator: "_").prefix(200))
+    }
+
+    private static func onPage(of file: String, in coverage: CoverageReader) -> String {
+        guard let path = CoverageFiles.pagePath(forWitness: file) else { return "no-page" }
+        do {
+            let data = try coverage.movieStore().read(path)
+            let page = try JSONDecoder().decode(CoveragePage.self, from: data)
+            let pictures = page.slots.filter {
+                if case .fresh = $0.state { true } else { false }
+            }
+            return String(pictures.count)
+        } catch {
+            return "no-page"
+        }
     }
 
     private static func owner(of bundleID: String) -> String {

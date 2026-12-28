@@ -4,6 +4,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 read -r commit _ < "$here/app.txt"
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "app.txt needs a full commit"; exit 3; }
+/usr/bin/python3 -B "$here/test_pieces.py"
 work=$RUNNER_TEMP/build
 mkdir -p "$work/pack/app/build" "$work/pack/models"
 git clone -q --no-checkout "$(git -C "$here" rev-parse --show-toplevel)" "$work/src"
