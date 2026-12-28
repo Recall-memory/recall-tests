@@ -12,7 +12,8 @@ BROWSERS = {
     "Microsoft Edge": ("com.microsoft.edgemac", "edge"),
 }
 TABS = (1, 60)
-PHASE = 140
+PHASE = 100
+BATCHES = 40
 notes, seen = [], {}
 
 
@@ -136,6 +137,31 @@ def phase(look, hands, bundle, name, tabs, load):
     }))
 
 
+def batches(look, hands, bundle, name, tabs, load):
+    first, second, without, rounds = [], [], 0, 0
+    until = time.time() + BATCHES
+    while time.time() < until:
+        look("mark " + bundle)
+        for _ in range(10):
+            hands("key 45 cmd")
+        time.sleep(0.3)
+        row = json.loads(look("batch " + bundle))
+        first += row["first_us"]
+        second += row["second_us"]
+        without += row["first_without_field"]
+        rounds += 1
+        for _ in row["first_us"]:
+            hands("key 13 cmd")
+        time.sleep(1)
+    pairs = list(zip(first, second))
+    note("AT ONCE", name, "tabs", tabs, "load", load, json.dumps({
+        "rounds": rounds, "new_windows": len(first), "first_over_100_ms": sum(one > 100_000 for one in first),
+        "first_over_200_ms": sum(one > 200_000 for one in first),
+        "two_in_a_row": sum(one > 100_000 and other > 100_000 for one, other in pairs),
+        "first_us": middle_and_worst(first), "second_us": middle_and_worst(second), "first_without_field": without,
+    }))
+
+
 def main():
     note("CORES", os.cpu_count())
     note("ACCESS", run(work / "look", "access")[1], "MACOS", run("/usr/bin/sw_vers", "-productVersion")[1])
@@ -161,6 +187,7 @@ def main():
                 time.sleep(3)
                 try:
                     phase(look, hands, bundle, name, tabs, load)
+                    batches(look, hands, bundle, name, tabs, load)
                     played += 1
                 except (ValueError, KeyError) as problem:
                     note("PHASE BROKEN", name, tabs, load, repr(problem))

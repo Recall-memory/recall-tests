@@ -257,6 +257,22 @@ final class Reader {
         return ["error": "no new window"]
     }
 
+    func batch() -> [String: Any] {
+        let listed = value(app, "AXWindows") as? [AXUIElement] ?? []
+        let new = listed.filter { one in !known.contains { CFEqual($0, one) } }
+        known = listed
+        var first: [Int] = []
+        var second: [Int] = []
+        var without = 0
+        for window in new {
+            var found: (AXUIElement?, Int) = (nil, 0)
+            first.append(microseconds { found = bar(in: window) })
+            if found.0 == nil { without += 1 }
+        }
+        for window in new { second.append(microseconds { _ = bar(in: window) }) }
+        return ["first_us": first, "second_us": second, "first_without_field": without]
+    }
+
     func enhance() -> [String: Any] {
         let result = AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
         return ["enhanced": Int(result.rawValue)]
@@ -296,6 +312,7 @@ func serveReads() {
         case "many": line(reader!.1.many())
         case "mark": line(reader!.1.mark())
         case "fresh": line(reader!.1.fresh())
+        case "batch": line(reader!.1.batch())
         default: line(reader!.1.read())
         }
     }
