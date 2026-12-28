@@ -2144,6 +2144,79 @@ struct AskToolTests {
         #expect(checked.dropped == 3)
     }
 
+    private static let longTime = "What was on my screen in the last 1000 hours?"
+    private static let cutNote =
+        "Only screen pages from the last 31 days of the asked time were looked at."
+
+    @Test func aLongTimeWithoutATopicLooksAtItsLast31DaysAndSaysSo() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen(
+            "2026-11-11T18:00:00Z",
+            "Old drawing.",
+            app: "Rare",
+            bundle: "example.rare"
+        )
+        let rare = try await day.ask(Self.longTime, ["app": "Rare"])
+        #expect(rare.results.isEmpty && rare.note.contains(Self.cutNote))
+        let earlier = try await day.ask(
+            Self.longTime,
+            ["app": "Rare", "until": "2026-12-01T18:00:00Z"]
+        )
+        #expect(earlier.times == ["2026-11-11T18:00:00Z"])
+        #expect(!earlier.note.contains(Self.cutNote))
+        let shorter = try await day.ask(
+            "What was on my screen in the last 700 hours?",
+            ["app": "Rare"]
+        )
+        #expect(shorter.results.isEmpty && !shorter.note.contains(Self.cutNote))
+
+        for hour in 10..<15 {
+            try day.screen("2026-12-01T\(hour):00:00Z", "Page number \(hour).")
+        }
+        let enough = try await day.ask(Self.longTime)
+        #expect(enough.results.count == 5 && !enough.note.contains(Self.cutNote))
+        let more = try await day.ask(Self.longTime, ["limit": .integer(6)])
+        #expect(more.results.count == 5 && more.note.contains(Self.cutNote))
+    }
+
+    @Test func speechFromALongTimeIsLookedAtAsAWhole() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.speech("2026-11-11T18:00:00Z", "Make the header sticky.")
+        try day.screen("2026-11-11T18:01:00Z", "Old drawing.")
+        let said = try await day.ask("What did I say in the last 1000 hours?")
+        #expect(said.times == ["2026-11-11T18:00:00Z"] && !said.note.contains(Self.cutNote))
+        let both = try await day.ask("What happened in the last 1000 hours?")
+        #expect(both.times == ["2026-11-11T18:00:00Z"] && both.note.contains(Self.cutNote))
+    }
+
+    @Test func theNoteAboutALongTimeNeverDependsOnHiddenPages() async throws {
+        let days = [try AskDay(), try AskDay()]
+        defer { days.forEach { $0.remove() } }
+        for day in days {
+            try day.configure(#"{"claudeHiddenBundleIDs":["example.vault"]}"#)
+            try day.screen("2026-12-20T18:00:00Z", "Acme settings.")
+        }
+        for number in 10..<50 {
+            for date in ["2026-12-19", "2026-11-11"] {
+                try days[0].screen(
+                    "\(date)T12:\(number):00Z",
+                    "Secret page \(number)",
+                    app: "Vault",
+                    bundle: "example.vault",
+                    title: "Vault"
+                )
+            }
+        }
+        for scope: [String: JSONValue] in [[:], ["app": "Vault"], ["limit": .integer(1)]] {
+            let hidden = try await days[0].ask(Self.longTime, scope)
+            let clean = try await days[1].ask(Self.longTime, scope)
+            #expect(hidden.text == clean.text, "\(scope)")
+            #expect(hidden.note.contains(Self.cutNote) == (scope["limit"] == nil), "\(scope)")
+        }
+    }
+
     @Test func theCallDecidesBetweenScreenAndSpeechBeforeTheWords() async throws {
         let day = try recentDay()
         defer { day.remove() }

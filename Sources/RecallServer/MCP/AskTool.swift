@@ -15,6 +15,7 @@ enum AskTool {
     static let maxSearches = 21
     static let checkBudget = 20
     static let context: TimeInterval = 60
+    static let lookBack: TimeInterval = 31 * 86_400
 
     enum Evidence: String, CaseIterable {
         case auto, text
@@ -179,6 +180,7 @@ enum AskTool {
         var meaningNote: String?
         var relaxed: [AskQuestion.Term] = []
         var omitted = 0
+        var short = false
 
         var weak: Bool { shown.first?.weak ?? true }
     }
@@ -354,11 +356,11 @@ enum AskTool {
         if question.asksOnlyTime, let range = askedSpan(question, in: scope) {
             var newest: [Record] = []
             let source = scope.screen && scope.audio ? question.source : nil
-            if scope.screen, source != .audio {
+            if let pages = pageSpan(question, in: scope) {
                 lookups += 1
                 newest += try database.moments.latestMoments(
-                    from: range.since,
-                    to: range.until,
+                    from: pages.since,
+                    to: pages.until,
                     app: scope.app,
                     limit: per
                 ).map { .screen($0) }
@@ -745,6 +747,16 @@ enum AskTool {
         return since < until ? (since, until) : nil
     }
 
+    static func pageSpan(_ question: AskQuestion, in scope: Scope)
+        -> (since: Date, until: Date, isCut: Bool)?
+    {
+        guard question.asksOnlyTime, scope.screen, !scope.audio || question.source != .audio,
+            let range = askedSpan(question, in: scope)
+        else { return nil }
+        let earliest = range.until.addingTimeInterval(-lookBack)
+        return (max(range.since, earliest), range.until, range.since < earliest)
+    }
+
     static func inside(_ record: Record, _ time: AskQuestion.Time?) -> Bool {
         guard let time else { return false }
         return record.time < time.until && record.end >= time.since
@@ -825,6 +837,7 @@ enum AskTool {
         answer.dropped += count - verified.count
         let scored = score(verified, answer.question, words: answer.words)
         answer.shown = Array(runs(scored, answer.question).prefix(limit))
+        answer.short = answer.shown.count < limit
         let seen = Set(scored.flatMap(\.matched))
         let qualifiers = Set(
             answer.question.slots.flatMap { [$0.term] + ($0.head.map { [$0] } ?? []) }
@@ -1133,6 +1146,11 @@ enum AskTool {
             if !answer.shown.isEmpty {
                 lines.append(
                     "The question names a time but no topic, so these are only its newest records, not matches for words."
+                )
+            }
+            if answer.short, pageSpan(question, in: scope)?.isCut == true {
+                lines.append(
+                    "Only screen pages from the last 31 days of the asked time were looked at. A topic or an earlier until finds older ones."
                 )
             }
             if question.asksOwnWords, scope.audio {
