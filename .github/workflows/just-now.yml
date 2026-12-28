@@ -1,0 +1,35 @@
+name: Just now
+
+on:
+  push:
+    branches: [test/just-now]
+
+permissions:
+  contents: read
+
+jobs:
+  just-now:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build
+        timeout-minutes: 25
+        run: swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: Ask about what was just said and seen
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter 'whatWasJustSaidAndSeenIsFound|theLastTenMinutesWithoutATopic|aLongWalkComesBackWhole|aNameSeenHundredsOfTimesIsFoundAgainAtOnce' 2>&1 | tee "$RUNNER_TEMP/just-now.txt"
+
+      - name: Check that every part came to its end
+        run: |
+          for part in questions open walk often; do
+            grep -q "^JUSTNOW COMPLETE $part" "$RUNNER_TEMP/just-now.txt" || { echo "NO RESULT: $part"; exit 1; }
+          done
+          grep -E "^JUSTNOW (TOTAL|OPEN|WALK|OFTEN|COMPLETE)" "$RUNNER_TEMP/just-now.txt"
