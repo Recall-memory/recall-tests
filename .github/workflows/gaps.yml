@@ -1,0 +1,36 @@
+name: Gaps
+
+on:
+  push:
+    branches: [test/gaps-two-monitors]
+
+concurrency:
+  group: gaps
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  screens:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mac: macos-26, plan: first }
+          - { mac: macos-26, plan: two }
+          - { mac: macos-26, plan: titles }
+          - { mac: macos-15, plan: two }
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Newest Xcode
+        if: matrix.mac == 'macos-15'
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)" && xcodebuild -version
+
+      - name: Look for gaps
+        run: RECALL_CLOUD_JOB=1 GAP_END=$(($(date +%s) + 2400)) caffeinate -di Tests/GapRun/start.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/gaps" ${{ matrix.plan }}
