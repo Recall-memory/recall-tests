@@ -1,14 +1,14 @@
-name: The new page before it goes live
+name: The live page
 
 on:
   push:
-    branches: [test/site-check]
+    branches: [test/site-live]
 
 permissions:
   contents: read
 
 concurrency:
-  group: site-check
+  group: site-live
   cancel-in-progress: false
 
 jobs:
@@ -20,8 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {mac: macos-15, kind: mac}
-          - {mac: xcode-27, kind: phone}
+          - {mac: macos-15, run: live.sh}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,12 +28,13 @@ jobs:
           sparse-checkout: |
             site-check
             stranger
-      - run: bash site-check/site.sh "$RUNNER_TEMP/look" ${{ matrix.kind }}
+      - run: bash site-check/${{ matrix.run }} "$RUNNER_TEMP/look" phone
         env:
           GH_TOKEN: ${{ github.token }}
+          LIVE: https://recall-memory.com/
       - uses: actions/upload-artifact@v7
         if: ${{ always() }}
         with:
-          name: site-${{ matrix.mac }}
+          name: live-${{ matrix.mac }}
           path: ${{ runner.temp }}/look
           retention-days: 3

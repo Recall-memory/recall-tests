@@ -62,7 +62,7 @@ P
 cat "$p/phones.txt"; [ -s "$p/phones.txt" ] || exit 7
 one() {
   local id=$1 name=$2 v=$3 seen=0 line; xcrun simctl terminate "$id" example.line > /dev/null 2>&1
-  xcrun simctl launch --console-pty "$id" example.line "$local/$v/" > "$p/app.txt" 2>&1 < /dev/null &
+  xcrun simctl launch --console-pty "$id" example.line "${LIVE:-$local/$v/}" > "$p/app.txt" 2>&1 < /dev/null &
   for _ in $(seq 480); do
     while IFS= read -r line; do
       seen=$((seen + 1)); echo "$name $v: $line"
@@ -80,9 +80,9 @@ while IFS='|' read -r type runtime name; do
   id=$(xcrun simctl create "walk-$name" "$type" "$runtime" < /dev/null) || { bad=1; continue; }
   xcrun simctl boot "$id" < /dev/null; xcrun simctl bootstatus "$id" -b > /dev/null < /dev/null; sleep 20
   xcrun simctl install "$id" "$p/InApp.app" < /dev/null; before=$bad; bad=0; one "$id" "$name" new || bad=1
-  if [ "$bad" = 1 ] && [ ! -e "$here/pack/today-only" ]; then echo "$name: a fault, so today's page for comparison"; one "$id" "$name" today; bad=1; fi
+  if [ "$bad" = 1 ] && [ -z "${LIVE:-}" ] && [ ! -e "$here/pack/today-only" ]; then echo "$name: a fault, so today's page for comparison"; one "$id" "$name" today; bad=1; fi
   [ "$before" = 0 ] || bad=1
-  xcrun simctl openurl "$id" "$local/new/" < /dev/null; sleep 30
+  xcrun simctl openurl "$id" "${LIVE:-$local/new/}" < /dev/null; sleep 30
   xcrun simctl io "$id" screenshot "$out/pics/$name-safari.png" > /dev/null 2>&1 < /dev/null
   xcrun simctl shutdown "$id" < /dev/null
 done < "$p/phones.txt"
