@@ -23,6 +23,7 @@ LEAVE_OUT, EVERY = "Leave private windows out", "Record private windows too"
 OUT = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sealed"
 LATE, LONGEST, LAST_START, STARTED = 2.0, 1500, 5700, time.time()
 LEAST_WAIT = 60
+WORDS = ["marmalade", "trombone", "saffron", "pelican", "umbrella", "walnut", "bicycle", "cinnamon", "lighthouse", "accordion", "blueberry", "telescope", "porcelain", "dandelion", "xylophone"]
 is_locked, lines, results = False, [], []
 
 
@@ -233,6 +234,13 @@ def terminal():
     time.sleep(2)
 
 
+def new_window(word, behind=False):
+    script = WORK / f"window-{len(list(WORK.glob('window-*.command'))) + 1}.command"
+    script.write_text(f"#!/bin/bash\ni=0\nwhile true; do\n  echo \"{word} lanterns drift over quiet rivers, part $i\"\n  i=$((i + 1))\n  sleep 3\ndone\n")
+    script.chmod(0o755)
+    quietly("/usr/bin/open", *(["-g"] if behind else []), "-a", "Terminal", script)
+
+
 class Recall:
     def __init__(self, name, mode):
         self.data = WORK / name / "data"
@@ -348,6 +356,17 @@ class Recall:
             return None
         return rows
 
+    def finds(self, word):
+        code, text, _ = run(APP / "recall", "search", "--mode", "keyword", word, env=self.env, limit=30)
+        return code == 0 and "lanterns drift" in text
+
+    def found_after(self, word, since, limit=60):
+        while time.time() - since < limit:
+            if self.finds(word):
+                return round(time.time() - since, 1)
+            time.sleep(0.3)
+        return None
+
     def history(self, since):
         code, text, took = run(APP / "recall", "search", "--mode", "keyword", "gardens", env=self.env, limit=30)
         rows = self.saved(since, time.time(), "--open") or []
@@ -416,7 +435,7 @@ def by_kind(rows, marks):
 
 class Scene:
     def __init__(self, kind, mode, number):
-        self.kind, self.mode, self.name, self.marks = kind, mode, f"{number}-{kind}-{mode}", {}
+        self.kind, self.mode, self.name, self.marks, self.found = kind, mode, f"{number}-{kind}-{mode}", {}, {}
 
     def mark(self, name, at=None):
         self.marks[name] = at or time.time()
@@ -434,12 +453,12 @@ class Scene:
         if not check(f"{self.name}: video starts", recall.wait_until_filming(), recall.video()):
             return
         self.stay = None
-        if self.kind != "plain" and not check(f"{self.name}: the drive is there", mount()):
+        if self.kind not in ("plain", "page") and not check(f"{self.name}: the drive is there", mount()):
             return
         if self.kind in ("front", "shut"):
             quietly("/usr/bin/open", "-g", DRIVE / "Drive.app")
             self.stay, _ = start_late()
-        if self.kind == "swap" and not self.choose_every():
+        if self.kind in ("swap", "stay") and not self.choose_every():
             return
         quietly("/usr/bin/open", "-a", "Terminal")
         self.mark("ready")
@@ -451,6 +470,9 @@ class Scene:
             return
         if self.kind == "calm":
             return self.do_calm()
+        if self.kind == "page":
+            self.ready = True
+            return self.do_page()
         if self.kind in ("front", "shut"):
             if not check(f"{self.name}: the drive is cut off", cut()):
                 return
@@ -671,10 +693,53 @@ class Scene:
         time.sleep(25)
         recall.top("after the choice")
         note("  SAYS", recall.video()[:110])
+        message = hands("message", recall.pid)
+        note("  THE MESSAGE", message)
+        word = self.word("after the change")
+        self.found[word] = {"before": recall.finds(word), "message": message.startswith("MESSAGE "), "closed": None}
+        if self.kind == "swap":
+            self.found[word]["closed"] = hands("press", recall.pid, "OK")
+            time.sleep(3)
+        new_window(word, behind=self.kind == "stay")
+        time.sleep(8)
+        self.found[word].update(while_it_hangs=recall.finds(word), in_front=hands("front"), windows=hands("shows", "Recall"))
         self.back()
         self.closed.append(("swapped", "back"))
         hands("nudge")
-        time.sleep(45)
+        self.found[word].update(after=recall.found_after(word, self.marks["back"]), in_front_then=hands("front"))
+        time.sleep(max(0, self.marks["back"] + 60 - time.time()))
+        if self.kind == "stay":
+            quietly("/usr/bin/open", "-a", "Terminal")
+            self.mark("shown")
+            self.found[word].update(after_it_came_to_the_front=recall.found_after(word, self.marks["shown"], 30), in_front_at_the_end=hands("front"))
+        note("  WORDS", json.dumps(self.found))
+
+    do_stay = do_swap
+
+    def word(self, use):
+        number = len(self.found)
+        word = WORDS[(int(self.name.split("-")[0]) * 3 + number) % len(WORDS)]
+        note("  WORD", word, use)
+        return word
+
+    def do_page(self):
+        recall = self.recall
+        first, second = self.word("in front"), None
+        self.found[first] = {"before": recall.finds(first)}
+        new_window(first)
+        self.mark("window")
+        self.found[first].update(after=recall.found_after(first, self.marks["window"]), in_front=hands("front"))
+        note(" ", hands("menu", recall.pid, "Settings…"))
+        time.sleep(3)
+        second = self.word("behind Settings")
+        self.found[second] = {"before": recall.finds(second)}
+        new_window(second, behind=True)
+        self.mark("behind")
+        self.found[second].update(after=recall.found_after(second, self.marks["behind"]), in_front=hands("front"), windows=hands("shows", "Recall"))
+        quietly("/usr/bin/open", "-a", "Terminal")
+        self.mark("shown")
+        self.found[second].update(after_it_came_to_the_front=recall.found_after(second, self.marks["shown"], 30), in_front_at_the_end=hands("front"))
+        note("  WORDS", json.dumps(self.found))
 
     def do_leave(self):
         self.look_before("left")
@@ -869,7 +934,9 @@ class Scene:
         if again:
             first_of = lambda times: min((round(at - going, 1) for at in times if at > going), default=None)
             found["first_again"] = [first_of(pictures), first_of([at for one in texts for at in one]), first_of([new for new, _ in sounds])]
-        if self.kind == "swap":
+        if self.found:
+            found["words"] = self.found
+        if self.kind in ("swap", "stay"):
             found["by_file"] = getattr(self, "by_file", None)
             found["by_kind"] = by_kind(rows, self.marks)
         if self.saved_by_then is not None:

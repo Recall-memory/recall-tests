@@ -150,6 +150,23 @@ case "top" where args.count == 3:
     let all = openMenu(pid)
     print("TOP \(all.map(\.0).prefix { !$0.hasPrefix("Search Recall") }.prefix(5).map { String($0.prefix(60)) })")
     key(53, [])
+case "message" where args.count == 3:
+    let windows = attribute(AXUIElementCreateApplication(pid), "AXWindows") as? [AXUIElement] ?? []
+    for window in windows where named(children(window), roles: ["AXButton"]).contains(where: { $0.0 == "OK" }) {
+        var queue = children(window)
+        var index = 0
+        while index < queue.count, index < 500 {
+            if attribute(queue[index], "AXRole") as? String == "AXStaticText", let words = attribute(queue[index], "AXValue") as? String {
+                print("MESSAGE \(words.replacingOccurrences(of: "\n", with: " "))")
+            }
+            queue += children(queue[index])
+            index += 1
+        }
+    }
+    print("MESSAGES of \(windows.count) windows")
+case "front":
+    let owner = windows().first { $0["kCGWindowLayer"] as? Int == 0 }?["kCGWindowOwnerName"] as? String ?? "none"
+    print("FRONT \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none") window \(owner)")
 case "reply" where args.count == 3:
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 1)

@@ -20,8 +20,8 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { mac: macos-26, part: s, scenes: "swap:off swap:off" }
-          - { mac: xcode-27, part: s, scenes: "swap:off swap:off" }
+          - { mac: macos-26, part: s, scenes: "swap:off swap:off stay:off page:off" }
+          - { mac: xcode-27, part: s, scenes: "swap:off swap:off stay:off page:off" }
     uses: ./.github/workflows/drive-scenes-job.yml
     with:
       mac: ${{ matrix.mac }}
