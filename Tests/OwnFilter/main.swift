@@ -312,7 +312,7 @@ struct Trial: Sendable {
     }
 
     var own: [String] {
-        guard part != .quiet else { return [] }
+        guard part != .quiet else { return streamShowed ? [] : ["not there before"] }
         var reasons: [String] = []
         let mine = shots(clean)
         if !streamShowed { reasons.append("not there before") }
@@ -338,6 +338,7 @@ struct Trial: Sendable {
 struct NotClear: Error {
     var reason: String
     var canRepeat = false
+    var isFinding = false
 }
 
 final class Notes: @unchecked Sendable {
@@ -491,7 +492,8 @@ func trial(
             reason: (result.final + result.own).joined(separator: ", ")
                 + " | change \(Int(result.change)) shots "
                 + Kind.allCases.map { "\(result.shots($0).count)" }.joined(separator: " "),
-            canRepeat: result.canRepeat
+            canRepeat: result.canRepeat,
+            isFinding: !result.final.isEmpty
         )
     }
     let overlapping = result.overlapping(from: start)
@@ -600,6 +602,23 @@ func repeating(
     }
 }
 
+func checkVisible(_ process: Process, _ name: String, on screens: Screens) async throws {
+    for _ in 0..<3 {
+        tell(process, SIGUSR1)
+        try await Task.sleep(for: .milliseconds(1_000))
+        let showed = screens.frames.since(.now - .milliseconds(400)).contains {
+            $0.points.two >= Points.enough
+        }
+        tell(process, SIGUSR2)
+        try await Task.sleep(for: .milliseconds(1_000))
+        let isGone = screens.frames.since(.now - .milliseconds(400)).allSatisfy {
+            $0.points.two < Points.enough
+        }
+        if showed, isGone { return }
+    }
+    throw NotClear(reason: "\(name) isn't visible on this screen, or doesn't go")
+}
+
 func measure(program: String, fillers count: Int, on chosen: Int, trials: Int) async throws
     -> Int
 {
@@ -628,6 +647,8 @@ func measure(program: String, fillers count: Int, on chosen: Int, trials: Int) a
         let all = try await content()
         let name = "\(count).\(chosen + 1)"
         say("load \(name) \(displays.count) \(all.applications.count) \(all.windows.count)")
+        try await checkVisible(first, "first", on: screens)
+        try await checkVisible(second, "second", on: screens)
         for index in 0..<trials {
             let number = "\(name).\(index + 1)"
             let part = Case.allCases[index % Case.allCases.count]
@@ -711,7 +732,7 @@ func run(program: String) async -> Bool {
         return true
     } catch {
         Notes.shared.add("ended: \(error)")
-        say("RESULT C")
+        say((error as? NotClear)?.isFinding == true ? "RESULT C" : "RESULT S")
         return false
     }
 }
@@ -788,6 +809,8 @@ func check() -> Bool {
         isClear([marked, newest, newest, newest, control], .opens),
         !isClear([clean, clean, clean, control], .opens),
         isClear([], .quiet),
+        !isClear([], showed: false, .quiet),
+        canRepeat([], showed: false, .quiet),
         !isClear([], late: 2_001, .quiet),
         seconds(in: "0:01.50 /usr/libexec/replayd\n 1:00.25 /x/WindowServer\n9:00.00 /x/other")
             == 61.75,
