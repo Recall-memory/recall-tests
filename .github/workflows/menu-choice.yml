@@ -1,0 +1,51 @@
+name: A choice in the menu
+
+on:
+  push:
+    branches: [test/menu-choice]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: menu-choice
+  cancel-in-progress: false
+
+jobs:
+  choice:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+        version: [1.0.10, 1.0.5]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: stranger
+      - name: Get the released app
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          case "$VERSION" in
+            1.0.10) sum=c702063dd3c5c60572f0729340aa679c3b3f18ec4915ac9ed4ff36aa6dc6c217 ;;
+            1.0.5) sum=cc9df18bfff75c31ac00ea5bb95e393105ee738d88ad7bb16e4ec5ab124bc04b ;;
+          esac
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/Recall.zip" "https://github.com/Harsha0912/recall/releases/download/v$VERSION/Recall-$VERSION.zip"
+          echo "$sum  $RUNNER_TEMP/Recall.zip" | shasum -a 256 -c -
+      - name: One choice, from before to after
+        timeout-minutes: 24
+        env:
+          WAYS: choice
+          MINUTES: 20
+        run: bash stranger/first.sh ways "$RUNNER_TEMP/Recall.zip" 1 "$RUNNER_TEMP/walk"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: choice-${{ matrix.mac }}-${{ matrix.version }}
+          path: ${{ runner.temp }}/walk
+          if-no-files-found: warn
+          retention-days: 3
