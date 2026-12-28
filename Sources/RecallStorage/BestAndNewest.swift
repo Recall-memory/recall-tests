@@ -31,6 +31,7 @@ extension MomentStore {
         until: Date? = nil,
         mentioning words: [String] = [],
         phrase: Bool = false,
+        leavingOut leftOut: Set<Int64> = [],
         inOnePass: Bool? = nil
     ) throws -> BestAndNewest<SearchHit> {
         let wanted: String? =
@@ -48,7 +49,8 @@ extension MomentStore {
                 since: since,
                 until: until,
                 mentioning: words,
-                phrase: phrase
+                phrase: phrase,
+                leavingOut: leftOut
             )
             guard hits.count == best else { return BestAndNewest(best: hits) }
             let known = Set(hits.map(\.moment.id))
@@ -59,7 +61,8 @@ extension MomentStore {
                 since: since,
                 until: until,
                 mentioning: words,
-                phrase: phrase
+                phrase: phrase,
+                leavingOut: leftOut
             )
             return BestAndNewest(
                 best: hits,
@@ -84,6 +87,7 @@ extension MomentStore {
                       AND \(MentionFilter.sql(firstParameter: 8, table: "m."))
                       AND (?4 IS NOT NULL OR \(Self.originalSQL("m.")))
                       AND \(try shownSQL("m."))
+                      AND \(LeftOutRows.sql(leftOut, "m.rowid", at: Self.leftOutPlace))
                 ),
                 best AS MATERIALIZED (
                     SELECT hit, score, whole FROM matched
@@ -129,6 +133,7 @@ extension MomentStore {
             try statement.bind(until?.timeIntervalSince1970, at: 6)
             try statement.bind(best, at: 7)
             try MentionFilter.bind(words, to: statement, from: 8)
+            try LeftOutRows.bind(leftOut, to: statement, at: Self.leftOutPlace)
             if let everyWord { try statement.bind(everyWord, at: place) }
 
             var found = BestAndNewest<SearchHit>()
@@ -154,7 +159,8 @@ extension MomentStore {
         since: Date?,
         until: Date?,
         mentioning words: [String],
-        phrase: Bool
+        phrase: Bool,
+        leavingOut leftOut: Set<Int64>
     ) throws -> [SearchHit] {
         try database.whileWanted {
             let statement = try database.prepare(
@@ -171,6 +177,7 @@ extension MomentStore {
                       AND \(MentionFilter.sql(firstParameter: 8, table: "m."))
                       AND (?4 IS NOT NULL OR \(Self.originalSQL("m.")))
                       AND \(try shownSQL("m."))
+                      AND \(LeftOutRows.sql(leftOut, "m.rowid", at: Self.leftOutPlace))
                     ORDER BY moments_fts.rowid DESC
                     LIMIT \(max(limit * 3, newestScanned))
                 ),
@@ -203,6 +210,7 @@ extension MomentStore {
             try statement.bind(until?.timeIntervalSince1970, at: 6)
             try statement.bind(limit, at: 7)
             try MentionFilter.bind(words, to: statement, from: 8)
+            try LeftOutRows.bind(leftOut, to: statement, at: Self.leftOutPlace)
 
             var hits: [SearchHit] = []
             while try statement.step() {
@@ -228,6 +236,7 @@ extension TranscriptStore {
         until: Date? = nil,
         speaker: String? = nil,
         phrase: Bool = false,
+        leavingOut leftOut: Set<Int64> = [],
         inOnePass: Bool? = nil
     ) throws -> BestAndNewest<TranscriptHit> {
         let wanted: String? =
@@ -244,7 +253,8 @@ extension TranscriptStore {
                 since: since,
                 until: until,
                 speaker: speaker,
-                phrase: phrase
+                phrase: phrase,
+                leavingOut: leftOut
             )
             guard hits.count == best else { return BestAndNewest(best: hits) }
             let known = Set(hits.map(\.record.id))
@@ -254,7 +264,8 @@ extension TranscriptStore {
                 since: since,
                 until: until,
                 speaker: speaker,
-                phrase: phrase
+                phrase: phrase,
+                leavingOut: leftOut
             )
             return BestAndNewest(
                 best: hits,
@@ -274,6 +285,7 @@ extension TranscriptStore {
                       AND (?4 IS NULL OR t.started_at >= ?4)
                       AND (?5 IS NULL OR t.started_at < ?5)
                       AND (?6 IS NULL OR t.speaker = ?6 COLLATE NOCASE)
+                      AND \(LeftOutRows.sql(leftOut, "t.id", at: Self.leftOutPlace))
                 ),
                 best AS MATERIALIZED (
                     SELECT hit, score, whole FROM matched
@@ -303,6 +315,7 @@ extension TranscriptStore {
             try statement.bind(since, at: 4)
             try statement.bind(until, at: 5)
             try statement.bind(speaker, at: 6)
+            try LeftOutRows.bind(leftOut, to: statement, at: Self.leftOutPlace)
             try statement.bind(best, at: 7)
             if let everyWord { try statement.bind(everyWord, at: 8) }
 
@@ -328,7 +341,8 @@ extension TranscriptStore {
         since: Date?,
         until: Date?,
         speaker: String?,
-        phrase: Bool
+        phrase: Bool,
+        leavingOut leftOut: Set<Int64>
     ) throws -> [TranscriptHit] {
         try database.whileWanted {
             let statement = try database.prepare(
@@ -341,6 +355,7 @@ extension TranscriptStore {
                       AND (?4 IS NULL OR t.started_at >= ?4)
                       AND (?5 IS NULL OR t.started_at < ?5)
                       AND (?6 IS NULL OR t.speaker = ?6 COLLATE NOCASE)
+                      AND \(LeftOutRows.sql(leftOut, "t.id", at: Self.leftOutPlace))
                     ORDER BY transcripts_fts.rowid DESC
                     LIMIT ?7
                 )
@@ -360,6 +375,7 @@ extension TranscriptStore {
             try statement.bind(since, at: 4)
             try statement.bind(until, at: 5)
             try statement.bind(speaker, at: 6)
+            try LeftOutRows.bind(leftOut, to: statement, at: Self.leftOutPlace)
             try statement.bind(limit, at: 7)
 
             var hits: [TranscriptHit] = []

@@ -21,6 +21,12 @@ struct MeaningSearch {
         }
     }
 
+    func momentLimit(_ candidates: Int, leavingOut known: Int) -> Int {
+        let wanted = candidates + known
+        return store.hidesMoments
+            ? max(candidates, min(wanted, Self.mostWithHideRules)) : wanted
+    }
+
     func nearestMoments(
         to query: [Float],
         filter: VectorFilter,

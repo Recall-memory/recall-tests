@@ -17,6 +17,7 @@ final class Database {
     let failedSaves = FailedSaves()
     let savedPages = SavedPages()
     var hasDamagedBackupTables = false
+    var questionLookups = 0
     var momentSpan = MomentSpan()
     var knownApps: [Bool: KnownApps] = [:]
 

@@ -149,6 +149,7 @@ public final class MomentStore: @unchecked Sendable {
         until: Date? = nil,
         mentioning words: [String] = [],
         phrase: Bool,
+        leavingOut leftOut: Set<Int64> = [],
         snippets: Bool = true
     ) throws -> [SearchHit] {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
@@ -161,6 +162,7 @@ public final class MomentStore: @unchecked Sendable {
                 since: since,
                 until: until,
                 words: words,
+                leftOut: leftOut,
                 snippets: snippets
             )
         }
@@ -174,6 +176,7 @@ public final class MomentStore: @unchecked Sendable {
         since: Date?,
         until: Date?,
         words: [String],
+        leftOut: Set<Int64>,
         snippets: Bool
     ) throws -> [SearchHit] {
         let shown = try shownSQL("m.")
@@ -189,6 +192,7 @@ public final class MomentStore: @unchecked Sendable {
               AND \(MentionFilter.sql(firstParameter: 8, table: "m."))
               AND (?4 IS NOT NULL OR \(Self.originalSQL("m.")))
               AND \(shown)
+              AND \(LeftOutRows.sql(leftOut, "m.rowid", at: Self.leftOutPlace))
             """
         let sql: String
         if ftsQuery.hasSuffix("*"), app == nil, since == nil, until == nil, words.isEmpty {
@@ -227,6 +231,7 @@ public final class MomentStore: @unchecked Sendable {
         try statement.bind(until?.timeIntervalSince1970, at: 6)
         try statement.bind(limit, at: 7)
         try MentionFilter.bind(words, to: statement, from: 8)
+        try LeftOutRows.bind(leftOut, to: statement, at: Self.leftOutPlace)
 
         var hits: [SearchHit] = []
         while try statement.step() {

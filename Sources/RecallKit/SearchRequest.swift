@@ -24,6 +24,7 @@ public struct SearchRequest: Equatable, Sendable {
     package var askedAt: Date?
     package var looksAgainWithoutFillers = false
     package var looseWords: LooseWords?
+    package var question: QuestionRows?
     public var answerLines = false
     package var excerptLength: Int?
     public var mode: SearchMode

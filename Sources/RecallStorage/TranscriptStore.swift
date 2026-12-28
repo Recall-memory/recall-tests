@@ -148,6 +148,7 @@ public final class TranscriptStore: @unchecked Sendable {
         until: Date? = nil,
         speaker: String? = nil,
         phrase: Bool,
+        leavingOut leftOut: Set<Int64> = [],
         snippets: Bool = true
     ) throws -> [TranscriptHit] {
         guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else { return [] }
@@ -164,6 +165,7 @@ public final class TranscriptStore: @unchecked Sendable {
                   AND (?4 IS NULL OR t.started_at >= ?4)
                   AND (?5 IS NULL OR t.started_at < ?5)
                   AND (?6 IS NULL OR t.speaker = ?6 COLLATE NOCASE)
+                  AND \(LeftOutRows.sql(leftOut, "t.id", at: Self.leftOutPlace))
                 ORDER BY bm25(transcripts_fts), t.started_at DESC
                 LIMIT ?7
                 """
@@ -175,6 +177,7 @@ public final class TranscriptStore: @unchecked Sendable {
             try statement.bind(until, at: 5)
             try statement.bind(speaker, at: 6)
             try statement.bind(limit, at: 7)
+            try LeftOutRows.bind(leftOut, to: statement, at: Self.leftOutPlace)
 
             var hits: [TranscriptHit] = []
             while try statement.step() {

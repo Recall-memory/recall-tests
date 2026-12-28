@@ -200,7 +200,8 @@ public struct SearchService: Sendable {
                     since: request.since,
                     until: request.until,
                     mentioning: request.titleOrURLContains,
-                    phrase: request.phrase
+                    phrase: request.phrase,
+                    leavingOut: request.question?.moments ?? []
                 )
             )
         }
@@ -213,7 +214,8 @@ public struct SearchService: Sendable {
             since: request.since,
             until: request.until,
             mentioning: request.titleOrURLContains,
-            phrase: request.phrase
+            phrase: request.phrase,
+            leavingOut: request.question?.moments ?? []
         )
     }
 
@@ -230,7 +232,8 @@ public struct SearchService: Sendable {
                     since: request.since,
                     until: request.until,
                     speaker: request.speaker,
-                    phrase: request.phrase
+                    phrase: request.phrase,
+                    leavingOut: request.question?.transcripts ?? []
                 )
             )
         }
@@ -242,7 +245,8 @@ public struct SearchService: Sendable {
             since: request.since,
             until: request.until,
             speaker: request.speaker,
-            phrase: request.phrase
+            phrase: request.phrase,
+            leavingOut: request.question?.transcripts ?? []
         )
     }
 
@@ -262,10 +266,16 @@ public struct SearchService: Sendable {
         let search = MeaningSearch(store: database.embeddings, model: engine.modelID)
         let candidates = Self.candidates(for: request)
         let filter = request.vectorFilter
+        let leftOut = request.question ?? QuestionRows()
         var screens: [Found] = []
         var speech: [Found] = []
         if request.searchesScreen {
-            let matches = try search.nearestMoments(to: query, filter: filter, limit: candidates)
+            let known = leftOut.moments
+            let matches = try search.nearestMoments(
+                to: query,
+                filter: filter,
+                limit: search.momentLimit(candidates, leavingOut: known.count)
+            ).filter { !known.contains($0.ownerID) }.prefix(candidates)
             let moments = try database.moments.moments(rowIDs: matches.map(\.ownerID))
             let chrome = try repeatedLines.byApp(
                 for: moments.values.filter { request.keeps($0) },
@@ -289,11 +299,12 @@ public struct SearchService: Sendable {
             }
         }
         if request.searchesAudio {
+            let known = leftOut.transcripts
             let matches = try search.nearestTranscripts(
                 to: query,
                 filter: filter,
-                limit: candidates
-            )
+                limit: candidates + known.count
+            ).filter { !known.contains($0.ownerID) }.prefix(candidates)
             let records = try database.transcripts.segments(ids: matches.map(\.ownerID))
             speech = matches.compactMap { match in
                 guard let record = records[match.ownerID] else { return nil }

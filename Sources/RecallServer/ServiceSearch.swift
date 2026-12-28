@@ -56,7 +56,10 @@ public struct ServiceSearch: SearchProviding {
     public func search(_ asked: SearchRequest) async throws -> SearchReply {
         var request = asked
         var answer: SearchResponse
+        var added = 0
         do {
+            let rows = try rowsWithTheQuestion(asked)
+            if !rows.isEmpty { request.question = rows }
             answer = try await localSearch(request)
             if let again = Self.withoutFillers(request, after: answer) {
                 let found = try await localSearch(again).items
@@ -67,6 +70,24 @@ public struct ServiceSearch: SearchProviding {
                     let missing = again.looseWords?.mayMissOne == true ? Self.missingWordNote : nil
                     let notes = [missing, kept].compactMap { $0 }
                     answer.note = notes.isEmpty ? nil : notes.joined(separator: " ")
+                }
+            }
+            if !rows.isEmpty {
+                if answer.items.allSatisfy(\.belowFloor) {
+                    request = asked
+                    answer = try await localSearch(asked)
+                } else {
+                    let pages = try QuestionPages(
+                        in: database,
+                        for: asked,
+                        among: rows,
+                        behind: answer.items.count
+                    )
+                    let kept = max(1, asked.limit - pages.places)
+                    answer.items = Array(answer.items.prefix(kept))
+                    let behind = pages.items.prefix(asked.limit - answer.items.count)
+                    answer.items += behind
+                    added = behind.count
                 }
             }
         } catch let error as SearchError {
@@ -103,9 +124,10 @@ public struct ServiceSearch: SearchProviding {
             },
             note: answer.note
         )
-        if request.answerLines, !request.phrase, answer.items.count == 1,
+        if request.answerLines, !request.phrase, answer.items.count - added == 1,
             let item = answer.items.first, item.foundBy.contains(.keyword),
-            case .audio(let record) = item.source, Self.fitsSpeech(record.text, in: reply)
+            case .audio(let record) = item.source,
+            Self.fitsSpeech(record.text, as: reply.results[0], in: reply)
         {
             reply.results[0].snippet = record.text
         }
@@ -115,6 +137,13 @@ public struct ServiceSearch: SearchProviding {
                 .filter { present.has($0.0.source) }.map(\.1)
         }
         return reply
+    }
+
+    private func rowsWithTheQuestion(_ request: SearchRequest) throws -> QuestionRows {
+        guard request.looksAgainWithoutFillers, request.mode == .hybrid, !request.phrase,
+            WholeQuestion.isAsked(request.query)
+        else { return QuestionRows() }
+        return try database.rows(withQuestion: request)
     }
 
     private static func withoutFillers(
@@ -166,9 +195,13 @@ public struct ServiceSearch: SearchProviding {
         }
     }
 
-    private static func fitsSpeech(_ text: String, in reply: SearchReply) -> Bool {
-        guard let hit = reply.results.first else { return false }
+    private static func fitsSpeech(
+        _ text: String,
+        as hit: SearchResult,
+        in reply: SearchReply
+    ) -> Bool {
         let snippet = hit.snippet
+        let alone = SearchReply(mode: reply.mode, results: [hit], note: reply.note)
         guard snippet.hasPrefix("…") || snippet.hasSuffix("…"), snippet.contains("**"),
             snippet.utf8.count <= MCPSearchPreview.budget, text.utf8.count <= snippet.utf8.count,
             text.count <= AnswerLines.maxCharacters, !text.contains("…"), !text.contains("**"),
@@ -176,7 +209,7 @@ public struct ServiceSearch: SearchProviding {
             MCPSearchLines.flat(text) == text, MCPSearchLines.flat(snippet) == snippet,
             hit.speaker.map({ MCPTools.outgoing($0) }) == hit.speaker,
             reply.note.map({ MCPTools.outgoing($0) }) == reply.note,
-            let original = try? ServerJSON.encoder.encode(reply),
+            let original = try? ServerJSON.encoder.encode(alone),
             original.count <= MCPSearchPreview.budget,
             let encoded = try? ServerJSON.encoder.encode(text)
         else { return false }

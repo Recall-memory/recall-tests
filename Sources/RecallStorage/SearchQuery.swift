@@ -83,7 +83,7 @@ package enum SearchQuery {
         return isPrefix ? quoted + "*" : quoted
     }
 
-    private static func quoted(_ word: Substring) -> String? {
+    static func quoted(_ word: Substring) -> String? {
         let pieces = word.unicodeScalars.split { !isWordPart($0) }.map(String.init)
         guard !pieces.isEmpty else { return nil }
         return "\"\(pieces.joined(separator: " "))\""

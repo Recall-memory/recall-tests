@@ -216,6 +216,59 @@ func theShortQueryFindsWhatTheWrittenOutOneFinds(_ count: Int, _ quoted: [String
     #expect(try found(writtenOut(quoted, most)) == Set(wanted))
 }
 
+@Test func rowsWithTheQuestionCanBeLeftOut() throws {
+    let database = try TempDatabase().openDatabase()
+    let asked = "What's \"blue\" NOT button*?"
+    let texts = ["button or blue", "say what's blue, not BUTTON or"]
+    for (index, text) in texts.enumerated() {
+        let time = 1_800_000_000 + Double(index) * 60
+        try database.moments.insert(makeMoment(text, at: time))
+        try database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: Date(timeIntervalSince1970: time),
+                endedAt: Date(timeIntervalSince1970: time + 5),
+                speaker: "Me",
+                text: text
+            )
+        )
+    }
+    let pages = try database.moments.rowIDs(withQuestion: asked)
+    let speech = try database.transcripts.rowIDs(withQuestion: asked)
+    #expect(pages.count == 1 && speech.count == 1)
+    #expect(try database.moments.rowIDs(withQuestion: "?").isEmpty)
+
+    let words = LooseWords(all: [], most: ["blue", "button", "or"])
+    for loose in [nil, words] {
+        for inOnePass in [true, false] {
+            for best in [1, 5] {
+                let found = try database.moments.bestAndNewest(
+                    "blue button or",
+                    loosely: loose,
+                    best: best,
+                    newest: 5,
+                    mentioning: ["Untitled", "elsewhere"],
+                    leavingOut: pages,
+                    inOnePass: inOnePass
+                )
+                #expect((found.best + found.newest).map(\.moment.text) == [texts[0]])
+                let heard = try database.transcripts.bestAndNewest(
+                    "blue button or",
+                    loosely: loose,
+                    best: best,
+                    newest: 5,
+                    speaker: "Me",
+                    leavingOut: speech,
+                    inOnePass: inOnePass
+                )
+                #expect((heard.best + heard.newest).map(\.record.text) == [texts[0]])
+            }
+        }
+    }
+    let all = try database.moments.bestAndNewest("blue button or", best: 5, newest: 5)
+    #expect(all.best.count == 2)
+}
+
 @Test(arguments: ["1.0.10", "v1.0.10", "V1.0.10"])
 func aLooserQueryFindsAVersionWithAndWithoutItsLetter(_ version: String) {
     let words = LooseWords(all: [], most: [version])
