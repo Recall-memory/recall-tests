@@ -1,0 +1,31 @@
+name: Ask wait
+
+on:
+  push:
+    branches: [test/ask-wait]
+
+permissions:
+  contents: read
+
+jobs:
+  ask-wait:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build
+        timeout-minutes: 24
+        run: swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: Time whole questions in long made-up histories
+        timeout-minutes: 34
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter aWholeQuestionInALongHistoryIsTimed 2>&1 | tee "$RUNNER_TEMP/wait.txt"
+          test "$(grep -c "^ASKWAIT COMPLETE" "$RUNNER_TEMP/wait.txt")" = 3
+          grep "^ASKWAIT" "$RUNNER_TEMP/wait.txt"
+          echo "ASK WAIT COMPLETE"
