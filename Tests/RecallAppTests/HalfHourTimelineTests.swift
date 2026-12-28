@@ -110,8 +110,17 @@ private struct HalfHour {
             }
         }
         if speaks {
+            let sound = try database.audioSegments.insert(
+                AudioSegment(
+                    stream: .mic,
+                    file: "synthetic-\(UUID().uuidString).wav",
+                    startedAt: fixture.start,
+                    endedAt: fixture.start.addingTimeInterval(TimeInterval(length)),
+                    bytes: 0
+                )
+            )
             for offset in stride(from: 0, to: length, by: 10) {
-                _ = try fixture.speech(TimeInterval(offset), length: 10)
+                _ = try fixture.speech(TimeInterval(offset), length: 10, segment: sound)
             }
         }
     }
