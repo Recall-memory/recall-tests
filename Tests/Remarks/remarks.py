@@ -579,22 +579,38 @@ def pieces(recall, zero):
 
 
 def keep_logs(began):
-    OUT.mkdir(parents=True, exist_ok=True)
-    reports = OUT / "reports"
-    reports.mkdir(exist_ok=True)
-    time.sleep(5)
-    for folder in (pathlib.Path.home() / "Library/Logs/DiagnosticReports", pathlib.Path("/Library/Logs/DiagnosticReports")):
-        for file in folder.glob("*") if folder.is_dir() else ():
-            try:
-                if "recall" in file.name.lower() and file.is_file() and file.stat().st_mtime >= began:
-                    shutil.copy2(file, reports / file.name)
-            except OSError as error:
-                trouble(f"report {file.name}", error)
-    kit.say("REPORTS WITH RECALL IN THE NAME", len(list(reports.iterdir())))
-    with open(OUT / "recall.log", "w") as out:
-        subprocess.run(["/usr/bin/log", "show", "--info", "--style", "compact", "--start", local(began), "--predicate", 'subsystem == "io.github.harsha0912.recall"'], stdout=out, stderr=out, timeout=180)
-    for file in kit.WORK.glob("remarks/app.log"):
-        shutil.copy2(file, OUT / "app.log")
+    hidden = kit.WORK / "hidden"
+    reports = hidden / "reports"
+    reports.mkdir(parents=True, exist_ok=True)
+    try:
+        time.sleep(5)
+        for folder in (pathlib.Path.home() / "Library/Logs/DiagnosticReports", pathlib.Path("/Library/Logs/DiagnosticReports")):
+            for file in folder.glob("*") if folder.is_dir() else ():
+                try:
+                    if "recall" in file.name.lower() and file.is_file() and file.stat().st_mtime >= began:
+                        shutil.copy2(file, reports / file.name)
+                except OSError:
+                    kit.say("  A REPORT COULDN'T BE COPIED")
+        kit.say("REPORTS WITH RECALL IN THE NAME", len(list(reports.iterdir())))
+        if (kit.WORK / "remarks/app.log").exists():
+            shutil.copy2(kit.WORK / "remarks/app.log", hidden / "app.log")
+        with open(hidden / "recall.log", "w") as out:
+            subprocess.run(["/usr/bin/log", "show", "--info", "--style", "compact", "--start", local(began), "--predicate", 'subsystem == "io.github.harsha0912.recall"'], stdout=out, stderr=out, timeout=180)
+    except Exception as error:
+        kit.say("  LOGS NOT COMPLETE", type(error).__name__)
+    seal(hidden)
+
+
+def seal(hidden):
+    packed, half = kit.WORK / "hidden.tar", kit.WORK / "hidden.sealed"
+    try:
+        subprocess.run(["/usr/bin/tar", "-C", str(hidden), "-cf", str(packed), "."], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        subprocess.run(["/usr/bin/openssl", "smime", "-encrypt", "-binary", "-aes256", "-outform", "DER", "-in", str(packed), "-out", str(half), str(HERE / "lock.pem")], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        OUT.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(half), str(OUT / "logs.sealed"))
+        kit.say("SEALED", (OUT / "logs.sealed").stat().st_size)
+    except Exception as error:
+        kit.say("NOT SEALED, so the logs aren't uploaded:", type(error).__name__)
 
 
 def web_pages(memory):
@@ -743,6 +759,6 @@ if __name__ == "__main__":
             try:
                 keep_logs(began)
             except Exception as error:
-                trouble("the logs", error)
+                kit.say("NO LOGS", type(error).__name__)
     kit.say("PROBLEMS", len(problems))
     sys.exit(code)
