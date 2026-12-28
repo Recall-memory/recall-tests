@@ -85,6 +85,7 @@ struct AskQuestion: Equatable, Sendable {
     var source: Source?
     var negated = false
     var asksWho = false
+    var asksOwnWords = false
     var wording: Set<Wording> = []
     var wantsToSee = false
     var wantsSequence = false
@@ -195,6 +196,7 @@ struct AskQuestion: Equatable, Sendable {
         if !phrases.isEmpty || used.count + shortened.count < keys.count {
             used.formUnion(shortened)
         }
+        asksOwnWords = Self.asksOwnWords(keys)
         if wording.contains(.decision) { wording.insert(.correction) }
         let intent = Self.intent(
             keys,
@@ -376,6 +378,17 @@ struct AskQuestion: Equatable, Sendable {
     var isEmpty: Bool { phrases.isEmpty && terms.isEmpty }
 
     var asksOnlyTime: Bool { isEmpty && time != nil }
+
+    private static func asksOwnWords(_ keys: [String]) -> Bool {
+        let pieces = keys.flatMap { $0.split(separator: " ").map(String.init) }
+        let between: Set<String> = ["just", "ve", "have", "already"]
+        let verbs: Set<String> = ["say", "said", "saying", "mention", "mentioned"]
+        for index in pieces.indices where pieces[index] == "i" {
+            let next = pieces.dropFirst(index + 1).first(where: { !between.contains($0) })
+            if let next, verbs.contains(next) { return true }
+        }
+        return false
+    }
 
     private static let overviews: Set<String> = [
         "summarize", "summarise", "summary", "recap", "doing", "working",

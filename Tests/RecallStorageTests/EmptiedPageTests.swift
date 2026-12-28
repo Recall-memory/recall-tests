@@ -533,10 +533,20 @@ func anEmptiedPageIsNotListedAsRecent(app: String?) throws {
             limit: 10
         ).map(\.moment.id)
     }
+    func latest() throws -> [UUID] {
+        try database.moments.latestMoments(
+            from: .distantPast,
+            to: base + 4_000,
+            app: app,
+            limit: 10
+        ).map(\.id)
+    }
     #expect(try recent() == (app == nil ? [vault, notes] : [vault]))
+    #expect(try latest() == recent())
 
     try database.deleteRecords(from: base + 3_000, to: .distantFuture)
 
     #expect(try recent() == (app == nil ? [notes] : []))
+    #expect(try latest() == recent())
     #expect(try linked(database).contains(1_000.5))
 }

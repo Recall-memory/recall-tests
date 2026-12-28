@@ -87,6 +87,24 @@ public final class TranscriptStore: @unchecked Sendable {
         )
     }
 
+    package func latestSegments(
+        from start: Date,
+        to end: Date,
+        micOnly: Bool,
+        limit: Int
+    ) throws -> [TranscriptRecord] {
+        try segments(
+            in: TimeRange.overlapsSQL,
+            start: start,
+            end: end,
+            speaker: nil,
+            limit: limit,
+            newestFirst: true,
+            withTextOnly: true,
+            micOnly: micOnly
+        )
+    }
+
     private func segments(
         in range: String,
         start: Date,
