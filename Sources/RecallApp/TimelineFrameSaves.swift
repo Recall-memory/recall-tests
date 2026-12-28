@@ -26,6 +26,27 @@ enum TimelineFrameRanges {
     static func load(_ items: [SearchItem], database: RecallDatabase) async -> [ClosedRange<Date>] {
         (try? ranges(of: items) { try database.moments.nextTimestamp(after: $0) }) ?? []
     }
+
+    @concurrent
+    static func areStored(_ items: [SearchItem], database: RecallDatabase) async -> Bool {
+        let stored = try? items.allSatisfy {
+            try TimelineEvidence.stored($0.source, database: database) != nil
+        }
+        return stored == true
+    }
+
+    static func rechecked(
+        _ items: [SearchItem],
+        database: RecallDatabase,
+        save: @escaping TimelineFrameSaves.Save
+    ) -> TimelineFrameSaves.Save {
+        { ranges, isWanted in
+            await save(ranges) {
+                guard await isWanted() else { return false }
+                return await areStored(items, database: database)
+            }
+        }
+    }
 }
 
 enum SpokenFrameRanges {
@@ -193,53 +214,42 @@ extension SearchPanelModel {
 
 extension AppDelegate {
     func saveFramesWhenTimelineOpens() {
-        let base = searchPanel.actions
-        searchPanel.actions = { [weak self] model in
-            var actions = base(model)
-            guard let show = actions.viewTimeline else { return actions }
-            actions.viewTimeline = { [weak self, weak model] selected in
-                show(selected)
-                guard let self, let sources = self.sources else { return }
-                let database = selected.context.database
-                let spoken = SpokenFrameRanges.isSpeechOnly(selected.items)
-                let save: TimelineFrameSaves.Save = { ranges, isWanted in
-                    await sources.saveBuffered(capturedIn: ranges, isWanted: isWanted)
-                }
-                model?.requestSelectionFrames(
-                    using: self.timelineFrames,
-                    ranges: { items in
-                        guard spoken else {
-                            return await TimelineFrameRanges.load(items, database: database)
-                        }
-                        return await SpokenFrameRanges.load(items, now: Date(), database: database)
-                    },
-                    allowed: { [weak self] in
-                        guard let self, self.sources === sources,
-                            !self.controller.state.control.paused
-                        else {
-                            return false
-                        }
-                        if spoken {
-                            let capture = RecentCapture(
-                                self.controller.state,
-                                visualAllowed: self.lifecycleCoordinator.visualRecordAllowed
-                            )
-                            guard capture == .recording else {
-                                return false
-                            }
-                        }
-                        return true
-                    },
-                    save: spoken
-                        ? SpokenFrameRanges.rechecked(
-                            selected.items,
-                            database: database,
-                            now: { Date() },
-                            save: save
-                        ) : save
-                )
+        searchPanel.timelineOpened = { [weak self] model, session in
+            guard let self, let sources = self.sources, let context = model.search?.context else {
+                return
             }
-            return actions
+            let database = context.database
+            let items = session.items
+            let spoken = SpokenFrameRanges.isSpeechOnly(items)
+            let save: TimelineFrameSaves.Save = { ranges, isWanted in
+                await sources.saveBuffered(capturedIn: ranges, isWanted: isWanted)
+            }
+            model.requestSelectionFrames(
+                using: self.timelineFrames,
+                ranges: { items in
+                    guard spoken else {
+                        return await TimelineFrameRanges.load(items, database: database)
+                    }
+                    return await SpokenFrameRanges.load(items, now: Date(), database: database)
+                },
+                allowed: { [weak self] in
+                    guard let self, self.sources === sources, self.canAccess(context) else {
+                        return false
+                    }
+                    let capture = RecentCapture(
+                        self.controller.state,
+                        visualAllowed: self.lifecycleCoordinator.visualRecordAllowed
+                    )
+                    return capture == .recording
+                },
+                save: spoken
+                    ? SpokenFrameRanges.rechecked(
+                        items,
+                        database: database,
+                        now: { Date() },
+                        save: save
+                    ) : TimelineFrameRanges.rechecked(items, database: database, save: save)
+            )
         }
     }
 }

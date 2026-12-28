@@ -108,6 +108,7 @@ extension SearchPanelModel {
         let session = TimelineSession(items: items, canAccess: canAccess, player: player)
         if !marks.selection.isEmpty { player.opening = TimelineOpening(session, marks: marks) }
         timeline = session
+        timelineOpened(session)
     }
 
     func showMoment(
@@ -117,7 +118,9 @@ extension SearchPanelModel {
         timeline?.player.stop()
         player.audio = { [weak self] in self?.audioCapture ?? .unknown }
         player.around = item
-        timeline = TimelineSession(items: [item], canAccess: { true }, player: player)
+        let session = TimelineSession(items: [item], canAccess: { true }, player: player)
+        timeline = session
+        timelineOpened(session)
     }
 
     @discardableResult

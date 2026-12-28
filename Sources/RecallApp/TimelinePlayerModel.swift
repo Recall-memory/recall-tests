@@ -111,6 +111,7 @@ final class TimelinePlayerModel {
     private var speechStamps: [Int: FrameStamp] = [:]
     private var probes: [Int: Int] = [:]
     private var reloading = false
+    private var awaitsPicture = false
     private var sounds: (stretch: Int, ready: [TimelineSource: any TimelineSound])?
     private var leases: [TimelineSource: PreviewAudioGate.Playback] = [:]
     private var soundID = UUID()
@@ -254,6 +255,7 @@ final class TimelinePlayerModel {
             {
                 offset = start
             }
+            waitForPicture()
             loading = false
             showFrame()
             watchForFrames(token: token)
@@ -282,10 +284,25 @@ final class TimelinePlayerModel {
         showFrame(retry: true, immediate: true)
     }
 
+    private var stretchWithoutPicture: Int? {
+        guard let evidence, let place, evidence.showsScreen(in: place.stretch),
+            evidence.frame(at: place) == nil
+        else { return nil }
+        return place.stretch
+    }
+
+    private func waitForPicture() {
+        guard awaitsPicture, let stretch = stretchWithoutPicture else { return }
+        evidence?.saving.insert(stretch)
+    }
+
     func resumeSelectionFrameWatch() {
-        guard recent == nil, var shown = evidence, allowed() else { return }
+        guard recent == nil else { return }
+        awaitsPicture = true
+        guard var shown = evidence, allowed() else { return }
         shown.saving.formUnion(TimelineEvidence.recent(shown.selection, now: now()))
         evidence = shown
+        waitForPicture()
         watchForFrames(token: loadID)
         watchSpeech(token: loadID)
     }
@@ -306,12 +323,13 @@ final class TimelinePlayerModel {
         var counts: [Int: Int] = [:]
         var grown: [Int: TimelineStretch] = [:]
         var fresh: [Int: [TimelineFrame]?] = [:]
+        let missing = awaitsPicture ? stretchWithoutPicture : nil
         for index in current.saving.sorted() {
             let stretch = current.selection.stretches[index]
             do {
                 let count = try await TimelineEvidence.probe(stretch, context: context)
                 counts[index] = count
-                if count != probes[index] { grown[index] = stretch }
+                if count != probes[index] || index == missing { grown[index] = stretch }
             } catch is TimelineChanged {
                 fresh[index] = .some(nil)
             } catch {

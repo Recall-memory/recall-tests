@@ -68,6 +68,7 @@ final class SearchPanelModel: ObservableObject {
     }
 
     var access: @MainActor () -> Bool = { false }
+    var timelineOpened: @MainActor (TimelineSession) -> Void = { _ in }
     struct CopyNotice: Equatable {
         let id = UUID()
         let text: String

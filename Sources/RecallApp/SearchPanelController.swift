@@ -87,6 +87,7 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
     var windowChanged: @MainActor () -> Void = {}
     var openMenu: ((NSWindow) -> Void)?
     var recentOpened: @MainActor (SearchPanelModel, TimelineSession) -> Void = { _, _ in }
+    var timelineOpened: @MainActor (SearchPanelModel, TimelineSession) -> Void = { _, _ in }
     var actions: @MainActor (SearchPanelModel) -> SearchSelectionActions = { model in
         SearchSelectionActions(viewTimeline: { [weak model] selected in
             model?.showTimeline(selected.items, canAccess: selected.canAccess)
@@ -142,6 +143,10 @@ final class SearchPanelController: NSObject, NSWindowDelegate {
             return model
         }
         let model = SearchPanelModel()
+        model.timelineOpened = { [weak self, weak model] session in
+            guard let self, let model else { return }
+            timelineOpened(model, session)
+        }
         if settings == nil, let left, clock() - left.at < Self.memory {
             model.resume(left.search)
         }
