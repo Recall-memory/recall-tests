@@ -1,0 +1,22 @@
+name: Drive scenes
+
+on:
+  push:
+    branches: [test/drive-scenes]
+
+concurrency:
+  group: drive-scenes
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  first:
+    if: github.repository == 'Recall-memory/recall-tests'
+    uses: ./.github/workflows/drive-scenes-job.yml
+    with:
+      mac: macos-26
+      part: first
+      scenes: "late:off rest:on"

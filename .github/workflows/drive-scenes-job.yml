@@ -1,28 +1,20 @@
-name: Window scenes
+name: Drive scenes, one job
 
 on:
-  push:
-    branches: [test/every-window-scenes]
-
-concurrency:
-  group: window-scenes-${{ github.ref }}
-  cancel-in-progress: false
+  workflow_call:
+    inputs:
+      mac: { type: string, required: true }
+      part: { type: string, required: true }
+      scenes: { type: string, required: true }
 
 permissions:
   contents: read
   actions: read
 
 jobs:
-  scenes:
-    if: github.repository == 'Recall-memory/recall-tests'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { mac: macos-26, modes: off on }
-          - { mac: xcode-27, modes: on off }
-    runs-on: ${{ matrix.mac }}
-    timeout-minutes: 65
+  play:
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 120
     env:
       APP_COMMIT: cea044fd280720a3278322b077aced658f5b3e98
     steps:
@@ -41,7 +33,7 @@ jobs:
         run: |
           git diff --exit-code "$APP_COMMIT" HEAD -- Sources Package.swift Package.resolved
           git worktree add -q --detach "$RUNNER_TEMP/src" "$APP_COMMIT"
-          cp Tests/WindowScenes/Kept.swift "$RUNNER_TEMP/src/Sources/RecallCLI/KeptPicturesCommand.swift"
+          cp Tests/DriveScenes/Saved.swift "$RUNNER_TEMP/src/Sources/RecallCLI/SavedTimesCommand.swift"
           cd "$RUNNER_TEMP/src"
           /usr/bin/python3 -I - <<'P'
           def once(path, old, new):
@@ -50,20 +42,17 @@ jobs:
               open(path, "w").write(text.replace(old, new))
           line = "    public func readKey(named name: KeyName) throws -> Data? {\n"
           once("Sources/RecallKeychain/KeychainKeyStore.swift", line, line + '        if service.hasPrefix("crashtest.") {\n            return Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &+ name.rawValue.count) })\n        }\n')
-          once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, KeptPicturesCommand.self]")
+          once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, SavedTimesCommand.self]")
           P
           swift build --product recall
-      - name: The same scenes with every window saved and with single windows left out
-        timeout-minutes: 42
+      - name: Play the scenes
+        timeout-minutes: 95
         run: |
-          set -o pipefail
-          export KEPT_READER="$RUNNER_TEMP/src/.build/debug/recall"
-          caffeinate -d -i /usr/bin/python3 -B Tests/WindowScenes/run.py zip/Recall-test-only.zip ${{ matrix.modes }} 2>&1 | tee "$RUNNER_TEMP/scenes.txt"
+          export SAVED_READER="$RUNNER_TEMP/src/.build/debug/recall"
+          caffeinate -d -i /usr/bin/python3 -B Tests/DriveScenes/scenes.py zip/Recall-test-only.zip ${{ inputs.scenes }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: window-scenes-${{ matrix.mac }}
-          path: |
-            ${{ runner.temp }}/scenes.txt
-            ${{ runner.temp }}/sealed
+          name: drive-scenes-${{ inputs.mac }}-${{ inputs.part }}
+          path: ${{ runner.temp }}/sealed
           retention-days: 7
