@@ -1,0 +1,71 @@
+name: Ask speech in parts
+
+on:
+  push:
+    branches: [test/ask-speech-in-parts]
+
+permissions:
+  contents: read
+
+env:
+  WITHOUT_DAYS: 322f687db802f373cf1ffc64cba30732a83a5a4a
+  JUST_NOW: whatWasJustSaidAndSeenIsFound|theLastTenMinutesWithoutATopic|aLongWalkComesBackWhole|aNameSeenHundredsOfTimesIsFoundAgainAtOnce
+  SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 8
+
+jobs:
+  ask-speech-in-parts:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 6
+
+      - name: Build
+        id: build
+        timeout-minutes: 25
+        run: |
+          git rev-parse HEAD
+          git status --short
+          swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: Tests of ask, of the newest pages and of the newest speech
+        timeout-minutes: 8
+        run: swift test --skip-build --filter 'LatestMomentsTests|LatestSegmentsTests|EmptiedPageTests|AskToolTests'
+
+      - name: What was just said
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter "$JUST_NOW" 2>&1 | tee "$RUNNER_TEMP/now.txt"
+          for part in questions open often walk; do
+            grep -q "^JUSTNOW COMPLETE $part" "$RUNNER_TEMP/now.txt" || { echo "NO RESULT: $part"; exit 1; }
+          done
+          grep -E "^JUSTNOW (TOTAL ask|OPEN|OFTEN)" "$RUNNER_TEMP/now.txt"
+          grep "^JUSTNOW TOTAL ask " "$RUNNER_TEMP/now.txt" | sed -E 's/.*first=([0-9]+) five=([0-9]+).* of=([0-9]+)/\1 \2 \3/' | awk '{ first += $1; five += $2; of += $3 } END { print "JUSTNOW SUM first " first " five " five " of " of; exit !(first == 61 && five == 63 && of == 66) }'
+
+      - name: The other server tests
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 12
+        run: |
+          eval "$(scripts/ci.sh groups)"
+          swift test --skip-build --filter 'RecallServerTests\.' --skip "$probes|AskToolTests|$JUST_NOW"
+
+      - name: Exactly one test fails without the seven days
+        if: always() && steps.build.outcome == 'success'
+        timeout-minutes: 20
+        run: |
+          git checkout "$WITHOUT_DAYS" -- Sources
+          git diff --quiet "$WITHOUT_DAYS" -- Sources Package.swift
+          swift build --build-tests --disable-index-store -debug-info-format none
+          swift test --skip-build --filter 'AskToolTests' > "$RUNNER_TEMP/part.txt" 2>&1 || true
+          grep "Test run with" "$RUNNER_TEMP/part.txt"
+          grep -oE '✘ Test [A-Za-z0-9]+\(.*failed after' "$RUNNER_TEMP/part.txt" | sed -E 's/✘ Test ([A-Za-z0-9]+)\(.*/\1/' | sort -u > "$RUNNER_TEMP/failed.txt"
+          cat "$RUNNER_TEMP/failed.txt"
+          test "$(cat "$RUNNER_TEMP/failed.txt")" = whatISaidIsLookedForInSevenDaysOnly
+
+      - name: Everything before this worked
+        run: echo "ASK SPEECH COMPLETE"
