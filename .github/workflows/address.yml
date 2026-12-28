@@ -1,0 +1,23 @@
+name: Page address
+
+on:
+  push:
+    branches: [test/address-read]
+
+permissions:
+  contents: read
+
+jobs:
+  read:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-15]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - run: CLOUD_JOB=1 caffeinate -di ./run.sh
