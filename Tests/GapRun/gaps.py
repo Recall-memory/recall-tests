@@ -780,10 +780,16 @@ for block in blocks:
     report(block, recall, lines, pace)
 for line in recall.state().get("sources") or []:
     say("  SOURCE", line.replace("\n", " ")[:300])
+ended = []
+asked = time.monotonic()
+waiter = threading.Thread(target=lambda: (recall.process.wait(), ended.append(time.monotonic())), daemon=True)
+waiter.start()
 say("QUIT on purpose", int(time.time()), recall.command("quit"))
 try:
-    recall.process.wait(20)
-    say("CHECK quit", recall.process.returncode)
+    waiter.join(20)
+    if not ended:
+        raise subprocess.TimeoutExpired("quit", 20)
+    say("CHECK quit", recall.process.returncode, "after", round(ended[0] - asked, 2), "s")
 except subprocess.TimeoutExpired:
     say("CHECK quit FAILED, stopping it")
     recall.process.kill()
