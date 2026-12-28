@@ -111,7 +111,7 @@ try:
     time.sleep(4)
     for part in ("film.js", "cover.js"):
         js(pathlib.Path(__file__).with_name(part).read_text())
-    until("return !!cover.sky")
+    until("return !!(cover.sky || cover.why)")
     for wide, high in ((1280, 484), (1280, 600), (1280, 848), (1440, 700), (1440, 780), (1512, 860), (700, 484), (700, 848)):
         size(wide, high)
         look(f"{wide}x{high}")
