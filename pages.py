@@ -103,7 +103,11 @@ def opened(*parts):
 
 def show(name, address):
     options = BROWSERS[name][1]
-    return opened("-na", name, "--args", *options, address) if options else opened("-a", name, address)
+    if not options:
+        return opened("-a", name, address)
+    log = open(work / "browser.log", "ab")
+    subprocess.Popen([f"/Applications/{name}.app/Contents/MacOS/{name}", *options, address], stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+    return True
 
 
 def said(answer, key):
@@ -152,8 +156,16 @@ for name, (bundle, options) in BROWSERS.items():
     if not pathlib.Path(f"/Applications/{name}.app").exists():
         print("MISSING", name, flush=True)
         continue
-    print("START", name, show(name, base + "/start"), flush=True)
-    time.sleep(8)
+    began = time.time()
+    loaded.pop("start", None)
+    show(name, base + "/start")
+    came = until(lambda: "start" in loaded, 90)
+    print("START", name, came, "after", round(time.time() - began, 1), "s", flush=True)
+    if not came:
+        print("  LAST LINES", (work / "browser.log").read_bytes()[-600:].decode(errors="replace") if (work / "browser.log").exists() else "none", flush=True)
+        subprocess.run(["/usr/bin/killall", "-KILL", name])
+        continue
+    time.sleep(3)
     slowest = None
     misses = 0
     for cover in ("full", "part", "none") if name == "Safari" else ("none", "part", "full"):
