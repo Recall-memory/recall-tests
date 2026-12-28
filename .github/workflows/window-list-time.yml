@@ -30,13 +30,12 @@ jobs:
         run: |
           sw_vers -productVersion
           sysctl -n hw.ncpu
-          for count in 10 60 200; do
-            caffeinate -d -i "$RUNNER_TEMP/time" "$count" "$count windows"
-          done
+          caffeinate -d -i "$RUNNER_TEMP/time" 60 "60 windows" 100
+          caffeinate -d -i "$RUNNER_TEMP/time" 200 "200 windows" 0
           busy=()
           for _ in $(seq "$(sysctl -n hw.ncpu)"); do
             yes > /dev/null &
             busy+=("$!")
           done
           trap 'kill "${busy[@]}"' EXIT
-          caffeinate -d -i "$RUNNER_TEMP/time" 60 "60 windows, busy processor"
+          caffeinate -d -i "$RUNNER_TEMP/time" 60 "60 windows, busy processor" 100
