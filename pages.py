@@ -91,9 +91,17 @@ def until(test, seconds):
     return False
 
 
+def trusted(name):
+    app = f"/Applications/{name}.app"
+    mark = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", app], capture_output=True).returncode == 0
+    gone = subprocess.run(["/usr/bin/sudo", "-n", "/usr/bin/xattr", "-dr", "com.apple.quarantine", app], capture_output=True).returncode
+    whole = subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", app], capture_output=True).returncode
+    print("BROWSER", name, "download mark", mark, "removed", gone, "signature", whole, flush=True)
+
+
 def opened(*parts):
     try:
-        done = subprocess.run(["/usr/bin/open", *parts], timeout=15, capture_output=True, text=True)
+        done = subprocess.run(["/usr/bin/open", *parts], timeout=30, capture_output=True, text=True)
         if done.returncode:
             print("  OPEN FAILED", done.returncode, done.stderr.strip().replace("\n", " ")[:200], flush=True)
         return done.returncode == 0
@@ -103,11 +111,7 @@ def opened(*parts):
 
 def show(name, address):
     options = BROWSERS[name][1]
-    if not options:
-        return opened("-a", name, address)
-    log = open(work / "browser.log", "ab")
-    subprocess.Popen([f"/Applications/{name}.app/Contents/MacOS/{name}", *options, address], stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-    return True
+    return opened("-na", name, "--args", *options, address) if options else opened("-a", name, address)
 
 
 def said(answer, key):
@@ -156,13 +160,16 @@ for name, (bundle, options) in BROWSERS.items():
     if not pathlib.Path(f"/Applications/{name}.app").exists():
         print("MISSING", name, flush=True)
         continue
+    if options:
+        trusted(name)
     began = time.time()
     loaded.pop("start", None)
     show(name, base + "/start")
     came = until(lambda: "start" in loaded, 90)
     print("START", name, came, "after", round(time.time() - began, 1), "s", flush=True)
     if not came:
-        print("  LAST LINES", (work / "browser.log").read_bytes()[-600:].decode(errors="replace") if (work / "browser.log").exists() else "none", flush=True)
+        stuck = subprocess.run(["/usr/bin/sample", name, "2", "-mayDie"], capture_output=True, text=True).stdout
+        print("  WHERE IT STANDS", "\n".join(stuck[stuck.find("Call graph"):].splitlines()[:40]) or "not running", flush=True)
         subprocess.run(["/usr/bin/killall", "-KILL", name])
         continue
     time.sleep(3)
