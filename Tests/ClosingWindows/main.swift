@@ -239,27 +239,81 @@ struct Luma {
 struct Picture: Sendable {
     var drawn: Double
     var arrived: Double
-    var pink = 0
-    var green = 0
     var code: Int?
     var small: [UInt8] = []
+}
 
-    func has(_ tint: Tint) -> Bool { (tint == .pink ? pink : green) >= 60 }
+struct Fields {
+    static let leastShown = 0.05
+    let before: [UInt8]
+    let during: [UInt8]
+    var cells: [Int]
+
+    init?(_ before: Picture?, _ during: Picture?, among wanted: [Int], change: Int) {
+        guard let before = before?.small, let during = during?.small,
+            before.count == during.count, !before.isEmpty
+        else { return nil }
+        self.before = before
+        self.during = during
+        cells = wanted.filter { abs(Int(before[$0]) - Int(during[$0])) > change }
+        guard cells.count >= 3 else { return nil }
+    }
+
+    mutating func keepOnlyWhatWentBack(by last: Picture?) -> Bool {
+        guard let last = last?.small, last.count == before.count else { return false }
+        cells = cells.filter { abs(Int(last[$0]) - Int(before[$0])) <= 3 }
+        return cells.count >= 3
+    }
+
+    func shown(in picture: Picture) -> Double {
+        guard picture.small.count == before.count else { return 0 }
+        var all = 0
+        var left = 0
+        for cell in cells {
+            all += abs(Int(during[cell]) - Int(before[cell]))
+            left += abs(Int(picture.small[cell]) - Int(before[cell]))
+        }
+        return Double(left) / Double(max(all, 1))
+    }
+
+    func isShown(in picture: Picture) -> Bool { shown(in: picture) >= Self.leastShown }
 }
 
 final class Watch: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     static let across = 160
     static let down = 100
+    static let columns = 50
+    static let rows = 40
+    static let corner = CGPoint(x: 80, y: 80)
+    static let side = 10
     private let lock = NSLock()
     private var found: [Picture] = []
     private var isStopped = false
     private var stream: SCStream?
     let clock: CGRect
-    let keepsSmall: Bool
+    let seesPage: Bool
 
-    init(clock: CGRect, keepsSmall: Bool = false) {
+    init(clock: CGRect, seesPage: Bool = false) {
         self.clock = clock
-        self.keepsSmall = keepsSmall
+        self.seesPage = seesPage
+    }
+
+    static func colorCells(in area: CGRect) -> [Int] {
+        (0..<(2 * columns * rows)).filter { index in
+            let cell = index / 2
+            let x = corner.x + (CGFloat(cell % columns) + 0.5) * CGFloat(side)
+            let y = corner.y + (CGFloat(cell / columns) + 0.5) * CGFloat(side)
+            return area.insetBy(dx: 12, dy: 12).contains(CGPoint(x: x, y: y))
+        }
+    }
+
+    static func pageCells(in area: CGRect) -> [Int] {
+        let screen = CGDisplayBounds(CGMainDisplayID())
+        return (0..<(across * down)).filter { index in
+            let x = (CGFloat(index % across) + 0.5) * screen.width / CGFloat(across)
+            let y = (CGFloat(index / across) + 0.5) * screen.height / CGFloat(down)
+            return area.contains(CGPoint(x: x, y: y))
+        }
     }
 
     func start(_ display: SCDisplay, every: Double) async throws {
@@ -315,18 +369,8 @@ final class Watch: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
             drawn: CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds,
             arrived: arrived
         )
-        let stride = CVPixelBufferGetBytesPerRowOfPlane(image, 1)
-        let colors = colorBase.assumingMemoryBound(to: UInt8.self)
-        for y in 40..<min(300, CVPixelBufferGetHeightOfPlane(image, 1)) {
-            for x in 40..<min(340, CVPixelBufferGetWidthOfPlane(image, 1)) {
-                let blue = colors[y * stride + 2 * x]
-                let red = colors[y * stride + 2 * x + 1]
-                if blue > 150, red > 150 { picture.pink += 1 }
-                if blue < 106, red < 106 { picture.green += 1 }
-            }
-        }
         picture.code = Clock.read(luma, at: clock)
-        if keepsSmall {
+        if seesPage {
             for row in 0..<Self.down {
                 for column in 0..<Self.across {
                     let x = (CGFloat(column) + 0.5) * CGFloat(luma.width) / CGFloat(Self.across)
@@ -334,10 +378,24 @@ final class Watch: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
                     picture.small.append(luma.at(x, y))
                 }
             }
+        } else {
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(image, 1)
+            let colors = colorBase.assumingMemoryBound(to: UInt8.self)
+            let width = CVPixelBufferGetWidthOfPlane(image, 1)
+            let height = CVPixelBufferGetHeightOfPlane(image, 1)
+            for row in 0..<Self.rows {
+                for column in 0..<Self.columns {
+                    let x = (Int(Self.corner.x) + column * Self.side + Self.side / 2) / 2
+                    let y = (Int(Self.corner.y) + row * Self.side + Self.side / 2) / 2
+                    let place = min(y, height - 1) * stride + 2 * min(x, width - 1)
+                    picture.small.append(colors[place])
+                    picture.small.append(colors[place + 1])
+                }
+            }
         }
         lock.withLock {
             found.append(picture)
-            if keepsSmall, found.count > 400 { found.removeFirst(100) }
+            if seesPage, found.count > 400 { found.removeFirst(100) }
         }
     }
 }
@@ -480,10 +538,11 @@ final class Load {
 }
 
 struct Trial {
-    var tint: Tint
-    var came: Double
+    var area: CGRect
+    var asked: Double
+    var ending: Double
     var went: Double
-    var until = Double.infinity
+    var until = 0.0
     var stays = 0
 }
 
@@ -549,6 +608,7 @@ final class Test {
     }
 
     func run(_ plan: [String]) async throws -> Bool {
+        _ = CGMainDisplayID()
         let content = try await SCShareableContent.excludingDesktopWindows(
             false,
             onScreenWindowsOnly: false
@@ -573,16 +633,14 @@ final class Test {
             guard parts.count == 2, let times = Int(parts[1]) else { continue }
             let isBrowser = parts[0].contains(".")
             for isBusy in [false, true] {
-                let fast = Watch(clock: place.frame, keepsSmall: isBrowser)
+                let fast = Watch(clock: place.frame, seesPage: isBrowser)
                 let slow = Watch(clock: place.frame)
                 try await fast.start(display, every: 1.0 / 30)
                 try await slow.start(display, every: 1)
                 try await Task.sleep(for: .seconds(2))
                 let empty = fast.pictures
                 let read = empty.filter { $0.code != nil }.count
-                guard empty.count > 15, read > empty.count / 2,
-                    isBrowser || !empty.contains(where: { $0.has(.pink) || $0.has(.green) })
-                else {
+                guard empty.count > 15, read > empty.count / 2 else {
                     print("NOT FIT: \(empty.count) pictures, clock read in \(read)")
                     return false
                 }
@@ -660,37 +718,40 @@ final class Test {
             }
             guard let current = program else { break }
             let old = Set(looks.shown.keys)
+            let asked = hostTime()
             current.say("open \(kind) \(tint.rawValue)")
             let new = looks.waitForNew(beside: old, seconds: 4)
             let ids = new.map(\.id)
-            guard let came = ids.compactMap(looks.cameAt).min() else {
+            guard let first = new.first else {
                 failed += 1
                 current.say("close")
-                try await Task.sleep(for: .milliseconds(500))
+                try await Task.sleep(for: .milliseconds(1_300))
                 continue
             }
-            if let last = trials.lastIndex(where: { $0.tint == tint }) {
-                trials[last].until = came - 0.3
-            }
-            try await Task.sleep(for: .milliseconds(Int.random(in: 250...500)))
+            try await Task.sleep(for: .milliseconds(Int.random(in: 350...600)))
             if kind == "dock" {
-                guard let time = try await returned(current, ids, tint, beside: old, fast) else {
+                guard let time = try await returned(current, first, beside: old, fast) else {
                     failed += 1
                     current.say("close")
-                    try await Task.sleep(for: .seconds(1))
+                    try await Task.sleep(for: .milliseconds(1_300))
                     continue
                 }
                 early.append(time)
             }
+            let area = looks.shown.filter { ids.contains($0.key) }.map(\.value.frame)
+                .max { $0.width * $0.height < $1.width * $1.height }
+            let ending = hostTime()
             current.say(kind == "quit" ? "quit" : "close")
-            guard let went = looks.waitForEnd(of: ids, seconds: 4) else {
+            guard let area, let went = looks.waitForEnd(of: ids, seconds: 4) else {
                 failed += 1
+                try await Task.sleep(for: .milliseconds(1_300))
                 continue
             }
-            var trial = Trial(tint: tint, came: came, went: went)
-            try await Task.sleep(for: .milliseconds(650))
+            var trial = Trial(area: area, asked: asked, ending: ending, went: went)
+            try await Task.sleep(for: .milliseconds(1_300))
+            trial.until = hostTime()
             trial.stays = listed([.optionAll]).filter { ids.contains($0.id) }.count
-            if trial.stays > 0, later.count < 3 {
+            if trial.stays > 0, later.isEmpty {
                 try await Task.sleep(for: .seconds(10))
                 later.append(listed([.optionAll]).filter { ids.contains($0.id) }.count)
             }
@@ -701,19 +762,25 @@ final class Test {
             }
         }
         program?.say("quit")
-        let pictures = fast.pictures + slow.pictures
+        let quick = fast.pictures
+        let pictures = quick + slow.pictures
         var lags: [Double] = []
         var arrivals: [Double] = []
         var unseen = 0
         for trial in trials {
-            let mine = pictures.filter {
-                $0.has(trial.tint) && $0.drawn > trial.came - 0.3 && $0.drawn < trial.until
-            }
-            guard mine.contains(where: { $0.drawn < trial.went }) else {
+            let fields = Fields(
+                quick.last { $0.drawn < trial.asked },
+                quick.last { $0.drawn < trial.ending },
+                among: Watch.colorCells(in: trial.area),
+                change: 40
+            )
+            guard let fields else {
                 unseen += 1
                 continue
             }
-            let after = mine.filter { $0.drawn > trial.went && $0.drawn < trial.went + 5 }
+            let after = pictures.filter {
+                $0.drawn > trial.went && $0.drawn < trial.until && fields.isShown(in: $0)
+            }
             lags.append(after.map { $0.drawn - trial.went }.max() ?? 0)
             arrivals.append(after.map { $0.arrived - trial.went }.max() ?? 0)
         }
@@ -723,7 +790,7 @@ final class Test {
         print("  still drawn after the first look without it: \(spread(lags)); \(over(lags))")
         print("  by arrival: \(spread(arrivals)); \(over(arrivals))")
         print(
-            "  still exists after 0.65 s: \(trials.filter { $0.stays > 0 }.count), after 10 s more: \(later)"
+            "  still exists after 1.3 s: \(trials.filter { $0.stays > 0 }.count), after 10 s more: \(later)"
         )
         if !early.isEmpty {
             let before = early.filter { $0 > 0 }
@@ -736,21 +803,28 @@ final class Test {
 
     private func returned(
         _ program: Program,
-        _ ids: [UInt32],
-        _ tint: Tint,
+        _ window: Listed,
         beside old: Set<UInt32>,
         _ watch: Watch
     ) async throws -> Double? {
+        let open = hostTime()
         program.say("shrink")
-        guard looks.waitForEnd(of: ids, seconds: 4) != nil else { return nil }
-        try await Task.sleep(for: .milliseconds(1_200))
+        guard looks.waitForEnd(of: [window.id], seconds: 4) != nil else { return nil }
+        try await Task.sleep(for: .milliseconds(1_300))
         let asked = hostTime()
         program.say("back")
         let again = looks.waitForNew(beside: old, seconds: 4)
-        try await Task.sleep(for: .milliseconds(700))
-        guard let id = again.first(where: { ids.contains($0.id) })?.id,
-            let at = looks.cameAt(id),
-            let first = watch.pictures.first(where: { $0.drawn >= asked && $0.has(tint) })
+        try await Task.sleep(for: .milliseconds(900))
+        let pictures = watch.pictures
+        let fields = Fields(
+            pictures.last { $0.drawn < asked },
+            pictures.last { $0.drawn < open },
+            among: Watch.colorCells(in: window.frame),
+            change: 40
+        )
+        guard let fields, again.contains(where: { $0.id == window.id }),
+            let at = looks.cameAt(window.id),
+            let first = pictures.first(where: { $0.drawn >= asked && fields.isShown(in: $0) })
         else { return nil }
         return at - first.drawn
     }
@@ -771,6 +845,7 @@ final class Test {
         var lags: [Double] = []
         var failed = 0
         var unseen = 0
+        var unclear = 0
         var stays = 0
         var later: [Int] = []
         for _ in 0..<times {
@@ -802,63 +877,36 @@ final class Test {
                 continue
             }
             try await Task.sleep(for: .milliseconds(1_300))
+            let pictures = watch.pictures
+            let area = new.dropFirst().reduce(first.frame) { $0.union($1.frame) }
+            var fields = Fields(
+                pictures.last { $0.drawn < asked },
+                pictures.last { $0.drawn < ending },
+                among: Watch.pageCells(in: area),
+                change: 10
+            )
+            if fields == nil {
+                unseen += 1
+            } else if fields?.keepOnlyWhatWentBack(by: pictures.last) != true {
+                unclear += 1
+            } else if let fields {
+                let after = pictures.filter { $0.drawn > went && fields.isShown(in: $0) }
+                lags.append(after.map { $0.drawn - went }.max() ?? 0)
+            }
             if listed([.optionAll]).contains(where: { ids.contains($0.id) }) {
                 stays += 1
-                if later.count < 3 {
+                if later.isEmpty {
                     try await Task.sleep(for: .seconds(10))
                     later.append(listed([.optionAll]).filter { ids.contains($0.id) }.count)
                 }
             }
-            let area = new.dropFirst().reduce(first.frame) { $0.union($1.frame) }
-            guard
-                let lag = Self.lag(
-                    watch.pictures,
-                    in: area,
-                    asked: asked,
-                    ending: ending,
-                    went: went
-                )
-            else {
-                unseen += 1
-                continue
-            }
-            lags.append(lag)
         }
         print(
-            "RESULT \(label): \(times) tried, \(failed) failed, \(unseen) not seen in the picture"
+            "RESULT \(label): \(times) tried, \(failed) failed, \(unseen) not seen, \(unclear) unclear"
         )
         print("  still drawn after the first look without it: \(spread(lags)); \(over(lags))")
         print("  still exists after 1.3 s: \(stays), after 10 s more: \(later)")
         return lags.count >= times * 2 / 3
-    }
-
-    private static func lag(
-        _ pictures: [Picture],
-        in area: CGRect,
-        asked: Double,
-        ending: Double,
-        went: Double
-    ) -> Double? {
-        let screen = NSScreen.screens[0].frame.size
-        let across = CGFloat(Watch.across)
-        let down = CGFloat(Watch.down)
-        guard let before = pictures.last(where: { $0.drawn < asked - 0.02 })?.small,
-            let during = pictures.last(where: { $0.drawn < ending })?.small,
-            before.count == during.count, !before.isEmpty
-        else { return nil }
-        let cells = before.indices.filter { index in
-            let x = (CGFloat(index % Watch.across) + 0.5) * screen.width / across
-            let y = (CGFloat(index / Watch.across) + 0.5) * screen.height / down
-            return area.contains(CGPoint(x: x, y: y))
-                && abs(Int(before[index]) - Int(during[index])) > 10
-        }
-        guard cells.count >= 3 else { return nil }
-        let still = pictures.last { picture in
-            guard picture.drawn > went, picture.small.count == before.count else { return false }
-            let left = cells.filter { abs(Int(picture.small[$0]) - Int(before[$0])) > 10 }
-            return left.count * 10 >= cells.count
-        }
-        return still.map { $0.drawn - went } ?? 0
     }
 
     private func browser(_ name: String) async throws -> Int32? {
