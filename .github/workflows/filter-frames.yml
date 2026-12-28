@@ -1,0 +1,29 @@
+name: Filter frames
+
+on:
+  push:
+    branches: [test/filter-frames]
+
+concurrency:
+  group: filter-frames
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    if: github.repository == 'Recall-memory/recall-tests'
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [xcode-27, macos-26]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Count windows
+        run: scripts/filter-frames.sh
