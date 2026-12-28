@@ -103,24 +103,25 @@ class Stage:
         self.displays, self.shown, self.boards, self.log = displays, {}, {}, []
         self.mouse = Talker("mouse", BOARD, "mouse")
         self.place, self.turn = (900.0, 60.0), 0
-        for remark in PLAN["remarks"]:
-            key = self.key(remark)
+        wanted = [self.key(remark) for remark in PLAN["remarks"]]
+        wanted += [self.key(remark, remark["click"]["page_before"]) for remark in PLAN["remarks"] if remark.get("click")]
+        for key in wanted:
             if key not in self.boards:
                 app = kit.WORK / ("board-a.app" if len(self.boards) % 2 == 0 else "board-b.app") / "Contents/MacOS/Board"
                 self.boards[key] = Talker(f"board-{key[0]}", app, "board", SPEC, key[0], key[1])
                 if self.boards[key].next(30) != "READY":
                     raise RuntimeError(f"page {key[0]} didn't start")
 
-    def key(self, remark):
-        return remark["page"], self.displays.get(remark["display"], self.displays["main"])
+    def key(self, remark, page=None):
+        return page or remark["page"], self.displays.get(remark["display"], self.displays["main"])
 
     def tell(self, key, words):
         said = self.boards[key].ask(words)
         self.log.append((time.time(), key[0], words, said))
         return said
 
-    def show(self, remark):
-        key = self.key(remark)
+    def show(self, remark, page=None):
+        key = self.key(remark, page)
         before = self.shown.get(key[1])
         if before == key:
             return
@@ -143,9 +144,19 @@ class Stage:
         if not remark.get("point"):
             self.place = (24.0, 500.0)
         else:
-            x, y = self.tell(self.key(remark), f"where {remark['point']}").split()[1:]
+            key = self.shown.get(self.key(remark)[1], self.key(remark))
+            x, y = self.tell(key, f"where {remark['point']}").split()[1:]
             self.place = (float(x), float(y))
+            remark["box"] = [float(one) for one in self.tell(key, f"box {remark['point']}").split()[1:]]
         self.nudge()
+
+    def click(self, remark):
+        self.point(remark)
+        before = time.time()
+        self.mouse.ask(f"click {self.place[0]} {self.place[1]}")
+        remark["clicked"] = round((before + time.time()) / 2, 3)
+        self.show(remark)
+        self.log.append((remark["clicked"], self.key(remark)[0], "click", remark["point"]))
 
     def nudge(self):
         self.turn += 1
@@ -176,7 +187,12 @@ def steady(recall):
 
 def events_of(remark, stage):
     at = remark["at"]
-    found = [(at - remark.get("shown", 5), "page", lambda: stage.show(remark)), (at - min(1.5, remark.get("shown", 5) / 2), "mouse", lambda: stage.point(remark))]
+    click = remark.get("click")
+    first = click["page_before"] if click else None
+    found = [(at - remark.get("shown", 5), "page", lambda: stage.show(remark, first)), (at - min(1.5, remark.get("shown", 5) / 2), "mouse", lambda: stage.point(remark))]
+    if click and "after_previous" not in remark:
+        found[-1] = (at + click["at"] - 1.5, "mouse", found[-1][2])
+        found.append((at + click["at"], "click", lambda: stage.click(remark)))
     small = remark.get("small")
     if small:
         moment, titles = small["first"], small["titles"]
@@ -208,10 +224,26 @@ def run_events(zero, stage, over):
             remark.setdefault("failed_parts", []).append(what)
 
 
-def speak(zero):
+def click_beside(stage, remark, start):
+    def act():
+        try:
+            stage.click(remark)
+        except Exception as error:
+            trouble(f"click {remark['id']}", error)
+            remark.setdefault("failed_parts", []).append("click")
+
+    timer = threading.Timer(max(0, start + remark["click"]["at"] - time.time()), act)
+    timer.daemon = True
+    timer.start()
+
+
+def speak(zero, stage, said_all):
+    ended = None
     for remark in PLAN["remarks"]:
         try:
             if "after_previous" in remark:
+                if remark.get("click") and ended:
+                    click_beside(stage, remark, ended + remark["after_previous"])
                 remark["began"], ended = speech.play(remark)
             else:
                 start = zero + remark["at"]
@@ -222,6 +254,52 @@ def speak(zero):
         except Exception as error:
             remark["failed"] = f"{type(error).__name__} {error}"
             trouble(f"speech {remark['id']}", error)
+    said_all.set()
+
+
+def talk_on(env, talk, said_all, over):
+    try:
+        said_all.wait()
+        ended = [remark["ended"] for remark in PLAN["remarks"] if "ended" in remark]
+        start = max(max(ended, default=0) + talk["starts"], time.time() + speech.lead(talk) + 0.7)
+        time.sleep(max(0, start - speech.lead(talk) - 0.7 - time.time()))
+        voice = threading.Thread(target=say_it_all, args=(talk, start), daemon=True)
+        voice.start()
+        memory, last = Memory(env), None
+        while not over.is_set() and time.time() < talk.get("end", start + 200) + 62 and "failed" not in talk:
+            began = time.time()
+            if began >= start:
+                try:
+                    page = memory.call("get_transcript", since=utc(start - 2), limit=200)
+                    talk["asked"] = talk.get("asked", 0) + 1
+                    if page["entries"] != last:
+                        last = page["entries"]
+                        talk.setdefault("transcript", []).append({"at": time.time(), "answer": page})
+                except Exception as error:
+                    trouble("talk", error)
+            time.sleep(max(0.05, began + 1 - time.time()))
+        voice.join(5)
+        talk["whole"] = "end" in talk and speech.was_whole(talk)
+    except Exception as error:
+        talk["failed"] = f"{type(error).__name__} {error}"
+        trouble("talk", error)
+
+
+def say_it_all(talk, start):
+    try:
+        talk["start"], talk["end"] = speech.play(talk, at=start)
+        kit.say(f"  TALKED for {talk['end'] - talk['start']:.1f} s")
+    except Exception as error:
+        talk["failed"] = f"{type(error).__name__} {error}"
+        trouble("talk", error)
+
+
+def newest_words(talk):
+    ages = {}
+    for after in talk["ask_after_end"]:
+        ends = [unix(entry.get("endedAt") or entry["startedAt"]) for one in talk.get("transcript", []) if one["at"] <= talk["end"] + after for entry in one["answer"]["entries"] if talk["start"] - 2 <= unix(entry["startedAt"]) <= talk["end"] + 1]
+        ages[after] = round(max(0, talk["end"] - max(ends)), 1) if ends else None
+    return ages
 
 
 def heard_hello(memory, recall):
@@ -349,6 +427,9 @@ def fetch_picture(recall, remark, moment, name, display=None):
     taken = time.mktime(time.strptime(saved[1], "%Y-%m-%d %H:%M:%S"))
     pages = [int(word) for word in kit.run(BOARD, "look", file)[1].split()[1:] if word.isdigit()]
     shown = remark["page"] if remark["page"] in pages else next(iter(pages), None)
+    size = re.search(r"pixelWidth: (\d+)", kit.run("/usr/bin/sips", "-g", "pixelWidth", file)[1])
+    if size:
+        remark["picture_width"] = int(size[1])
     entry.update(taken=taken, page=shown, pages=pages, display=home(shown))
     value = {"taken": round(taken - remark["began"], 1), "pages": pages, "right_page": remark["page"] in pages}
     note(remark, f"picture_{name}", said[:300], value)
@@ -359,7 +440,7 @@ def fetch_picture(recall, remark, moment, name, display=None):
 
 
 def home(page):
-    places = {remark["display"] if MONITORS == 2 else "main" for remark in PLAN["remarks"] if remark["page"] == page}
+    places = {remark["display"] if MONITORS == 2 else "main" for remark in PLAN["remarks"] if page in (remark["page"], (remark.get("click") or {}).get("page_before"))}
     return places.pop() if len(places) == 1 else "unknown"
 
 
@@ -455,22 +536,35 @@ def report(zero):
                 kit.say("     ", kind, remark[kind][-1]["value"], "good after", remark.get(kind.removeprefix("picture_") + "_after", "never"))
 
 
-def shaped(name, pictures, dropped):
+def in_pixels(remark):
+    if "box" not in remark or "picture_width" not in remark:
+        return {}
+    x, y, width, height, left, top, whole = remark["box"]
+    scale = remark["picture_width"] / whole
+    return {"button_box": [round(one * scale, 1) for one in (x, y, width, height)], "pointer_at": [round((x + width / 2) * scale, 1), round((y + height / 2) * scale, 1)]}
+
+
+def shaped(name, pictures, dropped, talk):
     remarks = []
     for remark in PLAN["remarks"]:
         failed = remark.get("failed") or ("not spoken" if "ended" not in remark else None)
         if not failed and not remark.get("whole"):
             failed = "the test lost a part of the sound"
-        if "page" in remark.get("failed_parts", []):
-            failed = "the page didn't start"
+        if {"page", "click"} & set(remark.get("failed_parts", [])):
+            failed = "the page or the click didn't come"
         remarks.append({
             "id": remark["id"], "start": remark.get("began", 0), "end": remark.get("ended", 0), "test_failed": failed,
             "transcript": [{"at": one["at"], "answer": one["answer"]} for one in remark.get("words", [])],
             "timeline": [{"at": one["at"], "answer": one["answer"]} for one in remark.get("screen_text", [])],
             "frames": remark.get("frames_asked", {}),
-            "failed_parts": remark.get("failed_parts", []), "log": remark.get("frames"),
+            "failed_parts": remark.get("failed_parts", []), "log": remark.get("frames"), "clicked": remark.get("clicked"), **in_pixels(remark),
         })
-    return {"run": name, "steady": SAMPLING == "on", "macos": kit.answer_of("/usr/bin/sw_vers", "-productVersion"), "monitors": MONITORS, "voice": speech.state.get("voice"), "remarks": remarks, "pictures": pictures, "dropped": dropped}
+    more = {}
+    if talk and talk.get("whole"):
+        more["talk"] = {key: talk[key] for key in ("start", "end", "asked", "transcript") if key in talk}
+    elif talk:
+        more["talk_failed"] = talk.get("failed") or "the test lost a part of the sound"
+    return {**more, "run": name, "steady": SAMPLING == "on", "macos": kit.answer_of("/usr/bin/sw_vers", "-productVersion"), "monitors": MONITORS, "voice": speech.state.get("voice"), "remarks": remarks, "pictures": pictures, "dropped": dropped}
 
 
 def pieces(recall, zero):
@@ -482,6 +576,25 @@ def pieces(recall, zero):
         except OSError:
             continue
     return sorted(found)
+
+
+def keep_logs(began):
+    OUT.mkdir(parents=True, exist_ok=True)
+    reports = OUT / "reports"
+    reports.mkdir(exist_ok=True)
+    time.sleep(5)
+    for folder in (pathlib.Path.home() / "Library/Logs/DiagnosticReports", pathlib.Path("/Library/Logs/DiagnosticReports")):
+        for file in folder.glob("*") if folder.is_dir() else ():
+            try:
+                if "recall" in file.name.lower() and file.is_file() and file.stat().st_mtime >= began:
+                    shutil.copy2(file, reports / file.name)
+            except OSError as error:
+                trouble(f"report {file.name}", error)
+    kit.say("REPORTS WITH RECALL IN THE NAME", len(list(reports.iterdir())))
+    with open(OUT / "recall.log", "w") as out:
+        subprocess.run(["/usr/bin/log", "show", "--info", "--style", "compact", "--start", local(began), "--predicate", 'subsystem == "io.github.harsha0912.recall"'], stdout=out, stderr=out, timeout=180)
+    for file in kit.WORK.glob("remarks/app.log"):
+        shutil.copy2(file, OUT / "app.log")
 
 
 def main():
@@ -500,6 +613,14 @@ def main():
     PLAN["remarks"] = [remark for remark in PLAN["remarks"] if not only or remark["id"] in only]
     for remark in PLAN["remarks"]:
         speech.make(remark)
+    talk = None
+    if PLAN.get("talk") and not only:
+        try:
+            talk = {**PLAN["talk"], "id": "talk", "kind": "talk"}
+            speech.make(talk)
+        except Exception as error:
+            trouble("making the talk", error)
+            talk = None
     stage = Stage(displays)
     recall = kit.Recall("remarks", None)
     if SAMPLING == "on":
@@ -510,15 +631,18 @@ def main():
     kit.say("FIRST PICTURE", utc(first), recall.state().get("sources"))
     memory, over = Memory(recall.env), threading.Event()
     heard_hello(memory, recall)
-    zero = time.time()
+    zero, said_all = time.time(), threading.Event()
     place_change(zero - first)
-    workers = [threading.Thread(target=run_events, args=(zero, stage, over)), threading.Thread(target=speak, args=(zero,)), threading.Thread(target=watch, args=(memory, recall, over))]
+    workers = [threading.Thread(target=run_events, args=(zero, stage, over)), threading.Thread(target=speak, args=(zero, stage, said_all)), threading.Thread(target=watch, args=(memory, recall, over))]
+    talking = threading.Thread(target=talk_on, args=(recall.env, talk, said_all, over))
+    if talk:
+        workers.append(talking)
     if PICTURES:
         workers.append(threading.Thread(target=watch_pictures, args=(recall, over)))
     for worker in workers:
         worker.daemon = True
         worker.start()
-    while time.time() - zero < max(remark["at"] for remark in PLAN["remarks"]) + 420 and not all(is_done(remark) for remark in PLAN["remarks"]):
+    while time.time() - zero < max(remark["at"] for remark in PLAN["remarks"]) + 420 and (talking.is_alive() or not all(is_done(remark) for remark in PLAN["remarks"])):
         time.sleep(1)
         if recall.process.poll() is not None:
             trouble("recall", RuntimeError("Recall ended by itself"))
@@ -534,7 +658,7 @@ def main():
         report(zero)
     except Exception as error:
         trouble("the table", error)
-    (OUT / "result.json").write_text(json.dumps({"macos": kit.answer_of("/usr/bin/sw_vers", "-productVersion"), "commit": kit.COMMIT, "sampling": SAMPLING, "monitors": MONITORS, "first_picture": first, "zero": zero, "displays": displays, "remarks": PLAN["remarks"], "stage": stage.log, "problems": problems, "sources": recall.state().get("sources")}, indent=1, default=str))
+    (OUT / "result.json").write_text(json.dumps({"macos": kit.answer_of("/usr/bin/sw_vers", "-productVersion"), "commit": kit.COMMIT, "sampling": SAMPLING, "monitors": MONITORS, "first_picture": first, "zero": zero, "displays": displays, "remarks": PLAN["remarks"], "stage": stage.log, "problems": problems, "talk": talk, "sources": recall.state().get("sources")}, indent=1, default=str))
     shutil.copy2(speech.state["log"], OUT / "speech.jsonl")
     pictures, dropped = {}, {}
     try:
@@ -546,8 +670,10 @@ def main():
         holes = [(round(before - zero), round(after - before)) for before, after in zip(times, times[1:]) if after - before > 3]
         kit.say("  PICTURES", which, len(times), "holes over 3 s (from, length):", holes)
     kit.say("  LOG, whole run", dropped)
+    if talk and "end" in talk:
+        kit.say("  TALK, asked", talk.get("asked"), "times, whole", talk.get("whole"), "seconds the newest words are behind, by seconds after the end:", newest_words(talk))
     name = f"run-{os.environ.get('GITHUB_RUN_ID', 'x')}-{MONITORS}-{SAMPLING}"
-    (OUT / f"{name}.json").write_text(json.dumps(shaped(name, pictures, dropped), default=str))
+    (OUT / f"{name}.json").write_text(json.dumps(shaped(name, pictures, dropped, talk), default=str))
     for born, kind, size in pieces(recall, first):
         kit.say("  FILE", born, "s", kind, size)
     recall.quit()
@@ -555,7 +681,7 @@ def main():
 
 
 if __name__ == "__main__":
-    code = 1
+    code, began = 1, time.time()
     try:
         code = 0 if main() else 1
     except Exception as error:
@@ -565,6 +691,12 @@ if __name__ == "__main__":
             speech.close()
         finally:
             for child in kit.children:
+                if child.poll() is None and "RecallApp" in str(child.args):
+                    kit.say("  THE SCRIPT ENDS RECALL", child.pid, utc(time.time()))
                 kit.end(child)
+            try:
+                keep_logs(began)
+            except Exception as error:
+                trouble("the logs", error)
     kit.say("PROBLEMS", len(problems))
     sys.exit(code)

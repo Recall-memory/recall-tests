@@ -208,12 +208,13 @@ class Recall:
         return False
 
     def quit(self):
+        say("  THE SCRIPT QUITS RECALL", self.process.pid, stamp(time.time()))
         say("  AT THE END", self.video())
         run(APP / "recall", "quit", env=self.env)
         try:
             self.process.wait(45)
         except subprocess.TimeoutExpired:
-            say("  did not quit in 45 s")
+            say("  did not quit in 45 s, THE SCRIPT ENDS RECALL", self.process.pid, stamp(time.time()))
             end(self.process)
 
     def serve(self):

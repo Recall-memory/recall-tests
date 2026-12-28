@@ -51,17 +51,32 @@ def spoken(samples):
     return levels, limit, loud[0], loud[-1] + 1
 
 
-def with_pauses(samples, extra):
+def pauses_in(samples):
     levels, limit, first, last = spoken(samples)
-    holes, began = [], None
+    found, began = [], None
     for index in range(first, last + 1):
         quiet = index < last and levels[index] <= limit
         if quiet and began is None:
             began = index
         if not quiet and began is not None:
-            if index - began >= 9:
-                holes.append((index - began, (began + index) // 2 * WINDOW))
+            found.append((began, index))
             began = None
+    return found
+
+
+def without_long_pauses(samples, longest):
+    most = int((longest - 0.05) * RATE / WINDOW)
+    result, at = array.array("f"), 0
+    for began, ended in pauses_in(samples):
+        if ended - began > most:
+            result.extend(samples[at:(began + most // 2) * WINDOW])
+            at = (ended - (most - most // 2)) * WINDOW
+    result.extend(samples[at:])
+    return result
+
+
+def with_pauses(samples, extra):
+    holes = [(ended - began, (began + ended) // 2 * WINDOW) for began, ended in pauses_in(samples) if ended - began >= 9]
     places = sorted(sorted(holes, reverse=True)[:len(extra)], key=lambda one: one[1])
     result, at = array.array("f"), 0
     for (_, place), seconds in zip(places, extra):
@@ -204,8 +219,11 @@ def make(remark):
                 break
             asked = round(asked * wanted / real)
             samples = say(name, voice, text, asked)
-    extra = [] if fast else [WAIT_ONES.get(remark["id"], PAUSE)] * text.count(",")
+    longest = remark.get("longest_pause")
+    extra = [] if fast or longest else [WAIT_ONES.get(remark["id"], PAUSE)] * text.count(",")
     samples, pauses = with_pauses(trimmed(samples), extra)
+    if longest:
+        samples = without_long_pauses(samples, longest)
     quiet = remark["id"] in QUIET_ONES
     samples = loudness(samples, QUIET if quiet else NORMAL)
     lead = 0.0
@@ -229,7 +247,7 @@ def make(remark):
     else:
         made = finished(name, samples, {})
     said = made["last"] - made["first"]
-    made.update(voice=voice, words_a_minute=round(len(text.split()) / said * 60), asked_rate=asked, quiet=quiet, longer_pauses=pauses, after=remark.get("after_previous"), lead=made["first"] + 0.5)
+    made.update(voice=voice, words_a_minute=round(len(text.split()) / said * 60), asked_rate=asked, quiet=quiet, longer_pauses=pauses, longest_pause=max((ended - began for began, ended in pauses_in(samples)), default=0) * WINDOW / RATE, after=remark.get("after_previous"), lead=made["first"] + 0.5)
     state["made"][remark["id"]] = made
     note(step="made", id=remark["id"], **{key: value for key, value in made.items() if key != "path"})
     return made

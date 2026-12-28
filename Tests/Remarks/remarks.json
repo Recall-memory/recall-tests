@@ -1,5 +1,18 @@
 {
- "version": 3,
+ "version": 4,
+ "talk": {
+  "starts": 20,
+  "after": "the last remark",
+  "longest_pause": 0.5,
+  "text": "Now I am going through the whole shop once more from the beginning. The checkout opens quickly and the two watering cans are still in it. I change the number to three and the total changes with it, which is good. Then I open the plant list and scroll down to the apple. The rows look fine, but the picture next to the basil is missing. I go to the map and zoom in on the north bed, and that works well now. Next I send the order again and wait for the message. It appears after about two seconds and goes away by itself. After that I look at the help page and read the guide about the tomatoes. It is a bit long, but I can find what I need. In the settings I turn the reminders on and choose every evening at eight. Finally I sign out and sign in again, and my name is still there at the top.",
+  "ask_after_end": [
+   0,
+   5,
+   15,
+   30,
+   60
+  ]
+ },
  "starts": "when Recall has saved its first picture",
  "still_until_all_fetched": true,
  "longest": 660,
@@ -86,6 +99,18 @@
    "title": "Garden Orders",
    "lines": [
     "Saved",
+    "No orders yet"
+   ],
+   "buttons": [
+    "Send order"
+   ],
+   "moving": false
+  },
+  {
+   "id": 8,
+   "title": "Garden Orders",
+   "lines": [
+    "Ready to send",
     "No orders yet"
    ],
    "buttons": [
@@ -261,6 +286,12 @@
    "shown": 9,
    "point": "Ask a question",
    "after_previous": 1.0,
+   "click": {
+    "button": "Ask a question",
+    "at": 1.5,
+    "page_before": 3,
+    "means": "either"
+   },
    "case": "two in a row",
    "means": "'Ask a question'",
    "screen": [
@@ -389,6 +420,12 @@
    "display": "main",
    "shown": 10,
    "point": "Send order",
+   "click": {
+    "button": "Send order",
+    "at": -4,
+    "page_before": 8,
+    "means": "after"
+   },
    "case": "change to the next piece of video",
    "means": "'Saved' and 'No orders yet'",
    "screen": [

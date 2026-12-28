@@ -205,6 +205,20 @@ final class Board: NSObject, NSApplicationDelegate {
             let place = window.convertToScreen(inWindow)
             let height = NSScreen.screens[0].frame.maxY
             print("AT", place.midX, height - place.midY)
+        } else if line.hasPrefix("box "), let button = buttons[String(line.dropFirst(4))],
+            let screen = window.screen
+        {
+            let place = window.convertToScreen(button.convert(button.bounds, to: nil))
+            print(
+                "BOX",
+                place.minX - screen.frame.minX,
+                screen.frame.maxY - place.maxY,
+                place.width,
+                place.height,
+                screen.frame.minX,
+                NSScreen.screens[0].frame.maxY - screen.frame.maxY,
+                screen.frame.width
+            )
         } else if line.hasPrefix("small ") {
             let earlier = small
             small = plain(
