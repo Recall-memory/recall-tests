@@ -275,7 +275,7 @@ final class Reader {
         return nil
     }
 
-    func timed(goesOn: Bool) -> [String: Any] {
+    func timed(goesOn: Bool, soon: Bool) -> [String: Any] {
         let end = Date().addingTimeInterval(4)
         while Date() < end {
             let listed = value(app, "AXWindows") as? [AXUIElement] ?? []
@@ -294,7 +294,7 @@ final class Reader {
                     return ["ms": Int(Date().timeIntervalSince(began) * 1000), "looks": looks, "silent": silent, "found": true]
                 }
                 if !goesOn || queue.isEmpty || read >= 300 { (queue, read) = ([window], 0) }
-                let pause = goesOn ? 0.25 : max(0, 2 - Date().timeIntervalSince(lookedAt))
+                let pause = soon ? 0.25 : max(0, 2 - Date().timeIntervalSince(lookedAt))
                 usleep(UInt32(pause * 1_000_000))
             }
             return ["ms": 12_000, "looks": looks, "silent": silent, "found": false]
@@ -358,8 +358,9 @@ func serveReads() {
         case "mark": line(reader!.1.mark())
         case "fresh": line(reader!.1.fresh())
         case "batch": line(reader!.1.batch())
-        case "again": line(reader!.1.timed(goesOn: false))
-        case "onward": line(reader!.1.timed(goesOn: true))
+        case "again": line(reader!.1.timed(goesOn: false, soon: false))
+        case "sooner": line(reader!.1.timed(goesOn: false, soon: true))
+        case "onward": line(reader!.1.timed(goesOn: true, soon: true))
         default: line(reader!.1.read())
         }
     }

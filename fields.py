@@ -107,11 +107,11 @@ def middle_and_worst(values):
 
 
 def phase(look, hands, bundle, name, tabs, load):
-    rows, missing, turn = {"again": [], "onward": []}, 0, 0
+    rows, missing, turn = {"again": [], "sooner": [], "onward": []}, 0, 0
     until = time.time() + PHASE
     look("mark " + bundle)
     while time.time() < until:
-        way = ("again", "onward", "onward", "again")[turn % 4]
+        way = ("again", "sooner", "onward", "onward", "sooner", "again")[turn % 6]
         turn += 1
         hands("key 45 cmd")
         row = json.loads(look(f"{way} {bundle}"))
