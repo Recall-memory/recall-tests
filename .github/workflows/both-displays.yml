@@ -1,0 +1,55 @@
+name: Both displays
+
+on:
+  push:
+    branches: [test/both-displays]
+
+concurrency:
+  group: both-displays-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  both-displays:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: zip
+          run-id: 52181950038
+          github-token: ${{ github.token }}
+      - name: Two displays from the start
+        timeout-minutes: 14
+        run: |
+          set -o pipefail
+          caffeinate -d -i /usr/bin/python3 -B Tests/BothDisplays/run.py zip/Recall-test-only.zip start 2>&1 | tee "$RUNNER_TEMP/start.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: both-displays-start
+          path: |
+            ${{ runner.temp }}/start.txt
+            ${{ runner.temp }}/kept
+          retention-days: 7
+      - name: Coming and going, another place, full screen
+        if: ${{ !cancelled() }}
+        timeout-minutes: 22
+        run: |
+          set -o pipefail
+          caffeinate -d -i /usr/bin/python3 -B Tests/BothDisplays/run.py zip/Recall-test-only.zip change place full 2>&1 | tee "$RUNNER_TEMP/rest.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: both-displays-rest
+          path: |
+            ${{ runner.temp }}/rest.txt
+            ${{ runner.temp }}/kept
+          retention-days: 7
