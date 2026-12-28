@@ -175,7 +175,7 @@ struct RemoteAccessView: View {
             ).wrapped()
             if connection.images { Text(ScreenImagesNotice.brief).wrapped() }
             if connection.images && !access.imagesEnabled {
-                Text("Screen Images for AI Apps is off. Only text is available.").wrapped()
+                Text("Let AI apps see pictures is off. Only text is available.").wrapped()
             }
         }
         if access.server != nil {
@@ -230,7 +230,7 @@ struct RemoteAccessView: View {
             Text(
                 (access.imagesEnabled
                     ? "Images can contain visible secrets. Text masking does not apply to pixels."
-                    : "Enable Screen Images for AI Apps to include images.")
+                    : "Turn on Let AI apps see pictures to include images.")
                     + " " + ScreenImagesNotice.brief
             ).wrapped()
         }

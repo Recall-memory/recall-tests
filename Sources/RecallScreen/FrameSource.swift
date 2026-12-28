@@ -95,9 +95,12 @@ public struct ScreenFrame: @unchecked Sendable {
     public var visibility: CaptureVisibility = .eligible
     public var apps: VisibleApps?
     public var shareApps: VisibleApps?
+    public var seenApps: VisibleApps?
     var arrivedFront: FrontWindowStamp?
     var front: FrameFront?
     var ownWindow: UUID?
+    var seenProcessIDs: Set<Int32> = []
+    var seenInWindows: Set<String> = []
     var sight = Sight.something
     var shownProcessIDs: Set<Int32> = []
     var hasDrawnTime = true

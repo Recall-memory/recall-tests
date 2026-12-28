@@ -46,8 +46,8 @@ import Testing
 
     let missed = try #require(gate.reserve(on: connection))
     #expect(changes.value == 1)
-    gate.noCandidates(for: missed, issue: .otherDisplay)
-    #expect(gate.lookupIssues == [connection.recipient.session: .otherDisplay])
+    gate.noCandidates(for: missed, issue: .severalDisplays)
+    #expect(gate.lookupIssues == [connection.recipient.session: .severalDisplays])
     #expect(changes.value == 2)
     _ = try #require(gate.reserve(on: connection))
     #expect(gate.lookupIssues.isEmpty)
@@ -59,7 +59,6 @@ import Testing
         (.unprovenOrigin, .unverified),
         (.sourceMissing, .foreground),
         (.unprovenApp, .foreground),
-        (.otherDisplay, .otherDisplay),
         (.hidden, .withheld),
         (.protected, .withheld),
         (.deleted, .withheld),

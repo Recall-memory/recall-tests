@@ -26,11 +26,14 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     ]
 
     static let screenImagesSetup =
-        ScreenImagesNotice.person + " "
-        + "Connected apps can request recorded screens or a close-up. Use Manage to grant full "
-        + "image access without prompts. Otherwise you review each request. For new "
-        + "images, turn on Save Screen Video and a sampling mode such as Steady Video Sampling "
-        + "in Recording. Screens recorded without them can’t be shared."
+        "Pictures show your whole screen, also messages, names and passwords you can see. "
+        + "An AI app connected here gets them only after you choose Share Pictures of the Last 10 "
+        + "Minutes in Recall’s menu and confirm. Recall picks at most 20, near what you said, or "
+        + "spread over the 10 minutes if you said nothing, more of them at the end, and "
+        + "stops after 10 minutes. Hiding isn’t a lock: an AI app that you let run commands "
+        + "on this Mac can reach more than its connection gives it. What was sent goes to the "
+        + "company behind the app. Turn on Save Screen Video and a sampling mode such as Steady Video Sampling in Recording. Screens "
+        + "recorded without them, or before you turned this on, can’t be shared."
 
     static let microphoneNote =
         "Saves speech your microphone hears, and its transcript. When off, nothing new is saved from the microphone, and meeting notes can’t use it. Earlier recordings stay."
@@ -178,7 +181,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             )
             if state.screenImagesOffered {
                 button(
-                    "Screen Images for AI Apps",
+                    "Let AI apps see pictures",
                     .toggleScreenImages,
                     checked: state.screenImages == .on
                 )

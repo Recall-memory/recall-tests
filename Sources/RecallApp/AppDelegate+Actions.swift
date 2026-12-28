@@ -107,6 +107,10 @@ extension AppDelegate {
             if contextRange.active { contextRange.toggle() }
         case .cancelContextRange:
             contextRange.cancelMarking()
+        case .sharePictures(let app):
+            Task { await pictureRange.share(with: app) }
+        case .stopSharingPictures:
+            pictureRange.stop()
         case .pinFrontWindow:
             pinFrontWindow()
         case .setAppHide(let app, let duration):

@@ -156,7 +156,8 @@ class Generated:
 
     def confirm_revoked(self, reply):
         if self.linked:
-            reply.denied()
+            from .core import NOT_READY
+            reply.denied(NOT_READY)
             return "permission_withdrawal_refused"
         reply.revoked()
         return "simulated_close_seen"

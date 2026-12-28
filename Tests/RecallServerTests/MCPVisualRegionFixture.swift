@@ -155,6 +155,7 @@ struct RegionBoard {
     let asked: VisualLocks<[VisualPending]>
     let gate: VisualGate
     let connection: VisualConnection
+    let now: VisualLocks<ContinuousClock.Instant>
 
     static func draw(_ index: Int, in context: CGContext, width: Int, height: Int) {
         func fill(left: Int, top: Int, width: Int, height tall: Int) {
@@ -265,7 +266,8 @@ struct RegionBoard {
             gate: gate,
             connection: try gate.attest(
                 VisualFixture.evidence(registration: registration, observedAt: now.value)
-            ).get()
+            ).get(),
+            now: now
         )
     }
 

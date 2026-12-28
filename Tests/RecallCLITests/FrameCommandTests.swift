@@ -1,9 +1,12 @@
+import ArgumentParser
 import Foundation
 import RecallCore
 import RecallKit
 import RecallScreen
+import RecallServer
 import RecallStorage
 import Testing
+import os
 
 @testable import RecallCLI
 
@@ -72,6 +75,23 @@ import Testing
     #expect(try FileManager.default.contentsOfDirectory(atPath: playback.path).isEmpty)
 }
 
+extension FrameCommand {
+    fileprivate func found(in database: RecallDatabase, folder: URL) throws -> FrameRecord? {
+        let pictures = try SavedPictures(
+            database: database,
+            dataDirectory: folder,
+            files: LazyMediaFiles {
+                try EncryptedFileStore(
+                    dataDirectory: folder,
+                    key: Data(repeating: 7, count: 32),
+                    playbackFolder: folder.appendingPathComponent("playback")
+                )
+            }
+        )
+        do { return try find(in: pictures) } catch is NoPicture { return nil }
+    }
+}
+
 @Test func frameRejectsMalformedMomentID() {
     #expect(throws: (any Error).self) {
         try FrameCommand.parse(["--moment", "123-invalid", "--out", "frame.png"])
@@ -125,7 +145,7 @@ import Testing
         let command = try FrameCommand.parse([
             "--moment", id, "--display", display, "--out", "frame.png",
         ])
-        return try command.findFrame(in: database)
+        return try command.found(in: database, folder: directory)
     }
 
     struct Hit: Decodable { let id: String }
@@ -172,10 +192,80 @@ import Testing
     let commands = try [["--moment", moment.id.uuidString], ["--at", at]].map {
         try FrameCommand.parse($0 + ["--out", "frame.png"])
     }
-    for command in commands { #expect(try command.findFrame(in: database) != nil) }
+    for command in commands {
+        #expect(try command.found(in: database, folder: directory) != nil)
+    }
 
     _ = try database.deleteRecords(from: time.addingTimeInterval(60), to: .distantFuture)
 
     #expect(try database.video.frameCount() == 1)
-    for command in commands { #expect(try command.findFrame(in: database) == nil) }
+    for settings in [nil, "{}"] {
+        if let settings {
+            try Data(settings.utf8).write(
+                to: directory.appendingPathComponent(UserSettings.fileName)
+            )
+        }
+        for command in commands {
+            #expect(try command.found(in: database, folder: directory) == nil)
+        }
+    }
+}
+
+@Test @MainActor func frameWritesItsFileOnlyWhenNoRuleWasSetMeanwhile() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let key = DatabaseKey.random()
+    let context = CaptureContext(
+        config: RecallConfig(
+            dataDirectory: folder,
+            visualRecord: VisualRecordSettings(enabled: true, maxFramesPerSecond: 1)
+        ),
+        hardware: .heavy,
+        database: try RecallDatabase.open(in: folder, keyStore: InMemoryKeyStore()),
+        mediaFiles: LazyMediaFiles {
+            try EncryptedFileStore(
+                dataDirectory: folder,
+                key: key,
+                playbackFolder: folder.appendingPathComponent("playback")
+            )
+        }
+    )
+    let report = try RunLoopWait.run {
+        await VisualSpike.runSynthetic(
+            context: context,
+            minutes: 1,
+            screen: SyntheticScreen(width: 640, height: 480)
+        )
+    }
+    try #require(report.problem == nil)
+    let frame = try #require(
+        try context.database.video.frames(from: .distantPast, to: .distantFuture).first
+    )
+    let settings = folder.appendingPathComponent(UserSettings.fileName)
+    try Data("{}".utf8).write(to: settings)
+    let output = folder.appendingPathComponent("frame.png")
+    let command = try FrameCommand.parse([
+        "--at", FrameTime.text(for: frame.capturedAt), "--out", output.path,
+        "--data-dir", folder.path,
+    ])
+    let earlier = Data("earlier".utf8)
+    try earlier.write(to: output)
+    let opened = OSAllocatedUnfairLock(initialState: false)
+    let hiding = LazyMediaFiles {
+        opened.withLock { $0 = true }
+        try Data(#"{"excludedHosts":["clinic.example"]}"#.utf8).write(to: settings)
+        return try context.mediaFiles.store()
+    }
+    #expect(throws: ExitCode.self) {
+        try command.save(to: output, from: context.database, files: hiding)
+    }
+    #expect(opened.withLock { $0 })
+    #expect(try Data(contentsOf: output) == earlier)
+
+    try Data("{}".utf8).write(to: settings)
+    let saved = try command.save(to: output, from: context.database, files: context.mediaFiles)
+    #expect(abs(saved.capturedAt.timeIntervalSince(frame.capturedAt)) <= 1)
+    #expect(try Data(contentsOf: output).prefix(4) == Data([0x89, 0x50, 0x4E, 0x47]))
+    let mode = try FileManager.default.attributesOfItem(atPath: output.path)[.posixPermissions]
+    #expect((mode as? NSNumber)?.intValue == 0o600)
 }

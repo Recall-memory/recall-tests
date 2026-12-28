@@ -427,8 +427,10 @@ private func allowed(_ verdict: ShareVerdict) -> Bool {
     var named = squareFrame(x: 0, at: 0)
     named.apps = exact
     named.shareApps = shared
+    named.seenApps = exact
     var unproven = squareFrame(x: 90, at: 1)
     unproven.apps = exact
+    unproven.seenApps = shared
 
     var evidence: [Bool: SegmentEvidence] = [:]
     for localOnly in [false, true] {
@@ -444,8 +446,10 @@ private func allowed(_ verdict: ShareVerdict) -> Bool {
     }
     #expect(evidence[false]?.attribution == .captureFilter)
     #expect(evidence[false]?.slots.map(\.apps) == [shared, nil])
+    #expect(evidence[false]?.slots.map(\.seenApps) == [nil, shared])
     #expect(evidence[true]?.attribution == .windowListings)
     #expect(evidence[true]?.slots.map(\.apps) == [exact, exact])
+    #expect(evidence[true]?.slots.map(\.seenApps) == [nil, nil])
 
     let withoutTrial = try OpenSegment(startingWith: named)
     #expect(try await withoutTrial.append(named))

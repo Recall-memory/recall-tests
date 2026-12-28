@@ -10,13 +10,16 @@ final class HeldFrames: @unchecked Sendable {
     private let lock = NSLock()
     private var hold: FrameHold<ScreenFrame>
     private let ledger: FrameLedger
+    private let presence: AppPresence?
 
     init(
         maxFramesPerSecond: Double,
         displays: Int = 1,
         ledger: FrameLedger = FrameLedger(),
+        presence: AppPresence? = nil,
         longestHold: TimeInterval = HeldFrames.longestHold
     ) {
+        self.presence = presence
         hold = FrameHold(
             maxItems: Self.capacity(
                 maxFramesPerSecond: maxFramesPerSecond,
@@ -89,7 +92,10 @@ final class HeldFrames: @unchecked Sendable {
             )
         }
         ledger.released(released.count)
-        return released
+        guard let presence else { return released }
+        let judged = released.map(presence.judged)
+        ledger.judged(judged.map(\.refusal))
+        return judged.map(\.frame)
     }
 
     func dropAll(because reason: FrameDrop) {

@@ -42,6 +42,8 @@ enum MenuAction: Equatable {
     case beginContextRange
     case copyContextRange
     case cancelContextRange
+    case sharePictures(PictureRangeApp)
+    case stopSharingPictures
     case pinFrontWindow
     case setAppHide(FrontApp, AppHideDuration?)
     case setNeverRecorded(ExclusionEntry, Bool)
@@ -76,7 +78,9 @@ enum MenuAction: Equatable {
 extension MenuAction {
     var worksBehindMessage: Bool {
         switch self {
-        case .control(.pause), .control(.resume), .control(.togglePause), .control(.pauseFor): true
+        case .control(.pause), .control(.resume), .control(.togglePause), .control(.pauseFor),
+            .stopSharingPictures:
+            true
         default: false
         }
     }

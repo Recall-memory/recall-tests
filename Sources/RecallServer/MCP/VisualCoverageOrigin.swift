@@ -18,7 +18,8 @@ package struct VisualCoverageOrigin: VisualOrigin {
         else { return .unproven }
         return .witnessed(
             bundleIDs: proof.apps.bundleIDs,
-            browserWindows: proof.apps.browserWindows
+            browserWindows: proof.apps.browserWindows,
+            rules: proof.rules
         )
     }
 }

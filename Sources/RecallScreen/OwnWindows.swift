@@ -11,6 +11,7 @@ public final class OwnWindows: @unchecked Sendable {
         var since: ContinuousClock.Instant
         var approved = false
         var streams = false
+        var isProven = true
     }
 
     private let lock = NSLock()
@@ -23,6 +24,7 @@ public final class OwnWindows: @unchecked Sendable {
         var token: UUID
         var start: ContinuousClock.Instant
         var end: ContinuousClock.Instant?
+        var isProven: Bool
     }
     private var changed: (@Sendable () -> Void)?
     private var saved: (@Sendable (UUID) -> [UUID])?
@@ -50,12 +52,19 @@ public final class OwnWindows: @unchecked Sendable {
     }
 
     @discardableResult
-    public func approve(_ token: UUID) -> Bool {
+    public func approve(_ token: UUID, isProven: Bool) -> Bool {
         let tell: (@Sendable () -> Void)?? = lock.withLock {
             guard let current = shown, current.token == token else { return .none }
+            let staysProven = isProven && current.isProven
+            if !staysProven {
+                shown?.isProven = false
+                for index in approvals.indices where approvals[index].token == token {
+                    approvals[index].isProven = false
+                }
+            }
             guard !current.approved else { return .some(nil) }
             shown?.approved = true
-            approvals.append(Approval(token: token, start: now()))
+            approvals.append(Approval(token: token, start: now(), isProven: staysProven))
             if approvals.count > 256 { approvals.removeFirst() }
             shown?.streams = true
             return .some(changed)
@@ -103,6 +112,7 @@ public final class OwnWindows: @unchecked Sendable {
         var windowID: UInt32
         var token: UUID
         var since: ContinuousClock.Instant
+        var isProven: Bool
     }
 
     func approved() -> Approved? {
@@ -110,7 +120,12 @@ public final class OwnWindows: @unchecked Sendable {
             guard let shown, shown.approved, let last = approvals.last, last.end == nil,
                 last.token == shown.token
             else { return nil }
-            return Approved(windowID: shown.windowID, token: shown.token, since: last.start)
+            return Approved(
+                windowID: shown.windowID,
+                token: shown.token,
+                since: last.start,
+                isProven: shown.isProven
+            )
         }
     }
 
@@ -123,6 +138,14 @@ public final class OwnWindows: @unchecked Sendable {
             guard let shown, shown.windowID == windowID, shown.approved else { return nil }
             return shown.token
         }
+    }
+
+    package func isKnownUnproven(_ token: UUID) -> Bool {
+        lock.withLock { shown?.token == token && shown?.isProven == false }
+    }
+
+    package func isProven(_ token: UUID) -> Bool {
+        lock.withLock { approvals.last { $0.token == token }?.isProven ?? false }
     }
 
     func wasApproved(

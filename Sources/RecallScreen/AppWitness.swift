@@ -43,6 +43,10 @@ final class AppWitness: @unchecked Sendable {
         return Self.apps(in: [before.admitted, admitted], streamShows: shown)
     }
 
+    func hasListing(_ displayID: UInt32, by time: ContinuousClock.Instant) -> Bool {
+        lock.withLock { last[displayID].map { $0.at <= time } ?? false }
+    }
+
     func streamable(
         displayID: UInt32,
         at start: ContinuousClock.Instant,
@@ -53,6 +57,32 @@ final class AppWitness: @unchecked Sendable {
         }
         guard let shown else { return nil }
         return Self.streamable(shown, names: names, browsers: browsers, exact: exact)
+    }
+
+    func seen(
+        by admitted: CaptureGate.Admitted,
+        displayID: UInt32,
+        at start: ContinuousClock.Instant,
+        exact: VisibleApps?,
+        isComplete: Bool
+    ) -> (apps: VisibleApps?, processIDs: Set<Int32>, inWindows: Set<String>) {
+        let (shown, names, browsers) = lock.withLock {
+            (self.streamed[displayID]?.processIDs(at: start) ?? [], self.names, self.browsers)
+        }
+        let listed = Set(admitted.windows.map(\.processID))
+        let inWindows = Set(exact?.bundleIDs ?? []).union(
+            listed.compactMap { admitted.bundleIDs[$0] }
+        )
+        let streamed = shown.reduce(into: Set<String>()) { $0.formUnion(names[$1] ?? []) }
+        let mayHoldBrowser =
+            !isComplete || !listed.isDisjoint(with: admitted.browserProcessIDs)
+            || !shown.isDisjoint(with: browsers)
+        let apps = VisibleApps.fitting(
+            first: inWindows,
+            then: streamed,
+            browserWindows: max(exact?.browserWindows ?? 0, mayHoldBrowser ? 1 : 0)
+        )
+        return (apps, shown.union(listed), inWindows)
     }
 
     func learn(_ plan: CaptureFilterPlan) {
@@ -103,8 +133,13 @@ final class AppWitness: @unchecked Sendable {
 
     private func remember(_ plan: CaptureFilterPlan) {
         for (processID, bundleID) in plan.bundleIDs {
-            if plan.unnamedBackgroundProcesses.contains(processID), names[processID] == nil {
+            if plan.unnamedBackgroundProcesses.contains(processID),
+                names[processID] == nil || names[processID] == [WindowServerProcess.bundleID]
+            {
                 continue
+            }
+            if bundleID == WindowServerProcess.bundleID, names[processID] == [""] {
+                names[processID] = nil
             }
             names[processID, default: []].insert(bundleID)
         }

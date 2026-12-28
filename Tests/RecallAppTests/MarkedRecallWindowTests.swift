@@ -299,7 +299,11 @@ private final class MarkedRig {
                             apps: VisibleApps(bundleIDs: apps, browserWindows: 0)
                         )
                     ],
-                    attribution: .captureFilter
+                    attribution: .captureFilter,
+                    rules: RecordedRules(
+                        .defaults,
+                        checks: BrowserDetection.checks(context.config)
+                    )
                 )
             )
         }
@@ -561,7 +565,14 @@ struct MarkedRecallWindowTests {
             browserWindows: 0
         )
         frame.shareApps = apps
-        let segment = try OpenSegment(startingWith: frame, session: CaptureSessionID())
+        let segment = try OpenSegment(
+            startingWith: frame,
+            session: CaptureSessionID(),
+            rules: RecordedRules(
+                .defaults,
+                checks: BrowserDetection.checks(rig.context.config)
+            )
+        )
         #expect(try await segment.append(frame))
         let closed = try await segment.finish(at: Date())
         await rig.recorder.stop()

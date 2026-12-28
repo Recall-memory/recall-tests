@@ -41,7 +41,8 @@ private struct Rig {
         config: [String: Any] = [:],
         settle: TimeInterval = 0.02,
         tick: TimeInterval = 0.05,
-        clock: @escaping @Sendable () -> Date = Rig.stoppedClock()
+        clock: @escaping @Sendable () -> Date = Rig.stoppedClock(),
+        proves: (@Sendable (OwnWindowView, Date) throws -> Bool)? = nil
     ) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let folder = folder
@@ -69,7 +70,8 @@ private struct Rig {
             isPaused: { pause.isPaused },
             changes: pause.changes,
             timing: OwnWindowRecorder.Timing(settle: settle, tick: tick),
-            now: clock
+            now: clock,
+            proves: proves
         )
         if !config.isEmpty { try write(config) }
     }
@@ -144,7 +146,21 @@ private struct Rig {
         )
     }
 
-    func picture(apps: [String]?, browserWindows: Int = 0, showing copies: [UUID] = []) throws {
+    static let standard = RecordedRules(
+        .defaults,
+        checks: BrowserDetection.checks(
+            RecallConfig(dataDirectory: FileManager.default.temporaryDirectory)
+        )
+    )
+
+    func picture(
+        apps: [String]?,
+        browserWindows: Int = 0,
+        listsApps: Bool = true,
+        isProven: Bool = true,
+        showing copies: [UUID] = [],
+        rules: RecordedRules? = Rig.standard
+    ) throws {
         let files = try context.mediaFiles.store()
         let path = try files.write(
             Data("movie".utf8),
@@ -166,6 +182,8 @@ private struct Rig {
             showing: copies
         )
         guard let apps else { return }
+        let list =
+            listsApps ? VisibleApps(bundleIDs: apps, browserWindows: browserWindows) : nil
         try CoverageWriter(database: database, files: context.mediaFiles).attest(
             saved,
             evidence: SegmentEvidence(
@@ -175,10 +193,12 @@ private struct Rig {
                         start: old,
                         end: old.addingTimeInterval(4),
                         state: .fresh(offsetMilliseconds: 0, source: .stream),
-                        apps: VisibleApps(bundleIDs: apps, browserWindows: browserWindows)
+                        apps: isProven ? list : nil,
+                        seenApps: isProven ? nil : list
                     )
                 ],
-                attribution: .captureFilter
+                attribution: .captureFilter,
+                rules: rules
             )
         )
     }
@@ -998,6 +1018,262 @@ func aPageEmptiedByADeleteKeepsAWindowOut(listsApps: Bool) throws {
     #expect(try !rig.review.allows(rig.view([shown], spans: true)))
 }
 
+private func rules(_ change: (inout RecallConfig) -> Void) -> RecordedRules? {
+    var config = RecallConfig(dataDirectory: FileManager.default.temporaryDirectory)
+    change(&config)
+    return RecordedRules(config.exclusions, checks: BrowserDetection.checks(config))
+}
+
+@Test func aPictureFromBeforeASiteWasExcludedIsNotCopied() throws {
+    let notes = ["com.apple.Notes"]
+    let safari = notes + ["com.apple.Safari"]
+    let site: [String: Any] = ["excludedHosts": ["clinic.example"]]
+    let suite: [String: Any] = ["excludedBundleIDs": ["com.example.suite"]]
+    let fork = rules { $0.neverBrowserBundleIDs = ["org.example.fork"] }
+    let open = rules { $0.exclusions.recordsPrivateWindows = true }
+    let cases:
+        [(apps: [String], then: RecordedRules?, now: [String: Any], usual: Bool, more: Bool)] = [
+            (safari, Rig.standard, [:], true, true), (safari, Rig.standard, site, false, false),
+            (safari, nil, [:], false, true), (safari, nil, site, false, true),
+            (notes, Rig.standard, site, true, true), (notes, nil, [:], false, true),
+            (notes, fork, [:], false, false), (notes, open, [:], false, false),
+            (notes + ["com.example.suite.viewer"], Rig.standard, suite, false, false),
+        ]
+    for one in cases {
+        let rig = try Rig(config: one.now)
+        defer { rig.remove() }
+        let shown = try rig.original()
+        try rig.picture(
+            apps: one.apps,
+            browserWindows: one.apps == safari ? 1 : 0,
+            rules: one.then
+        )
+        let view = try rig.view([shown], spans: true)
+        #expect(try rig.review.allows(view) == one.usual, "\(one)")
+        #expect(try rig.review.allows(view, more: true) == one.more, "\(one)")
+    }
+}
+
+@Test func aPartOfAnExcludedAppInFrontIsNotCopiedEvenWithoutAList() throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    try rig.original(app: "Viewer", bundleID: "com.example.suite.viewer")
+    try rig.picture(apps: nil)
+    var view = try rig.view(spans: true)
+    view.spans = []
+    #expect(view.frames.count == 1 && view.frames.allSatisfy { $0.momentRowID != nil })
+    #expect(try rig.review.allows(view, more: true))
+    try rig.write(["excludedBundleIDs": ["com.example.suite"]])
+    #expect(try !rig.review.allows(view, more: true))
+}
+
+@Test func aPartOfAnExcludedAppBesideThePictureIsNotCopiedEither() throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let shown = try rig.original()
+    try rig.picture(apps: nil)
+    var view = try rig.view([shown], spans: true)
+    view.spans = []
+    try rig.original(app: "Viewer", bundleID: "com.example.suite.viewer", at: 1)
+    #expect(try rig.review.allows(view, more: true))
+    try rig.write(["excludedBundleIDs": ["com.example.suite"]])
+    #expect(try !rig.review.allows(view, more: true))
+}
+
+@Test func aListWithoutAppsIsStillRefusedByRulesThatFail() throws {
+    let open = rules { $0.exclusions.recordsPrivateWindows = true }
+    for (then, allowed) in [(nil, true), (Rig.standard, true), (open, false)] {
+        let rig = try Rig()
+        defer { rig.remove() }
+        let shown = try rig.original()
+        try rig.picture(apps: ["com.apple.Notes"], listsApps: false, rules: then)
+        let view = try rig.view([shown], spans: true)
+        #expect(try rig.review.allows(view, more: true) == allowed)
+        #expect(try !rig.review.allows(view))
+        try rig.write(["excludedHosts": ["clinic.example"]])
+        #expect(try rig.review.allows(view, more: true) == (then == nil))
+    }
+}
+
+@Test func anUnprovenListCountsOnlyWithRecordMoreAndStillKeepsExcludedAppsOut() throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let shown = try rig.original()
+    try rig.picture(apps: ["com.apple.Notes", "com.example.Vault"], isProven: false)
+    let view = try rig.view([shown], spans: true)
+    #expect(try !rig.review.allows(view))
+    #expect(try rig.review.allows(view, more: true))
+    for (key, isAllowed) in [("excludedBundleIDs", false), ("claudeHiddenBundleIDs", true)] {
+        try rig.write([key: ["com.example.Vault"]])
+        #expect(try rig.review.allows(view, more: true) == isAllowed, "\(key)")
+        #expect(try !rig.review.allows(view), "\(key)")
+    }
+}
+
+@Test(arguments: [(0, true), (1, false)])
+func anUnprovenListIsJudgedForALaterSiteOnlyIfABrowserMayHaveRun(
+    browserWindows: Int,
+    isAllowed: Bool
+) throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let shown = try rig.original()
+    try rig.picture(
+        apps: ["com.apple.Notes"],
+        browserWindows: browserWindows,
+        isProven: false
+    )
+    let view = try rig.view([shown], spans: true)
+    #expect(try rig.review.allows(view, more: true))
+    try rig.write(["excludedHosts": ["clinic.example"]])
+    #expect(try rig.review.allows(view, more: true) == isAllowed)
+}
+
+@Test(arguments: [true, false])
+func aWindowOnlyRecordMoreAllowsIsNeverProven(isProven: Bool) async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let shown = try rig.original()
+    try rig.picture(apps: ["com.apple.Notes"], isProven: isProven)
+    try await rig.recorder.start()
+    var state = RecordingState()
+    state.ownWindows = .always
+    state.ownWindowsMore = true
+    await rig.recorder.apply(state)
+    try rig.recorder.show(rig.view([shown], spans: true))
+    #expect(try await rig.becomes(true))
+    let token = try #require(rig.windows.approvedToken(9))
+    #expect(rig.windows.isProven(token) == isProven)
+}
+
+@Test func aPageOnlyRecordMoreAllowsIsNeverProven() async throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    var view = try rig.view(title: "Settings: Hidden Apps")
+    #expect(try rig.review.allows(view))
+    view.needsMore = true
+    #expect(try !rig.review.allows(view))
+    #expect(try rig.review.allows(view, more: true))
+    try await rig.recorder.start()
+    var state = RecordingState()
+    state.ownWindows = .always
+    state.ownWindowsMore = true
+    await rig.recorder.apply(state)
+    rig.recorder.show(view)
+    #expect(try await rig.becomes(true))
+    let token = try #require(rig.windows.approvedToken(9))
+    #expect(!rig.windows.isProven(token))
+}
+
+private final class ProofAnswers: @unchecked Sendable {
+    struct NoAnswer: Error {}
+    private let lock = NSLock()
+    private let failures: Int
+    private var asked = 0
+    private var failing: (@Sendable () -> Void)?
+    init(failures: Int) { self.failures = failures }
+    func whenFailing(_ failing: @escaping @Sendable () -> Void) {
+        lock.withLock { self.failing = failing }
+    }
+    var count: Int { lock.withLock { asked } }
+    func answer() throws -> Bool {
+        try lock.withLock {
+            asked += 1
+            if asked <= failures {
+                failing?()
+                throw NoAnswer()
+            }
+            return true
+        }
+    }
+}
+
+@Test(arguments: [1, 2])
+func aWindowWithoutAnAnswerAboutItsProofIsAskedOnceMoreBeforeTheNextCheck(
+    failures: Int
+) async throws {
+    let answers = ProofAnswers(failures: failures)
+    let rig = try Rig(tick: 3_600, proves: { _, _ in try answers.answer() })
+    defer { rig.remove() }
+    try await rig.recorder.start()
+    var state = RecordingState()
+    state.ownWindows = .always
+    state.ownWindowsMore = true
+    await rig.recorder.apply(state)
+    try rig.recorder.show(rig.view())
+    for _ in 0..<4_000 where answers.count < 2 {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(answers.count == 2)
+    if failures == 1 {
+        #expect(try await rig.becomes(true))
+        let token = try #require(rig.windows.approvedToken(9))
+        #expect(rig.windows.isProven(token))
+    } else {
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!rig.isRecording)
+    }
+    #expect(answers.count == 2)
+}
+
+@Test func aSecondTryThatCannotReadTheSettingsLeavesTheWindowToTheNextCheck() async throws {
+    let answers = ProofAnswers(failures: 1)
+    let rig = try Rig(tick: 3_600, proves: { _, _ in try answers.answer() })
+    defer { rig.remove() }
+    let file = rig.folder.appendingPathComponent("config.json")
+    answers.whenFailing { try? Data("{".utf8).write(to: file) }
+    try await rig.recorder.start()
+    var state = RecordingState()
+    state.ownWindows = .always
+    state.ownWindowsMore = true
+    await rig.recorder.apply(state)
+    let view = try rig.view()
+    rig.recorder.show(view)
+    for _ in 0..<4_000 where answers.count < 1 {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(answers.count == 1)
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(!rig.isRecording)
+    #expect(await rig.recorder.statusLine() == "recording")
+    try rig.write([:])
+    rig.recorder.hold()
+    rig.recorder.show(view)
+    #expect(try await rig.becomes(true))
+    #expect(try rig.copies().count == 1)
+}
+
+@Test(arguments: [(["com.apple.Notes"], true), (["com.apple.Notes", "com.apple.Safari"], false)])
+func aBrowserWithoutACountedWindowStillKeepsAHiddenSiteOut(
+    apps: [String],
+    isAllowed: Bool
+) throws {
+    let rig = try Rig()
+    defer { rig.remove() }
+    let shown = try rig.original()
+    try rig.picture(apps: apps, browserWindows: 0)
+    let view = try rig.view([shown], spans: true)
+    #expect(try rig.review.allows(view))
+    try rig.write(["claudeHiddenHosts": ["bank.example"]])
+    #expect(try rig.review.allows(view) == isAllowed)
+    #expect(try rig.review.allows(view, more: true) == isAllowed)
+}
+
+@Test func aChangedBrowserListHidesEarlierRecordingsOfRecall() throws {
+    let folder = FileManager.default.temporaryDirectory
+    func print(_ change: (inout RecallConfig) -> Void = { _ in }) throws -> String {
+        var config = RecallConfig(dataDirectory: folder)
+        change(&config)
+        return try WindowCopyRules.fingerprint(config)
+    }
+    let fork = try print { $0.neverBrowserBundleIDs = ["org.example.fork", "org.example.b"] }
+    #expect(try fork != print())
+    #expect(
+        try fork != print { $0.alwaysBrowserBundleIDs = ["org.example.fork", "org.example.b"] }
+    )
+    #expect(try fork == print { $0.neverBrowserBundleIDs = ["org.example.B", "org.example.fork"] })
+}
+
 @Test func recordingMoreAcceptsAPictureWithNoListButNeverOneItCanTellIsExcluded() throws {
     let rules: [String: Any] = [
         "excludedBundleIDs": ["com.example.Diary"], "excludedHosts": ["clinic.example"],
@@ -1044,13 +1320,25 @@ func aPageEmptiedByADeleteKeepsAWindowOut(listsApps: Bool) throws {
     #expect(try !rig.review.allows(view))
 }
 
-@Test(arguments: [nil, ["com.example.Diary"]] as [[String]?])
-func aPictureIsJudgedByItsOwnRecordWhenVideosOverlap(own: [String]?) throws {
+@Test(
+    arguments: [
+        (nil, nil, false, true), (nil, ["com.example.Diary"], false, false),
+        (["com.apple.Notes"], ["com.apple.Notes"], false, true),
+        (["com.apple.Notes"], ["com.apple.Notes"], true, false),
+    ] as [([String]?, [String]?, Bool, Bool)]
+)
+func aPictureIsJudgedByItsOwnRecordWhenVideosOverlap(
+    other: [String]?,
+    own: [String]?,
+    recordsPrivate: Bool,
+    isAllowed: Bool
+) throws {
+    let open = rules { $0.exclusions.recordsPrivateWindows = true }
     let rig = try Rig(config: ["excludedBundleIDs": ["com.example.Diary"]])
     defer { rig.remove() }
     let store = try rig.context.mediaFiles.store()
     var frames: [FrameRecord] = []
-    for (start, apps) in [(-1.0, nil), (0, own)] as [(TimeInterval, [String]?)] {
+    for (start, apps) in [(-1.0, other), (0, own)] as [(TimeInterval, [String]?)] {
         let from = rig.old.addingTimeInterval(start)
         let end = from.addingTimeInterval(4)
         let path = try store.write(
@@ -1082,14 +1370,15 @@ func aPictureIsJudgedByItsOwnRecordWhenVideosOverlap(own: [String]?) throws {
             evidence: SegmentEvidence(
                 session: rig.session,
                 slots: [slot],
-                attribution: .captureFilter
+                attribution: .captureFilter,
+                rules: start == 0 && recordsPrivate ? open : Rig.standard
             )
         )
         frames += try rig.database.video.frames(from: from, to: from.addingTimeInterval(0.001))
     }
     var view = try rig.view()
     view.frames = [try #require(frames.last)]
-    #expect(try rig.review.allows(view, more: true) == (own == nil))
+    #expect(try rig.review.allows(view, more: true) == isAllowed)
 }
 
 @Test func turningOffRecordingMoreStopsAWindowOnlyItAllowed() async throws {
@@ -1137,7 +1426,8 @@ func aPictureIsJudgedByItsOwnRecordWhenVideosOverlap(own: [String]?) throws {
                 session: rig.session,
                 restriction: restriction,
                 affectedWindows: [],
-                apps: apps
+                apps: apps,
+                rules: nil
             )
         )
     }

@@ -49,6 +49,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dismiss: { [visualShareWindow] in visualShareWindow.dismiss() }
     )
     lazy var contextRange = makeContextRangeController()
+    lazy var pictureRange = PictureRange(
+        source: { [weak self] in self?.visualSharing.ranges },
+        switchedOnAt: { [dataDirectory] in
+            ScreenImagesChoice(dataDirectory: dataDirectory).since
+        },
+        prepare: { [weak self] in await self?.savePictures(from: $0) }
+    )
     lazy var meetings = makeMeetingController()
     let meetingPrompt = MeetingPrompt()
     let meetingNotes = MeetingNotesWindow()
@@ -166,6 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.show(controller.state)
         statusItem.onShownChange = { [weak self] _ in self?.noteMenuBarItem() }
         statusItem.meetingNeedsLock = { [weak self] in self?.meetingNeedsLock == true }
+        statusItem.pictureRange = { [weak self] in self?.pictureRange.state ?? PictureRangeState() }
 
         let folder = dataDirectory.path
         let trusted = AccessibilityReader.isTrusted
@@ -360,6 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let watch = databaseWatch {
                     let database = context.database.hiding(context.config.claudeHidden)
                     let mediaFiles = context.mediaFiles
+                    let exclusions = context.exclusions
                     remoteAccess.configure(queries: { [control = controller.control] in
                         RecallQueries(
                             database: database,
@@ -369,7 +378,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             ),
                             control: control,
                             dataDirectory: directory,
-                            mediaFiles: mediaFiles
+                            mediaFiles: mediaFiles,
+                            exclusions: exclusions
                         )
                     }) {
                         [awayGate, control = controller.control] in

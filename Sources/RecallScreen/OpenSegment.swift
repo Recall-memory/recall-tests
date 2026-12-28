@@ -7,6 +7,7 @@ final class OpenSegment: @unchecked Sendable {
     let localOnly: Bool
     let savesEveryWindow: Bool
     let session: CaptureSessionID?
+    let rules: RecordedRules?
     let ownWindow: UUID?
     private let ownWindows: OwnWindows
     private let coverage: CaptureCoverage?
@@ -22,6 +23,7 @@ final class OpenSegment: @unchecked Sendable {
         var windows: [UInt32]
         var source: SampleSource
         var apps: VisibleApps?
+        var seenApps: VisibleApps?
     }
     private var busy = false
     private var cancelRequested = false
@@ -32,6 +34,7 @@ final class OpenSegment: @unchecked Sendable {
         startingWith frame: ScreenFrame,
         localOnly: Bool = false,
         session: CaptureSessionID? = nil,
+        rules: RecordedRules? = nil,
         coverage: CaptureCoverage? = nil,
         ownWindows: OwnWindows = .shared,
         makeEncoder: MakeVideoEncoder = makeHEVCEncoder
@@ -43,6 +46,7 @@ final class OpenSegment: @unchecked Sendable {
         self.localOnly = localOnly
         savesEveryWindow = localOnly && Self.savesEveryWindow(frame.visibility)
         self.session = session
+        self.rules = rules
         self.coverage = session == nil ? nil : coverage
         encoder = try makeEncoder(frame.width, frame.height)
     }
@@ -86,7 +90,8 @@ final class OpenSegment: @unchecked Sendable {
                 Mark(
                     windows: Self.affectedWindows(frame.visibility),
                     source: frame.origin == .snapshot ? .snapshot : .stream,
-                    apps: localOnly ? frame.apps : frame.shareApps
+                    apps: localOnly ? frame.apps : frame.shareApps,
+                    seenApps: localOnly || frame.shareApps != nil ? nil : frame.seenApps
                 )
             )
             if !pendingReleased, let session {
@@ -162,7 +167,8 @@ final class OpenSegment: @unchecked Sendable {
                     source: mark.source,
                     restriction: restriction,
                     affectedWindows: localOnly ? mark.windows : [],
-                    apps: mark.apps
+                    apps: mark.apps,
+                    seenApps: mark.seenApps
                 )
             }
         }
@@ -172,7 +178,10 @@ final class OpenSegment: @unchecked Sendable {
             blocked: blocked,
             endingAt: end
         )
-        if !localOnly { evidence.attribution = .captureFilter }
+        if !localOnly {
+            evidence.attribution = .captureFilter
+            evidence.rules = rules
+        }
         return evidence
     }
 

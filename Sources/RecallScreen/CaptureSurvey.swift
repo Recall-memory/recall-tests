@@ -19,6 +19,12 @@ struct CaptureSurvey: Sendable {
         CaptureSurvey.engine(at: $0, bundleID: $1)
     }
     var geckoAnswer: (@Sendable (ScreenApp) -> Bool?)?
+    var windowServer = WindowServerProcess()
+    var leftOutPrograms = LeftOutPrograms()
+    var stamp: AppPresence.Stamp = { ProgramStamp($0) }
+    var isAlive: AppPresence.Life = ProcessOrigin.isAlive
+    var now: @Sendable () -> ContinuousClock.Instant = { .now }
+    var presence: AppPresence?
     var ownProcessID: Int32 = ProcessInfo.processInfo.processIdentifier
     var processBundleID: String? = Bundle.main.bundleIdentifier
 
@@ -33,17 +39,38 @@ struct CaptureSurvey: Sendable {
         phase: (String) -> Void = { _ in }
     ) async throws -> (SCShareableContent, CaptureFilterPlan) {
         phase("window list")
-        let content = try await SCShareableContent.everything()
+        let startedAt = ContinuousClock.now
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.everything()
+        } catch {
+            presence?.surveyFailed(at: startedAt)
+            throw error
+        }
         phase("reading windows")
-        return (content, plan(of: content))
+        return (content, plan(of: content, listedAt: startedAt))
     }
 
-    func plan(of content: SCShareableContent) -> CaptureFilterPlan {
-        let apps = content.screenApps(detection: detection)
-        let windows = content.screenWindows()
+    func plan(
+        of content: SCShareableContent,
+        listedAt time: ContinuousClock.Instant = .now
+    ) -> CaptureFilterPlan {
+        plan(
+            apps: content.screenApps(detection: detection),
+            windows: content.screenWindows(),
+            listedAt: time
+        )
+    }
+
+    func plan(
+        apps listed: [ScreenApp],
+        windows: [ScreenWindow],
+        listedAt time: ContinuousClock.Instant
+    ) -> CaptureFilterPlan {
         guard unreadAddress != .saveEveryWindow else {
-            return everyWindowPlan(apps: apps, windows: windows)
+            return everyWindowPlan(apps: listed, windows: windows)
         }
+        let apps = identified(listed, windows: windows)
         let deadline = ContinuousClock.now + addresses.budget
         let titleReads = WindowTitleReads.recorded(
             windows: windows,
@@ -57,7 +84,7 @@ struct CaptureSurvey: Sendable {
             records: records,
             deadline: deadline
         )
-        return CaptureFilterPlan.make(
+        let plan = CaptureFilterPlan.make(
             apps: apps,
             windows: windows,
             exclusions: exclusions,
@@ -68,6 +95,37 @@ struct CaptureSurvey: Sendable {
             unreadAddress: unreadAddress,
             recordingEvidence: recordingEvidence
         )
+        presence?.surveyed(
+            AppPresence.Survey(
+                apps: apps,
+                windows: windows,
+                exceptedWindowIDs: plan.exceptedWindowIDs,
+                browserReads: reads,
+                titleReads: titleReads
+            ),
+            at: time
+        )
+        return plan
+    }
+
+    func newPresence() -> AppPresence {
+        AppPresence(
+            exclusions: exclusions,
+            ownProcessID: ownProcessID,
+            ownBundleID: ownBundleID,
+            trace: ProcessOrigin.bundleIDs(of:),
+            stamp: stamp,
+            isAlive: isAlive,
+            parents: ProcessOrigin.parents(of:),
+            leftOutPrograms: leftOutPrograms,
+            refusesAll: unreadAddress == .saveEveryWindow
+        )
+    }
+
+    func identified(_ apps: [ScreenApp], windows: [ScreenWindow]) -> [ScreenApp] {
+        guard recordingEvidence else { return apps }
+        let shown = Set(windows.lazy.filter(\.isOnScreen).map(\.processID))
+        return windowServer.naming(apps, shown: shown, exclusions: exclusions)
     }
 
     func everyWindowPlan(
@@ -87,13 +145,12 @@ struct CaptureSurvey: Sendable {
         let list = exclusions.effectiveBundleIDs
         let bundles = list.map { $0.lowercased() }
         resolveTraces(list: bundles)
-        var reasons: [Int32: String] = [:]
+        var reasons: [Int32: Set<String>] = [:]
         let unseen = family.living(family.unseen(besides: apps))
         let hidden = Set(unseen.filter { isGecko($0) == true }.map(\.processID))
         for app in apps + unseen {
-            if let reason = reason(app, list: bundles, isGecko: gecko.union(hidden)) {
-                reasons[app.processID] = reason
-            }
+            let because = whyLeftOut(app, list: bundles, isGecko: gecko.union(hidden))
+            if !because.isEmpty { reasons[app.processID] = because }
         }
         let known = CaptureFilterPlan.leftOut(
             apps: apps,
@@ -108,6 +165,8 @@ struct CaptureSurvey: Sendable {
             unsure: Set(family.living(apps).map(\.processID)).intersection(unsure),
             following: list
         )
+        rememberForPictures()
+        leftOutPrograms.forgetEnded(at: now, isAlive: isAlive, stamp: stamp)
         let staysOut = remembered.union(known).union(names.learned(since: since))
         let appNames = Self.names(of: listed + apps + unseen)
         let stillApps = family.living(apps)
@@ -160,16 +219,32 @@ struct CaptureSurvey: Sendable {
         let bundles = list.map { $0.lowercased() }
         resolveTraces(list: bundles)
         let gecko = Set(apps.filter { isGecko($0) == true }.map(\.processID))
-        var reasons: [Int32: String] = [:]
+        var reasons: [Int32: Set<String>] = [:]
         for app in apps {
-            if let reason = reason(app, list: bundles, isGecko: gecko) {
-                reasons[app.processID] = reason
-            }
+            let because = whyLeftOut(app, list: bundles, isGecko: gecko)
+            if !because.isEmpty { reasons[app.processID] = because }
         }
         let members = family.all(among: apps, from: reasons, following: list)
         names.looked(
             leftOut: Self.names(of: apps).filter { members.contains($0.key) },
             started: family.started(members)
+        )
+        rememberForPictures()
+    }
+
+    private func rememberForPictures() {
+        leftOutPrograms.add(
+            family.reasons.reduce(into: [Int32: LeftOutPrograms.Found]()) { found, member in
+                guard !member.value.bundleIDs.isEmpty else { return }
+                let program = stamp(member.key)
+                if let program, let started = member.value.started, program.started != started {
+                    return
+                }
+                found[member.key] = LeftOutPrograms.Found(
+                    program: program,
+                    bundleIDs: member.value.bundleIDs
+                )
+            }
         )
     }
 
@@ -191,7 +266,7 @@ struct CaptureSurvey: Sendable {
                 )
                 engines[step] = .some(engine)
                 let gecko: Set<Int32> = engine == true ? [app.processID] : []
-                if let reason = reason(app, list: list, isGecko: gecko) { found.insert(reason) }
+                found.formUnion(whyLeftOut(app, list: list, isGecko: gecko))
             }
         }
         let sure = family.learn(
@@ -274,7 +349,11 @@ struct CaptureSurvey: Sendable {
         return (named, unreadable)
     }
 
-    private func reason(_ app: ScreenApp, list: [String], isGecko: Set<Int32>) -> String? {
+    private func whyLeftOut(
+        _ app: ScreenApp,
+        list: [String],
+        isGecko: Set<Int32>
+    ) -> Set<String> {
         let staysOut =
             app.processID == ownProcessID || isGecko.contains(app.processID)
             || GeckoBrowser.isListed(bundleID: app.bundleID)
@@ -283,9 +362,11 @@ struct CaptureSurvey: Sendable {
                 bundleID: app.bundleID,
                 toAnyOf: [ownBundleID.lowercased()]
             )
-        if staysOut { return LeftOutFamily.always }
-        guard CaptureFilterPlan.belongs(bundleID: app.bundleID, toAnyOf: list) else { return nil }
-        return app.bundleID.lowercased()
+        var because: Set<String> = staysOut ? [LeftOutFamily.always] : []
+        if CaptureFilterPlan.belongs(bundleID: app.bundleID, toAnyOf: list) {
+            because.insert(app.bundleID.lowercased())
+        }
+        return because
     }
 
     private func isGecko(_ app: ScreenApp) -> Bool? {

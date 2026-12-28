@@ -42,7 +42,7 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
     case connectApps = "Manage Codex and Claude Desktop"
     case claudeCode = "Connect to Claude Code"
     case copyContext = "Copy Context for Claude"
-    case screenImages = "Screen Images for AI Apps"
+    case screenImages = "Let AI apps see pictures"
     case remoteMCP = "Remote MCP"
     case firstAnswer = "Check your first answer"
     case agentInstructions = "Instructions for your agent"
@@ -130,7 +130,7 @@ enum SettingsItem: String, CaseIterable, Identifiable, Sendable {
         case .connectApps: "openai anthropic mcp connect assistant agent"
         case .claudeCode: "anthropic mcp terminal assistant agent"
         case .copyContext: "clipboard paste prompt"
-        case .screenImages: "picture pictures screenshot screenshots share mcp"
+        case .screenImages: "picture pictures image images screen screenshot screenshots share mcp"
         case .remoteMCP:
             "cloud grok xai web online internet phone iphone server url tailscale funnel connector pairing access public revoke stop"
         case .firstAnswer: "test try help setup guide"

@@ -5,6 +5,27 @@ import Testing
 
 @testable import RecallScreen
 
+@Test func theWayOfCheckingFollowsOnlyWhatDecidesIt() {
+    let folder = FileManager.default.temporaryDirectory
+    func checks(_ change: (inout RecallConfig) -> Void = { _ in }) -> [String] {
+        var config = RecallConfig(dataDirectory: folder)
+        change(&config)
+        return BrowserDetection.checks(config)
+    }
+    let plain = checks()
+    let text = plain.joined(separator: "\n")
+    #expect(BrowserURLReader.browserBundleIDs.allSatisfy(text.contains))
+    #expect(ScreenPrivacy.alwaysPrivateBundleIDs.allSatisfy(text.contains))
+    #expect(GeckoBrowser.bundleIDs.allSatisfy(text.contains))
+    #expect(checks { $0.alwaysBrowserBundleIDs = ["org.example.fork"] } != plain)
+    #expect(checks { $0.neverBrowserBundleIDs = ["org.example.fork"] } != plain)
+    #expect(
+        checks { $0.alwaysBrowserBundleIDs = ["org.example.fork"] }
+            != checks { $0.neverBrowserBundleIDs = ["org.example.fork"] }
+    )
+    #expect(checks { $0.exclusions.hosts.append("clinic.example") } == plain)
+}
+
 private struct FakeBundle {
     let url: URL
 

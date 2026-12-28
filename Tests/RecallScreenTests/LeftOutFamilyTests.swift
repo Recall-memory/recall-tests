@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreVideo
 import Foundation
 import RecallCore
 import Testing
@@ -36,6 +37,10 @@ private final class Machine: @unchecked Sendable {
             for (child, parent) in parents where parent == processID { parents[child] = 1 }
         }
     }
+
+    func hideStart(_ processID: Int32) { lock.withLock { starts[processID] = nil } }
+
+    func isRunning(_ processID: Int32) -> Bool { lock.withLock { parents[processID] != nil } }
 
     var family: LeftOutFamily {
         LeftOutFamily(
@@ -103,6 +108,182 @@ private let shell = app(20, "com.example.Shell")
     machine.quit(17)
     machine.start(17, at: 2)
     #expect(included([notes, app(17, "com.example.Other")], in: survey) == [11, 17])
+}
+
+private func surveyForPictures(
+    _ family: LeftOutFamily,
+    stamp: @escaping AppPresence.Stamp = { _ in nil }
+) -> CaptureSurvey {
+    var survey = survey(family)
+    survey.stamp = stamp
+    survey.isAlive = { _ in true }
+    return survey
+}
+
+private func isKeptFromAIApps(_ process: Int32, after survey: CaptureSurvey) throws -> Bool {
+    let presence = AppPresence(
+        exclusions: survey.exclusions,
+        ownProcessID: survey.ownProcessID,
+        ownBundleID: "com.example.Recall",
+        read: { $0(AppPresence.Reading(apps: [])) },
+        leftOutPrograms: survey.leftOutPrograms,
+        now: { origin }
+    )
+    var buffer: CVPixelBuffer?
+    CVPixelBufferCreate(nil, 16, 16, kCVPixelFormatType_32BGRA, nil, &buffer)
+    var frame = ScreenFrame(
+        pixelBuffer: try #require(buffer),
+        capturedAt: Date(timeIntervalSince1970: 1_000),
+        displayID: 1
+    )
+    frame.apps = VisibleApps(bundleIDs: ["com.example.Notes"], browserWindows: 0)
+    frame.shareApps = frame.apps
+    frame.seenProcessIDs = [process]
+    return presence.judged(frame).refusal == .excludedApp
+}
+
+@Test func aCheckKeepsWhatTheModeLeftOutFromAIApps() throws {
+    let machine = Machine()
+    for process in [notes, vault] { machine.start(process.processID) }
+    machine.start(helper.processID, from: vault.processID)
+    let survey = surveyForPictures(machine.family)
+
+    _ = included([notes, vault, helper], in: survey)
+    #expect(try isKeptFromAIApps(helper.processID, after: survey))
+    machine.quit(vault.processID)
+    _ = included([notes, helper], in: survey)
+    #expect(try isKeptFromAIApps(helper.processID, after: survey))
+    #expect(try !isKeptFromAIApps(notes.processID, after: survey))
+}
+
+@Test func aLeftOutProgramThatEndedIsForgottenAfterAMinuteInTheMode() throws {
+    let machine = Machine()
+    for process in [notes, vault] { machine.start(process.processID) }
+    let clock = Clock()
+    var survey = surveyForPictures(machine.family)
+    survey.isAlive = { machine.isRunning($0) }
+    survey.now = { clock.now }
+    _ = included([notes, vault], in: survey)
+    clock.now = at(600)
+    _ = included([notes, vault], in: survey)
+    #expect(try isKeptFromAIApps(vault.processID, after: survey))
+
+    machine.quit(vault.processID)
+    _ = included([notes], in: survey)
+    clock.now = at(659)
+    _ = included([notes], in: survey)
+    #expect(try isKeptFromAIApps(vault.processID, after: survey))
+    clock.now = at(660)
+    _ = included([notes], in: survey)
+    #expect(try !isKeptFromAIApps(vault.processID, after: survey))
+}
+
+@Test func aQuickLookKeepsWhatTheModeLeftOutFromAIApps() throws {
+    let machine = Machine()
+    for process in [notes, shell] { machine.start(process.processID) }
+    let survey = surveyForPictures(machine.family)
+    _ = included([notes, shell], in: survey)
+
+    machine.start(21, from: shell.processID)
+    #expect(try !isKeptFromAIApps(21, after: survey))
+    survey.rememberStartedPrograms()
+    #expect(try isKeptFromAIApps(21, after: survey))
+    #expect(try !isKeptFromAIApps(notes.processID, after: survey))
+}
+
+@Test(arguments: [true, false])
+func anExcludedBrowserBuiltOnFirefoxKeepsItsName(isExcluded: Bool) throws {
+    let machine = Machine()
+    for process: Int32 in [11, 30] { machine.start(process) }
+    machine.start(31, from: 30)
+    let family = machine.family
+    var survey = surveyForPictures(family)
+    survey.exclusions.bundleIDs = isExcluded ? ["com.example.Lizard"] : []
+    family.follow(survey.exclusions.effectiveBundleIDs)
+    let lizard = app(30, "com.example.Lizard")
+    let child = app(31, "com.example.Child")
+    #expect(included([notes, lizard, child], in: survey) { $0.processID == 30 } == [11])
+    machine.quit(30)
+    #expect(try isKeptFromAIApps(31, after: survey) == isExcluded)
+
+    survey.exclusions.bundleIDs = []
+    family.follow(survey.exclusions.effectiveBundleIDs)
+    #expect(included([notes, child], in: survey) == [11])
+    #expect(try !isKeptFromAIApps(31, after: survey))
+}
+
+@Test(arguments: [true, false])
+func anExcludedBrowserThatEndedBeforeACheckKeepsItsName(isExcluded: Bool) throws {
+    let machine = Machine()
+    for process: Int32 in [11, 31] { machine.start(process) }
+    var survey = surveyForPictures(machine.family)
+    survey.exclusions.bundleIDs = isExcluded ? ["com.example.Lizard"] : []
+    survey.programID = { _ in .none }
+    survey.folderID = { .known($0 == "/lizard" ? "com.example.Lizard" : "com.example.Child") }
+    survey.engineAnswer = { path, _ in path == "/lizard" }
+    let steps = [
+        ProgramTrace.Step(processID: 31, started: 1, path: "/child"),
+        ProgramTrace.Step(processID: 30, started: 1, path: "/lizard"),
+    ]
+    survey.names.follow(ProgramTrace(steps: steps), of: 31)
+
+    #expect(included([notes, app(31, "com.example.Child")], in: survey) == [11])
+    #expect(try isKeptFromAIApps(31, after: survey) == isExcluded)
+}
+
+@Test func aProgramWithAUsedNumberGetsNoReasonFromTheOneBefore() {
+    let machine = Machine()
+    machine.start(17)
+    let family = machine.family
+    _ = family.all(among: [], from: [17: ["com.example.vault"]])
+    machine.quit(17)
+    machine.start(17, at: 2)
+    let step = ProgramTrace.Step(processID: 17, started: 2, path: nil)
+
+    _ = family.learn(
+        [ProgramTrace(steps: [step])],
+        because: { _ in ["com.example.shell"] },
+        following: []
+    )
+    #expect(family.reasons[17]?.started == 2)
+    #expect(family.reasons[17]?.bundleIDs == ["com.example.shell"])
+}
+
+@Test(arguments: [(UInt64(1), nil), (nil, UInt64(1))] as [(UInt64?, UInt64?)])
+func aMissingStartTimeForgetsNoReason(first: UInt64?, second: UInt64?) {
+    let machine = Machine()
+    machine.start(17)
+    if first == nil { machine.hideStart(17) }
+    let family = machine.family
+    _ = family.all(among: [], from: [17: ["com.example.vault"]])
+    machine.start(17)
+    if second == nil { machine.hideStart(17) }
+    let step = ProgramTrace.Step(processID: 17, started: second, path: nil)
+    _ = family.learn(
+        [ProgramTrace(steps: [step])],
+        because: { _ in ["com.example.shell"] },
+        following: []
+    )
+    machine.start(17)
+
+    #expect(family.all(among: [], from: [:]) == [17])
+    #expect(family.reasons[17]?.bundleIDs == ["com.example.shell", "com.example.vault"])
+}
+
+@Test(arguments: [(UInt64(1), true), (2, false)])
+func aProcessNumberUsedAgainIsNotTakenForTheLeftOutProgram(
+    started: UInt64,
+    isKept: Bool
+) throws {
+    let machine = Machine()
+    for process in [notes, vault] { machine.start(process.processID) }
+    machine.start(helper.processID, from: vault.processID)
+    let survey = surveyForPictures(machine.family) {
+        ProgramStamp(processID: $0, seconds: 0, microseconds: started, name: "helper")
+    }
+
+    _ = included([notes, vault, helper], in: survey)
+    #expect(try isKeptFromAIApps(helper.processID, after: survey) == isKept)
 }
 
 @Test func aProgramStartedThroughHiddenProcessesStaysOut() {
@@ -218,7 +399,7 @@ private func survey(_ family: LeftOutFamily, listing apps: Set<String>) -> Captu
     let child = process.processIdentifier
     #expect(processes.running().contains(child))
     #expect(processes.ancestors(child).first == own)
-    #expect(LeftOutFamily().all(among: [], from: [own: "test"]).contains(child))
+    #expect(LeftOutFamily().all(among: [], from: [own: ["test"]]).contains(child))
 }
 
 @Test func aProcessThatEndedCountsAsGoneBeforeItsStarterCollectsIt() throws {
