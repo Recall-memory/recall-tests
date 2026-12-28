@@ -1,6 +1,6 @@
 #!/usr/bin/python3
-"""Opens made-up local pages in Chrome beside a prebuilt Recall and writes down when each page came.
-Only for a throwaway cloud Mac. Usage: run.py ZIP COMMIT WAY SEED, WAY is link, typed or tab."""
+"""Opens made-up local pages in Chrome or Safari beside a prebuilt Recall and writes down when each page came.
+Only for a throwaway cloud Mac. Usage: run.py ZIP COMMIT WAY SEED [safari], WAY is link, typed or tab."""
 import datetime, hashlib, http.server, json, os, pathlib, random, re, shutil, signal, subprocess, sys, threading, time, traceback, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
@@ -14,8 +14,8 @@ BEGAN = time.time()
 WORK = pathlib.Path("/private/tmp/recallcrash")
 OUT = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sealed"
 APP = WORK / "app/build/Recall.app/Contents/MacOS"
-CHROME = "/Applications/Google Chrome.app"
-ID = "com.google.Chrome"
+NAME, ID = ("Safari", "com.apple.Safari") if sys.argv[5:] == ["safari"] else ("Google Chrome", "com.google.Chrome")
+BROWSER = f"/Applications/{NAME}.app"
 SIZE = 6_000_000
 WAITS = (0, 1, 3, 10)
 TIMES = 3 if WAY == "link" else 2
@@ -138,15 +138,18 @@ class Recall:
         return run(APP / "recall", *words, env=self.env, limit=limit)
 
 
-def open_chrome():
-    note("MARK", run("/usr/bin/xattr", "-p", "com.apple.quarantine", CHROME)[0] == 0, "REMOVED", run("/usr/bin/sudo", "-n", "/usr/bin/xattr", "-dr", "com.apple.quarantine", CHROME)[0])
-    note("OPEN", run("/usr/bin/open", "-na", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check", "--window-position=0,30", "--window-size=1020,700", f"--user-data-dir={WORK}/chrome", address("a", n="start"))[0])
+def open_browser():
+    options = []
+    if NAME != "Safari":
+        note("MARK", run("/usr/bin/xattr", "-p", "com.apple.quarantine", BROWSER)[0] == 0, "REMOVED", run("/usr/bin/sudo", "-n", "/usr/bin/xattr", "-dr", "com.apple.quarantine", BROWSER)[0])
+        options = ["--args", "--no-first-run", "--no-default-browser-check", "--window-position=0,30", "--window-size=1020,700", f"--user-data-dir={WORK}/chrome"]
+    note("OPEN", run("/usr/bin/open", *(["-na", NAME, *options] if options else ["-a", NAME]), address("a", n="start"))[0])
     end = time.time() + 90
     while ("drawn", "start") not in seen and time.time() < end:
         time.sleep(0.1)
     if ("drawn", "start") not in seen:
-        raise RuntimeError("Chrome didn't open the first page")
-    note("CHROME", run("/usr/bin/defaults", "read", CHROME + "/Contents/Info", "CFBundleShortVersionString")[1])
+        raise RuntimeError(f"{NAME} didn't open the first page")
+    note("BROWSER", NAME, run("/usr/bin/defaults", "read", BROWSER + "/Contents/Info", "CFBundleShortVersionString")[1])
     time.sleep(3)
 
 
@@ -329,7 +332,7 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     hands = Helper(WORK / "hands", "serve")
     recall = Recall()
-    open_chrome()
+    open_browser()
     state = recall.state()
     note("STATUS", json.dumps({key: state.get(key) for key in ("state", "message", "accessibilityTrusted", "screenRecording")}))
     if state.get("state") != "recording":
@@ -376,5 +379,5 @@ try:
 except Exception as error:
     say("SEAL", type(error).__name__)
 say("SEALED" if sealed else "NOT SEALED")
-subprocess.run(["/usr/bin/killall", "-KILL", "Google Chrome"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+subprocess.run(["/usr/bin/killall", "-KILL", NAME], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 sys.exit(0 if sealed else 1)

@@ -1,0 +1,48 @@
+name: Page times, more
+
+on:
+  push:
+    branches: [test/page-times-3]
+
+concurrency:
+  group: page-times-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  pages:
+    if: github.repository == 'Recall-memory/recall-tests'
+    name: ${{ matrix.mac }}, ${{ matrix.way }}, ${{ matrix.browser }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {mac: xcode-27, way: tab, browser: chrome}
+          - {mac: macos-26, way: typed, browser: safari}
+          - {mac: xcode-27, way: typed, browser: safari}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: zip
+          run-id: "52181950038"
+          github-token: ${{ github.token }}
+      - name: Open the pages
+        timeout-minutes: 37
+        env:
+          RECALL_CLOUD_JOB: "1"
+        run: caffeinate -d -i /usr/bin/python3 -B Tests/PageTimes/run.py zip/Recall-test-only.zip 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d ${{ matrix.way }} 7 ${{ matrix.browser }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: more-1.0.10-${{ matrix.mac }}-${{ matrix.way }}-${{ matrix.browser }}
+          path: ${{ runner.temp }}/sealed
+          retention-days: 3
