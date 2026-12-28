@@ -1,0 +1,61 @@
+name: Sound device changes
+
+on:
+  push:
+    branches: [test/sound-change]
+
+concurrency:
+  group: sound-change-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  change:
+    name: ${{ matrix.part }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [mic, call]
+    env:
+      APP_COMMIT: 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: zip
+          run-id: 52181950038
+          github-token: ${{ github.token }}
+      - name: One round
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          caffeinate -d -i /usr/bin/python3 -B Tests/SoundChange/change.py zip/Recall-test-only.zip ${{ matrix.part }} 1 2>&1 | tee "$RUNNER_TEMP/first.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: sound-change-${{ matrix.part }}-first
+          path: |
+            ${{ runner.temp }}/first.txt
+            ${{ runner.temp }}/sound-change
+          retention-days: 7
+      - name: Four more rounds
+        timeout-minutes: 28
+        run: |
+          set -o pipefail
+          caffeinate -d -i /usr/bin/python3 -B Tests/SoundChange/change.py zip/Recall-test-only.zip ${{ matrix.part }} 4 2>&1 | tee "$RUNNER_TEMP/rest.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: sound-change-${{ matrix.part }}-rest
+          path: |
+            ${{ runner.temp }}/rest.txt
+            ${{ runner.temp }}/sound-change
+          retention-days: 7
