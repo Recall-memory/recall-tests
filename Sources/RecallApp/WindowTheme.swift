@@ -487,15 +487,35 @@ struct ThemeControl: ViewModifier {
 struct ThemeField: View {
     let title: String
     @Binding var text: String
-    @Environment(\.glass) private var glass
+    let isFocused: Bool
+    @State private var isComposing = false
 
     var body: some View {
-        TextField(
-            title,
-            text: $text,
-            prompt: glass.map { Text(title).foregroundStyle(GlassLook.color($0.smallText)) }
-        )
+        TextField(title, text: $text, prompt: Text(verbatim: ""))
+            .background(alignment: .leading) {
+                if text.isEmpty, !isComposing {
+                    Text(title)
+                        .foregroundStyle(.quiet)
+                        .lineLimit(1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .onReceive(Self.edits) { note in
+                guard isFocused, let editor = note.object as? NSTextView, editor.isFieldEditor
+                else { return }
+                let isMarked = editor.hasMarkedText() && !editor.string.isEmpty
+                if isComposing != isMarked { isComposing = isMarked }
+            }
+            .onChange(of: isFocused) { if !isFocused { isComposing = false } }
     }
+
+    private static let edits = NotificationCenter.default
+        .publisher(for: NSText.didChangeNotification)
+        .merge(
+            with: NotificationCenter.default
+                .publisher(for: NSTextView.didChangeSelectionNotification)
+        )
 }
 
 struct ThemeMenu: ViewModifier {

@@ -138,6 +138,8 @@ struct SearchPanelView: View {
         }
     }
 
+    private var hint: String { "Search what you saw or heard" }
+
     private var header: some View {
         HStack(spacing: PanelMetrics.gap) {
             ZStack {
@@ -160,11 +162,12 @@ struct SearchPanelView: View {
                 try? await Task.sleep(for: .milliseconds(250))
                 if !Task.isCancelled { slow = true }
             }
-            ThemeField(title: "Search what you saw or heard", text: $model.request.query)
+            ThemeField(title: hint, text: $model.request.query, isFocused: focused)
                 .font(.system(size: 23))
                 .textFieldStyle(.plain)
                 .focused($focused)
                 .accessibilityLabel("Search Recall")
+                .accessibilityHint(model.request.query.isEmpty ? hint : "")
                 .accessibilityIdentifier("recall.search.query")
                 .disableAutocorrection(true)
             if !model.request.query.isEmpty {

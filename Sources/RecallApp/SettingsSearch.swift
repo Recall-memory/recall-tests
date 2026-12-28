@@ -270,7 +270,7 @@ struct SettingsSearchField: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(glass.quiet)
                 .accessibilityHidden(true)
-            TextField("Search Settings", text: $query)
+            ThemeField(title: "Search Settings", text: $query, isFocused: focused.wrappedValue)
                 .textFieldStyle(.plain)
                 .focused(focused)
                 .accessibilityLabel("Search Settings")

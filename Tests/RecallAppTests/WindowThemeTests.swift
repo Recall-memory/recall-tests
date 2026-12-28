@@ -251,6 +251,36 @@ private func glassColors(in bitmap: NSBitmapImageRep) -> Int {
     return Set(colors).count
 }
 
+private struct EmptySearchField: View {
+    static let hint = "Search what you saw or heard"
+    @State private var text = ""
+
+    var body: some View { ThemeField(title: Self.hint, text: $text, isFocused: true) }
+}
+
+private let hintSize = NSSize(width: 420, height: 60)
+
+@MainActor
+private func textField(in view: NSView) -> NSTextField? {
+    if let field = view as? NSTextField, field.isEditable { return field }
+    return view.subviews.lazy.compactMap { textField(in: $0) }.first
+}
+
+@MainActor
+private func strongestContrast(in host: NSView, from start: Int) throws -> Double {
+    let bitmap = try sharpBitmap(of: host)
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    let ground = light(bitmap, x: bitmap.pixelsWide - 10, y: 10)
+    var strongest = 1.0
+    for y in 20..<(bitmap.pixelsHigh - 20) {
+        for x in max(20, start)..<(bitmap.pixelsWide - 20) {
+            let point = light(bitmap, x: x, y: y)
+            strongest = max(strongest, (max(point, ground) + 0.05) / (min(point, ground) + 0.05))
+        }
+    }
+    return strongest
+}
+
 struct WindowThemeTests {
     @Test(arguments: WindowTheme.allCases.filter { $0.look != nil })
     func everyPointOfAThemeKeepsItsTextReadable(theme: WindowTheme) throws {
@@ -539,6 +569,76 @@ struct WindowThemeTests {
                     "\(theme.name) \(names[cell % names.count]) \(state): \(contrast)"
                 )
             }
+        }
+    }
+
+    @MainActor
+    @Test(arguments: WindowTheme.allCases)
+    func theSearchHintIsAsReadableAsSmallText(theme: WindowTheme) async throws {
+        let glass = theme.look.map { GlassLook.encoded(min($0.limit, 1)) } ?? 1
+        let ground = Color(.sRGB, red: glass, green: glass, blue: glass)
+        func contrast(_ view: some View) async throws -> Double {
+            let shown = view.font(.system(size: 23)).textFieldStyle(.plain)
+                .padding(10).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .modifier(ThemeWords())
+                .environment(\.glass, theme.look)
+                .background(ground)
+            return try await inMemory(shown, .aqua, hintSize) { _, host in
+                try strongestContrast(in: host, from: 0)
+            }
+        }
+        let hint = try await contrast(EmptySearchField())
+        let small = try await contrast(
+            Text(EmptySearchField.hint).foregroundStyle(.quiet)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        )
+        #expect(hint >= small - 0.2, "\(theme.name): \(hint) instead of \(small)")
+        if theme.look != nil { #expect(hint >= 4.5, "\(theme.name): \(hint)") }
+    }
+
+    @MainActor
+    @Test func theSearchHintLeavesWhileAnInputMethodComposes() async throws {
+        let view = EmptySearchField().font(.system(size: 23)).textFieldStyle(.plain)
+            .padding(10).background(.white)
+        try await inMemory(view, .aqua, hintSize) { window, host in
+            @MainActor func shows(_ wanted: Bool) async throws -> Bool {
+                for _ in 0..<500 {
+                    host.layoutSubtreeIfNeeded()
+                    if try (strongestContrast(in: host, from: 150) > 1.5) == wanted { return true }
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                return false
+            }
+            let field = try #require(textField(in: host))
+            #expect((field.placeholderString ?? "").isEmpty)
+            #expect((field.placeholderAttributedString?.length ?? 0) == 0)
+            #expect(try await shows(true))
+            #expect(window.makeFirstResponder(field))
+            #expect(try await shows(true))
+            let editor = try #require(field.currentEditor() as? NSTextView)
+            editor.setMarkedText(
+                "\u{304B}",
+                selectedRange: NSRange(location: 1, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
+            #expect(editor.hasMarkedText())
+            #expect(try await shows(false))
+            editor.setMarkedText(
+                "",
+                selectedRange: NSRange(location: 0, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
+            #expect(try await shows(true))
+            editor.setMarkedText(
+                "\u{304B}",
+                selectedRange: NSRange(location: 1, length: 0),
+                replacementRange: NSRange(location: NSNotFound, length: 0)
+            )
+            #expect(try await shows(false))
+            editor.insertText("", replacementRange: editor.markedRange())
+            #expect(try await shows(true))
+            editor.insertText("a", replacementRange: NSRange(location: NSNotFound, length: 0))
+            #expect(try await shows(false))
         }
     }
 
