@@ -16,6 +16,9 @@ struct PermissionGuideDesktop: Equatable {
         "com.apple.appkit.xpc.openAndSavePanelService",
     ]
 
+    static let startQuestionOwner = "UserNotificationCenter"
+    static let nobody: pid_t = -1
+
     static let ownLayers: Set<Int> = [
         Int(CGWindowLevelForKey(.normalWindow)), Int(CGWindowLevelForKey(.floatingWindow)),
     ]
@@ -66,20 +69,32 @@ struct PermissionGuideDesktop: Equatable {
         names = [:]
     }
 
+    static func windowsOnScreen() -> [[CFString: Any]] {
+        CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[CFString: Any]] ?? []
+    }
+
     @MainActor
-    static func current() -> Self {
+    static func hasStartQuestion(in windows: [[CFString: Any]] = windowsOnScreen()) -> Bool {
+        windows.contains { info in
+            guard let process = info[kCGWindowOwnerPID] as? pid_t else { return false }
+            let shown = info[kCGWindowOwnerName] as? String
+            return name(of: process, shown: shown) == startQuestionOwner
+        }
+    }
+
+    @MainActor
+    static func current(own: pid_t = getpid()) -> Self {
         let settings = NSRunningApplication.runningApplications(
             withBundleIdentifier: settingsBundle
         ).first { !$0.isTerminated }
         guard let settings else {
-            return read(windows: [], settingsProcess: nil, frontmost: nil, own: getpid())
+            return read(windows: [], settingsProcess: nil, frontmost: nil, own: own)
         }
         let top = NSScreen.screens.first?.frame.maxY ?? 0
-        let list =
-            CGWindowListCopyWindowInfo(
-                [.optionOnScreenOnly, .excludeDesktopElements],
-                kCGNullWindowID
-            ) as? [[CFString: Any]] ?? []
+        let list = windowsOnScreen()
         let panels = Set(NSApp.windows.filter { $0 is PermissionGuidePanel }.map(\.windowNumber))
         let windows = list.compactMap { info -> Window? in
             guard !panels.contains(info[kCGWindowNumber] as? Int ?? 0),
@@ -103,7 +118,7 @@ struct PermissionGuideDesktop: Equatable {
             windows: windows,
             settingsProcess: settings.processIdentifier,
             frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-            own: getpid()
+            own: own
         )
     }
 }

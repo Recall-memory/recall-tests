@@ -693,3 +693,453 @@ func finishingSetupReplacesTheReopenedWindowThatCannotStart(moved: Bool) throws 
     #expect(owner.window == nil)
     #expect(try !control.read().paused)
 }
+
+@MainActor
+@Test func setupComesBackOnceForEachPermissionAskedForThere() async {
+    var current = report(.denied, .denied, .notAsked)
+    var returned = 0
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { current },
+        ask: { _ in current = report(.granted, .denied, .granted) },
+        openSettings: { _ in Issue.record("Nothing was refused") },
+        guide: { _ in },
+        endGuide: {}
+    )
+    model.surelyReadsEveryApp = { true }
+    model.answered = { returned += 1 }
+
+    current = report(.granted, .denied, .notAsked)
+    model.refresh()
+    #expect(returned == 0)
+    current = report(.denied, .denied, .notAsked)
+    model.refresh()
+
+    await model.allow(.accessibility)
+    model.refresh()
+    #expect(returned == 0)
+    current = report(.granted, .denied, .notAsked)
+    model.refresh()
+    #expect(returned == 1)
+    current = report(.denied, .denied, .notAsked)
+    model.refresh()
+    current = report(.granted, .denied, .notAsked)
+    model.refresh()
+    #expect(returned == 1)
+
+    await model.allow(.microphone)
+    #expect(returned == 2)
+    model.refresh()
+    #expect(returned == 2)
+}
+
+@MainActor
+@Test func setupStaysBackWhileOnlySomeAppsAreAllowed() async {
+    func access(_ state: PermissionState, someApps: Bool) -> PermissionReport {
+        PermissionReport(
+            accessibility: state,
+            screenRecording: .denied,
+            microphone: .notAsked,
+            readsOnlyChosenApps: someApps
+        )
+    }
+    var current = access(.denied, someApps: false)
+    var returned = 0
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { current },
+        ask: { _ in },
+        openSettings: { _ in },
+        guide: { _ in },
+        endGuide: {}
+    )
+    var isSure = true
+    model.surelyReadsEveryApp = { isSure }
+    model.answered = { returned += 1 }
+
+    await model.allow(.accessibility)
+    current = access(.granted, someApps: true)
+    model.refresh()
+    #expect(returned == 0)
+    current = access(.denied, someApps: false)
+    model.refresh()
+    current = access(.granted, someApps: false)
+    isSure = false
+    model.refresh()
+    #expect(returned == 0)
+    isSure = true
+    model.refresh()
+    #expect(returned == 1)
+
+    current = access(.granted, someApps: true)
+    model.refresh()
+    await model.allow(.accessibility)
+    model.refresh()
+    #expect(returned == 1)
+    current = access(.granted, someApps: false)
+    model.refresh()
+    #expect(returned == 2)
+}
+
+@MainActor
+@Test func aNoToTheMicrophoneBringsSetupBackButOpeningSettingsDoesNot() async {
+    var current = report(.granted, .denied, .notAsked)
+    var returned = 0
+    var opened = 0
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { current },
+        ask: { _ in current = report(.granted, .denied, .denied) },
+        openSettings: { _ in opened += 1 },
+        endGuide: {}
+    )
+    model.answered = { returned += 1 }
+
+    await model.allow(.microphone)
+    #expect(returned == 1 && opened == 0)
+
+    await model.allow(.microphone)
+    #expect(returned == 1 && opened == 1)
+    current = report(.granted, .denied, .granted)
+    model.refresh()
+    #expect(returned == 2)
+}
+
+@MainActor
+@Test func setupStaysBackWhenSomeoneWentToAnotherApp() {
+    for front in [
+        nil, "test.recall", "com.apple.finder", "com.apple.systempreferences",
+        "com.apple.UserNotificationCenter",
+    ] {
+        #expect(OnboardingWindow.mayComeBack(over: front, own: "test.recall"))
+    }
+    for front in ["com.apple.Safari", "com.apple.TextEdit"] {
+        #expect(!OnboardingWindow.mayComeBack(over: front, own: "test.recall"))
+    }
+}
+
+@MainActor
+private struct ReturnRig {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-setup-returns-\(UUID().uuidString)")
+    let owner: OnboardingWindow
+    let window: NSWindow
+    let model: OnboardingModel
+
+    init() {
+        owner = OnboardingWindow(dataDirectory: directory)
+        model = owner.makeModel(
+            returning: false,
+            moved: false,
+            loginItem: LoginItem(service: FakeLoginItemService()),
+            check: { report(.denied, .denied, .notAsked) }
+        )
+        window = owner.makeWindow(model: model)
+        owner.isOpen = { _ in true }
+        owner.keyWindow = { nil }
+        owner.hasQuestion = { false }
+        owner.hasStartQuestion = { false }
+        owner.frontApp = { "com.apple.finder" }
+        owner.pause = { _ in }
+    }
+
+    func returns(_ change: (OnboardingWindow) -> Void = { _ in }) async -> Int {
+        var count = 0
+        owner.putOnTop = { [window] in
+            #expect($0 === window)
+            count += 1
+        }
+        change(owner)
+        await owner.comeBack().value
+        return count
+    }
+
+    func clean() { try? FileManager.default.removeItem(at: directory) }
+}
+
+@MainActor
+@Test func setupGoesOnTopAgainAndStaysThereWhenFinderComesLate() async {
+    let rig = ReturnRig()
+    defer { rig.clean() }
+    #expect(await rig.returns() == 3)
+    #expect(await rig.returns { $0.frontApp = { "com.apple.Safari" } } == 0)
+    var fronts = ["test.passing", "com.apple.finder", "com.apple.finder"]
+    #expect(await rig.returns { $0.frontApp = { fronts.removeFirst() } } == 2)
+    #expect(await rig.returns { $0.isOpen = { _ in false } } == 0)
+}
+
+@MainActor
+@Test func setupNeverCoversSettingsSomeoneJustOpenedOrAnotherRecallWindow() async {
+    let rig = ReturnRig()
+    defer { rig.clean() }
+    var fronts = ["com.apple.finder", "com.apple.systempreferences", "com.apple.finder"]
+    #expect(await rig.returns { $0.frontApp = { fronts.removeFirst() } } == 1)
+    let settings = NSWindow()
+    settings.isReleasedWhenClosed = false
+    #expect(
+        await rig.returns {
+            $0.frontApp = { nil }
+            $0.keyWindow = { settings }
+        } == 0
+    )
+    let guide = PermissionGuidePanel()
+    #expect(await rig.returns { $0.keyWindow = { guide } } == 3)
+}
+
+@MainActor
+@Test func setupWaitsForAnOpenQuestionAndStopsWhenAllowIsPressedAgain() async {
+    let rig = ReturnRig()
+    defer { rig.clean() }
+    var questions = 2
+    var askedWhileOpen = 0
+    let count = await rig.returns {
+        $0.hasQuestion = {
+            questions -= 1
+            return questions >= 0
+        }
+        $0.pause = { _ in if questions >= 0 { askedWhileOpen += 1 } }
+    }
+    #expect(count == 3 && askedWhileOpen == 2)
+
+    let stopped = await rig.returns { owner in
+        owner.hasQuestion = { false }
+        owner.pause = { _ in rig.model.leaves() }
+    }
+    #expect(stopped == 1)
+}
+
+@MainActor
+@Test(arguments: [true, false])
+func setupStaysBehindAQuestionThatOpensWhileItReturns(settingsAreOpen: Bool) async {
+    let rig = ReturnRig()
+    defer { rig.clean() }
+    var asked = [false, false, true]
+    let ask: @MainActor () -> Bool = { asked.count > 1 ? asked.removeFirst() : asked[0] }
+    let count = await rig.returns {
+        if settingsAreOpen { $0.hasQuestion = ask } else { $0.hasStartQuestion = ask }
+    }
+    #expect(count == 1)
+
+    asked = [true, true, false]
+    #expect(await rig.returns() == 3)
+}
+
+@MainActor
+@Test func aPermissionThatArrivesReachesTheWindow() async throws {
+    let rig = ReturnRig()
+    defer { rig.clean() }
+    var count = 0
+    rig.owner.putOnTop = { _ in count += 1 }
+    rig.model.answered()
+    let returning = try #require(rig.owner.returning)
+    await returning.value
+    #expect(count == 3)
+}
+
+@MainActor
+@Test func aQuestionThatStaysOpenKeepsSetupBack() async {
+    let rig = ReturnRig()
+    defer { rig.clean() }
+    #expect(await rig.returns { $0.hasQuestion = { true } } == 0)
+}
+
+@Test func setupIsNotAQuestionFromMacOS() {
+    func questions(own: pid_t) -> Int {
+        PermissionGuideDesktop.read(
+            windows: [
+                .init(
+                    owner: "Recall",
+                    process: 7,
+                    layer: 0,
+                    frame: CGRect(x: 0, y: 0, width: 560, height: 600)
+                ),
+                .init(
+                    owner: "System Settings",
+                    process: 9,
+                    layer: 0,
+                    frame: CGRect(x: 0, y: 0, width: 700, height: 700)
+                ),
+            ],
+            settingsProcess: 9,
+            frontmost: 7,
+            own: own
+        ).questions.count
+    }
+    #expect(questions(own: 7) == 1)
+    #expect(questions(own: PermissionGuideDesktop.nobody) == 0)
+}
+
+@MainActor
+@Test func screenRecordingLeavesTheReopenQuestionInFront() async {
+    var current = report(.granted, .denied, .granted)
+    let model = OnboardingModel(
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { current },
+        guide: { _ in },
+        endGuide: {}
+    )
+    model.answered = { Issue.record("macOS may be asking to quit and reopen") }
+    await model.allow(.screenRecording)
+    current = report(.granted, .granted, .granted)
+    model.refresh()
+    #expect(model.missing.isEmpty)
+}
+
+@MainActor
+private func lastPageReturns(
+    questions: [Bool],
+    whileWaiting: @escaping (OnboardingWindow, OnboardingModel) -> Void = { _, _ in },
+    change: (OnboardingWindow) -> Void = { _ in }
+) async throws -> (tops: Int, waits: Int) {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("recall-last-page-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try RecordingControl(dataDirectory: directory).write(RecordingState(paused: true))
+    let owner = OnboardingWindow(dataDirectory: directory)
+    let model = owner.makeModel(
+        returning: false,
+        moved: false,
+        loginItem: LoginItem(service: FakeLoginItemService()),
+        check: { report(.granted, .granted, .granted) }
+    )
+    let window = owner.makeWindow(model: model)
+    var left = questions
+    var tops = 0
+    var waits = 0
+    owner.isOpen = { _ in true }
+    owner.keyWindow = { nil }
+    owner.frontApp = { "com.apple.finder" }
+    owner.hasStartQuestion = { left.count > 1 ? left.removeFirst() : left[0] }
+    owner.putOnTop = {
+        #expect($0 === window)
+        tops += 1
+    }
+    owner.pause = { [weak owner] in
+        guard $0 == .milliseconds(250) else { return }
+        waits += 1
+        if let owner { whileWaiting(owner, model) }
+    }
+    change(owner)
+    let setup = try #require(window.contentViewController as? NSHostingController<OnboardingView>)
+    setup.rootView.onFinish()
+    #expect(window.contentViewController is NSHostingController<OnboardingDoneView>)
+    await owner.returning?.value
+    withExtendedLifetime(owner) {}
+    return (tops, waits)
+}
+
+@MainActor
+@Test func theLastPageComesBackOnceTheStartQuestionIsAnswered() async throws {
+    let answered = try await lastPageReturns(questions: [false, false, true, true, true, false])
+    #expect(answered.tops == 3 && answered.waits == 122)
+    let twice = try await lastPageReturns(
+        questions: [true, false, false, false, false, false, true, true, false]
+    )
+    #expect(twice.tops == 6 && twice.waits == 121)
+}
+
+@MainActor
+@Test func theLastPageStaysBehindAQuestionThatOpensWhileItReturns() async throws {
+    let result = try await lastPageReturns(
+        questions: [true, false, false, true, true, true, false]
+    )
+    #expect(result.tops == 4 && result.waits == 121)
+    let open = try await lastPageReturns(questions: [true, false, false, true])
+    #expect(open.tops == 1)
+}
+
+@MainActor
+@Test func aLateMicrophoneAnswerLeavesTheLastPageItsReturn() async throws {
+    let result = try await lastPageReturns(
+        questions: [true, true, false],
+        whileWaiting: { _, model in
+            model.answered()
+            model.leaves()
+        }
+    )
+    #expect(result.tops == 3)
+}
+
+@MainActor
+@Test func setupOpenedAgainEndsTheWaitOfTheLastPage() async throws {
+    let result = try await lastPageReturns(
+        questions: [true, true, false],
+        whileWaiting: { owner, _ in
+            owner.closeLastPage()
+            _ = owner.makeWindow(
+                model: owner.makeModel(
+                    returning: false,
+                    moved: false,
+                    loginItem: LoginItem(service: FakeLoginItemService()),
+                    check: { report(.denied, .denied, .notAsked) }
+                )
+            )
+        }
+    )
+    #expect(result.tops == 0 && result.waits == 1)
+}
+
+@MainActor
+@Test(arguments: [(false, 120), (true, 2400)])
+func theLastPageStaysWhereItIsWithoutAnAnswer(isAsking: Bool, limit: Int) async throws {
+    let result = try await lastPageReturns(questions: [isAsking])
+    #expect(result.tops == 0 && result.waits == limit)
+}
+
+@MainActor
+@Test func theLastPageNeverCoversSettingsOrAnotherApp() async throws {
+    let settings = "com.apple.systempreferences"
+    let finder = "com.apple.finder"
+    let question = "com.apple.UserNotificationCenter"
+    for (fronts, expected) in [
+        ([settings, settings, settings], 0),
+        ([question, settings, finder], 1),
+        ([question, finder, settings], 2),
+        (["com.apple.Safari", "com.apple.Safari", "com.apple.Safari"], 0),
+    ] {
+        var left = fronts
+        let result = try await lastPageReturns(
+            questions: [true, false],
+            change: { $0.frontApp = { left.removeFirst() } }
+        )
+        #expect(result.tops == expected, "\(fronts)")
+    }
+    let search = NSWindow()
+    search.isReleasedWhenClosed = false
+    let behind = try await lastPageReturns(
+        questions: [true, false],
+        change: { $0.keyWindow = { search } }
+    )
+    #expect(behind.tops == 0)
+}
+
+@MainActor
+@Test func aClosedLastPageStaysClosed() async throws {
+    let closed = try await lastPageReturns(
+        questions: [true, true, false],
+        whileWaiting: { owner, _ in owner.closeLastPage() }
+    )
+    #expect(closed.tops == 0 && closed.waits == 1)
+    let early = try await lastPageReturns(
+        questions: [false],
+        whileWaiting: { owner, _ in owner.closeLastPage() }
+    )
+    #expect(early.tops == 0 && early.waits == 1)
+}
+
+@MainActor
+@Test func onlyMacOSsOwnQuestionCountsAsTheStartQuestion() {
+    PermissionGuideDesktop.forgetNames()
+    defer { PermissionGuideDesktop.forgetNames() }
+    func asks(_ owners: String...) -> Bool {
+        PermissionGuideDesktop.hasStartQuestion(
+            in: owners.enumerated().map { index, owner in
+                [kCGWindowOwnerPID: pid_t(-10 - index), kCGWindowOwnerName: owner]
+            }
+        )
+    }
+    #expect(asks("Recall", "UserNotificationCenter", "Finder"))
+    PermissionGuideDesktop.forgetNames()
+    #expect(!asks("Recall", "Notification Center", "Finder"))
+    #expect(!asks())
+}

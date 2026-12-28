@@ -73,3 +73,15 @@ private func readsOnlyChosen(
     let saved = try JSONSerialization.jsonObject(with: JSONEncoder().encode(some))
     #expect((saved as? [String: String])?.count == 3)
 }
+
+@Test func onlyAClearYesCountsAsAccessToEveryApp() {
+    let names = { (name: String) -> CFString? in name as CFString }
+    #expect(EveryAppAccess.surelyReadsEveryApp(symbol: { _ in nil }, ask: { _ in false }))
+    #expect(!EveryAppAccess.surelyReadsEveryApp(symbol: names, ask: { _ in false }))
+    #expect(
+        EveryAppAccess.surelyReadsEveryApp(symbol: names) { options in
+            let asked = (options as NSDictionary)[EveryAppAccess.keyName] as? String
+            return asked == EveryAppAccess.everyAppName
+        }
+    )
+}

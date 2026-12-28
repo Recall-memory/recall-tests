@@ -16,6 +16,18 @@ public enum EveryAppAccess {
         )
     }
 
+    public static func surelyReadsEveryApp() -> Bool {
+        surelyReadsEveryApp(symbol: symbol, ask: { AXIsProcessTrustedWithOptions($0) })
+    }
+
+    static func surelyReadsEveryApp(
+        symbol: (String) -> CFString?,
+        ask: (CFDictionary) -> Bool
+    ) -> Bool {
+        guard let key = symbol(keyName), let everyApp = symbol(everyAppName) else { return true }
+        return ask([key: everyApp] as CFDictionary)
+    }
+
     private static func isDockRefused() -> Bool {
         let docks = NSRunningApplication.runningApplications(withBundleIdentifier: unlikelyChoice)
         guard let dock = docks.first else { return false }
