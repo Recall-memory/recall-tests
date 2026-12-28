@@ -36,6 +36,7 @@ struct AskQuestion: Equatable, Sendable {
         var weekday: Int?
         var day: Day?
         var clock: Clock?
+        var isVague = false
 
         func mentioned(in tokens: [String], text: String) -> Bool {
             if let weekday, tokens.contains(AskQuestion.weekdays[weekday]) { return true }
@@ -646,7 +647,22 @@ struct AskQuestion: Equatable, Sendable {
         "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
     ]
 
-    private static let justNow: TimeInterval = 300
+    private static let lengthOfJustNow: TimeInterval = 300
+
+    private static let justDone: Set<String> = [
+        "say", "said", "see", "saw", "seen", "hear", "heard", "mention", "mentioned", "talk",
+        "talked", "discuss", "discussed", "speak", "spoke", "open", "opened", "do", "did", "done",
+        "happen", "happened", "ask", "asked", "type", "typed", "look", "looked", "decide",
+        "decided",
+    ]
+
+    private static func justNow(_ keys: [String], _ parted: [Bool]) -> [Int]? {
+        for index in keys.indices.dropLast() where keys[index] == "just" && !parted[index + 1] {
+            if keys[index + 1] == "now" { return [index, index + 1] }
+            if index > 0, !parted[index], justDone.contains(keys[index + 1]) { return [index] }
+        }
+        return nil
+    }
 
     private static let shortUnits: [String: TimeInterval] = [
         "minute": 60, "minutes": 60, "min": 60, "mins": 60, "hour": 3_600, "hours": 3_600,
@@ -831,10 +847,6 @@ struct AskQuestion: Equatable, Sendable {
                 window = (recent.said, now.addingTimeInterval(-recent.length), now)
                 break
             }
-            if key == "just", next == "now", !parted[index + 1] {
-                window = ([index, index + 1], now.addingTimeInterval(-justNow), now)
-                break
-            }
             switch (key, next) {
             case ("today", _):
                 window = ([index], today, day(1))
@@ -959,6 +971,11 @@ struct AskQuestion: Equatable, Sendable {
         for index in keys.indices where clockAt == nil && !(window?.said.contains(index) ?? false) {
             clockAt = clock(keys, raws, at: index)
         }
+        var isVague = false
+        if window == nil, clockAt == nil, let said = justNow(keys, parted) {
+            window = (said, now.addingTimeInterval(-lengthOfJustNow), now)
+            isVague = true
+        }
         var part = dayPart ? window : nil
         if dayLevel, let named = window, let last = named.said.max(),
             keys.indices.contains(last + 1)
@@ -1076,7 +1093,8 @@ struct AskQuestion: Equatable, Sendable {
                 until: until,
                 weekday: weekdayAsked,
                 day: dayAsked,
-                clock: clockAsked
+                clock: clockAsked,
+                isVague: isVague
             ),
             used: Set(window.said + extra)
         )
