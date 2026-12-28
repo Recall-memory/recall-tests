@@ -5,7 +5,11 @@ import ApplicationServices
 setbuf(stdout, nil)
 let bundle = Bundle.main.bundleIdentifier ?? ""
 let args = CommandLine.arguments
-guard ProcessInfo.processInfo.environment["RECALL_CLOUD_JOB"] == "1" || bundle.hasPrefix("test.example.") else {
+var virtual: Int32 = 0
+var size = MemoryLayout<Int32>.size
+guard sysctlbyname("kern.hv_vmm_present", &virtual, &size, nil, 0) == 0, virtual == 1,
+    ProcessInfo.processInfo.environment["RECALL_CLOUD_JOB"] == "1" || bundle.hasPrefix("test.example.")
+else {
     print("Only for cloud Macs. Nothing was opened.")
     exit(3)
 }

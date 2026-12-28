@@ -2,7 +2,7 @@
 
 Runs the real Recall app on a throwaway cloud Mac with made-up data and looks for seconds without a saved picture and for words that were on screen but can't be found.
 
-`start.sh COMMIT WORK_FOLDER PLAN`, inside a checkout of Recall, with `RECALL_CLOUD_JOB=1`. Without that it does nothing.
+`start.sh COMMIT WORK_FOLDER PLAN`, inside a checkout of Recall, with `RECALL_CLOUD_JOB=1`, on a virtual Mac. Anywhere else it stops at once, because it moves the pointer and force-quits Safari, Terminal and TextEdit.
 
 1. Builds `Recall.app` from the checkout, with its own test ID, data folder, Keychain service and port.
 2. Opens a small clock window that changes every second, then TextEdit, Terminal and Safari with a page from a server on the same Mac.

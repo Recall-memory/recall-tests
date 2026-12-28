@@ -2,7 +2,7 @@
 {
 set -u -o pipefail
 [ $# -ge 3 ] || { echo "Usage, inside a checkout of Recall: start.sh FULL_COMMIT EMPTY_WORK_FOLDER PLAN"; exit 2; }
-[ "${RECALL_CLOUD_JOB:-}" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
+[ "${RECALL_CLOUD_JOB:-}" = 1 ] && [ "$(/usr/sbin/sysctl -n kern.hv_vmm_present 2>/dev/null)" = 1 ] || { echo "Only for cloud Macs. Set RECALL_CLOUD_JOB=1 there."; exit 3; }
 commit=$1 work=$2 plan=$3 src=$PWD
 export RECALL_CLOUD_JOB=1 GAP_END=${GAP_END:-$(($(date +%s) + 1440))}
 here=$(cd "$(dirname "$0")" && pwd)
@@ -15,12 +15,22 @@ echo "APP $commit PLAN $plan"
 began=$(date +%s)
 xcrun swiftc -O -swift-version 5 "$here/hands.swift" -o "$work/hands" > "$work/hands.log" 2>&1 || { grep error: "$work/hands.log" | head -5; finish 25; }
 xcrun clang -fobjc-arc -framework Cocoa -o "$work/display" "$here/display.m" > "$work/display-build.log" 2>&1 || echo "NO SECOND MONITOR"
-RECALL_SIGN_IDENTITY=- scripts/build-app.sh > "$work/build.log" 2>&1 || { grep error "$work/build.log" | head; tail -5 "$work/build.log"; finish 23; }
 app="$src/build/Recall.app"
-/usr/bin/plutil -replace CFBundleIdentifier -string test.example.recall-gaps "$app/Contents/Info.plist"
-/usr/bin/codesign --force --sign - --identifier test.example.recall-gaps --preserve-metadata=entitlements,flags,runtime "$app" 2>&1 | tail -1
+if [ -n "${GAP_APP:-}" ]; then
+    mkdir -p "$src/build" && tar -xf "$GAP_APP" -C "$src/build" || finish 26
+    echo "APP BUILT EARLIER $(shasum -a 256 "$app/Contents/MacOS/RecallApp" | cut -c1-16)"
+else
+    RECALL_SIGN_IDENTITY=- scripts/build-app.sh > "$work/build.log" 2>&1 || { grep error "$work/build.log" | head; tail -5 "$work/build.log"; finish 23; }
+    /usr/bin/plutil -replace CFBundleIdentifier -string test.example.recall-gaps "$app/Contents/Info.plist"
+    /usr/bin/codesign --force --sign - --identifier test.example.recall-gaps --preserve-metadata=entitlements,flags,runtime "$app" 2>&1 | tail -1
+    echo "APP BUILT HERE $(shasum -a 256 "$app/Contents/MacOS/RecallApp" | cut -c1-16)"
+fi
 /usr/bin/codesign --verify --deep --strict "$app" || finish 24
 echo "BUILD SECONDS $(($(date +%s) - began))"
+if [ "$plan" = build ]; then
+    tar -cf "$work/app.tar" -C "$src/build" Recall.app && ls -l "$work/app.tar"
+    finish $?
+fi
 for name in Clock Filler; do
     bundle="$work/$name.app/Contents"
     mkdir -p "$bundle/MacOS"
