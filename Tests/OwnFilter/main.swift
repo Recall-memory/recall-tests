@@ -717,8 +717,8 @@ func run(program: String) async -> Bool {
     }
     do {
         let screens = try await content().displays.count
-        var rounds = [(0, 0, 8), (40, 0, 24)]
-        if screens > 1 { rounds.append((40, 1, 16)) }
+        var rounds = [(0, 0, 8), (40, 0, 42), (40, 0, 42)]
+        if screens > 1 { rounds.append((40, 1, 60)) }
         var done = 0
         for (fillers, chosen, trials) in rounds {
             done += try await measure(

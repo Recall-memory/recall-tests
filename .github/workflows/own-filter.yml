@@ -18,7 +18,7 @@ jobs:
       matrix:
         mac: [xcode-27, macos-26, macos-15]
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 28
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
