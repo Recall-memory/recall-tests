@@ -78,8 +78,10 @@ final class Soak {
         say("voice seconds \(voice.count / 16_000)")
         text = TextFeed(day: day, firstSerial: Int(Date().timeIntervalSince1970 / 150) % 1_000_000, ledger: ledger)
         screen = ScreenFeed(day: day, ledger: ledger)
-        mic = SoundFeed(day: day, stream: "mic", voice: voice, offset: 0, ledger: ledger)
-        system = SoundFeed(day: day, stream: "system", voice: voice, offset: voice.count / 2, ledger: ledger)
+        let offset = (Int(ProcessInfo.processInfo.environment["SOAK_OFFSET"] ?? "") ?? 0) * 171_717
+        say("offset \(offset)")
+        mic = SoundFeed(day: day, stream: "mic", voice: voice, offset: offset, ledger: ledger)
+        system = SoundFeed(day: day, stream: "system", voice: voice, offset: voice.count / 2 + offset, ledger: ledger)
 
         let scripted = profile == "scripted" || profile == "nospeech"
         transcription = scripted

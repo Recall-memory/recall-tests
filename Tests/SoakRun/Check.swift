@@ -22,6 +22,7 @@ struct Losses {
     var allowed: [String: (count: Int, longest: Double)] = [:]
     var lost: [String: Int] = [:]
     var examples: [String] = []
+    var times: [Double] = []
     var red: Int { lost.values.reduce(0, +) }
 
     init(_ kind: String, _ entries: [Entry], _ edges: [Entry], still: (Double, Double) -> Double, kept: (Entry) -> Bool) {
@@ -74,6 +75,7 @@ struct Losses {
                 place = "in the middle"
             }
             lost[place, default: 0] += 1
+            times.append(entry.at)
             if examples.count < 12 { examples.append("\(entry.name) \(entry.at) step \(entry.step), \(place)") }
         }
     }
@@ -361,6 +363,16 @@ struct Check {
             }
             if judges {
                 losses.show()
+                for time in losses.times.prefix(80) {
+                    let before = kept.filter { $0.from <= time }.max { $0.to < $1.to }
+                    let next = kept.filter { $0.from > time }.min { $0.from < $1.from }
+                    let edge = edges.first { $0.at > time }
+                    var line = "MISSING \(stream) \(time)"
+                    if let before { line += " clip before \(f(before.to - before.from, 2)) s long, ends \(f(time - before.to, 2)) s before it" }
+                    if let next { line += ", next clip \(f(next.from - time, 2)) s after it" }
+                    if let edge { line += ", \(edge.name) \(f(edge.at - time, 1)) s after it" }
+                    say(line)
+                }
                 red("sound", losses.red)
             }
         }

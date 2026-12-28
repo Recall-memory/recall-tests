@@ -271,6 +271,8 @@ def run():
         for line in lines(step):
             if re.search(r"\b(MISSED|STUCK|FAILED|Fatal error|STILL STOPPING|K cleanup .* ERROR)\b", line):
                 wrong("log", line[:300])
+    stalls = [line for step in (1, 2) for line in lines(step) if line.startswith("STALL")]
+    say("STALLS", len(stalls), stalls[:20])
     if planting and not red:
         plants()
 

@@ -243,6 +243,8 @@ final class SoundFeed: AudioInput, @unchecked Sendable {
     }
 
     private func tick() {
+        let behind = lock.withLock { send == nil ? 0 : Date().timeIntervalSince(sentUntil) }
+        if behind > 1.5 { say("STALL \(stream) \(f(behind, 2)) s") }
         while true {
             let piece = lock.withLock { () -> (AudioSamples, @Sendable (AudioSamples) -> Void)? in
                 guard let send, sentUntil.addingTimeInterval(0.5) <= Date() else { return nil }

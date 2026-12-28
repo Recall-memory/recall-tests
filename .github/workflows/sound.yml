@@ -1,0 +1,100 @@
+name: Sound 1.0.10
+
+on:
+  push:
+    branches: ['test/sound-110']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'Recall-memory/recall-tests'
+    name: build 1.0.10
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the version
+        run: |
+          sw_vers && xcodebuild -version
+          echo "VERSION 1.0.10 SOURCES $(git rev-parse HEAD:Sources)"
+          test "$(git rev-parse HEAD:Sources)" = 52bcd119060074d73231a464e1f7445282728036
+      - name: Build
+        run: bash Tests/SoakRun/long.sh build
+      - name: Pack
+        run: |
+          bash Tests/SoakRun/long.sh pack "$RUNNER_TEMP/program"
+          echo "VERSION 1.0.10 SOURCES 52bcd119060074d73231a464e1f7445282728036" > "$RUNNER_TEMP/program/version.txt"
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/program.tgz" program
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program
+          path: ${{ runner.temp }}/program.tgz
+          if-no-files-found: error
+          retention-days: 2
+
+  sound:
+    needs: build
+    if: github.repository == 'Recall-memory/recall-tests'
+    name: sound 1.0.10 (start ${{ matrix.offset }})
+    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        offset: ['0', '1', '2', '3']
+    timeout-minutes: 160
+    steps:
+      - name: Set the deadline
+        run: |
+          own=$(($(date +%s) + 150 * 60))
+          latest=$(date -j -u -f '%Y-%m-%d %H:%M:%S' '2026-12-28 11:35:00' +%s)
+          echo "LONG_DEADLINE=$((own < latest ? own : latest))" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: program
+          path: ${{ runner.temp }}
+      - name: Unpack and try to open it
+        run: |
+          sw_vers
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/program.tgz"
+          cat "$RUNNER_TEMP/program/version.txt"
+          grep -q "^VERSION 1.0.10 " "$RUNNER_TEMP/program/version.txt"
+          echo "LONG_PROGRAM=$RUNNER_TEMP/program/SoakRun" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/program/SoakRun" 2>&1 | tee "$RUNNER_TEMP/opened.txt"
+          grep -q "^usage: SoakRun" "$RUNNER_TEMP/opened.txt"
+      - name: Record
+        env:
+          SOAK_OFFSET: ${{ matrix.offset }}
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/sound"
+          cp "$RUNNER_TEMP/program/version.txt" "$RUNNER_TEMP/sound/"
+          bash Tests/SoakRun/long.sh compare 2.5 "$RUNNER_TEMP/recall-hunt-data/sound" 2>&1 | tee "$RUNNER_TEMP/sound/output.txt"
+          code="${PIPESTATUS[0]}"
+          if [ "$code" = 4 ]; then exit 0; fi
+          exit "$code"
+      - name: Gather the files
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/sound"
+          for file in "$RUNNER_TEMP"/recall-hunt-data/sound/run-*.log "$RUNNER_TEMP"/recall-hunt-data/sound/list.txt "$RUNNER_TEMP"/recall-hunt-data/sound/stuck-*.txt; do
+            [ ! -f "$file" ] || cp "$file" "$RUNNER_TEMP/sound/"
+          done
+          find "$HOME/Library/Logs/DiagnosticReports" -name 'SoakRun*' -exec cp {} "$RUNNER_TEMP/sound/" \; || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: sound-1.0.10-${{ matrix.offset }}
+          path: ${{ runner.temp }}/sound
+          if-no-files-found: warn
+          retention-days: 7

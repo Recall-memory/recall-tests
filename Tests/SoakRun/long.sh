@@ -24,7 +24,8 @@ pack)
   ;;
 first) minutes=14 scale=5 second=4 planting=plants ;;
 long) minutes=${LONG_MINUTES:-279} second=8 planting=none ;;
-*) echo "usage: long.sh build | pack <folder> | first 5 <folder> | long <scale> <folder>"; exit 2 ;;
+compare) minutes=100 second=1 planting=none ;;
+*) echo "usage: long.sh build | pack <folder> | first 5 <folder> | long|compare <scale> <folder>"; exit 2 ;;
 esac
 case "$folder" in */recall-hunt-data/*) ;; *) echo "the folder has to be under recall-hunt-data"; exit 2 ;; esac
 mkdir -p "$(dirname "$folder")"
