@@ -244,6 +244,12 @@ struct AskQuestion: Equatable, Sendable {
         for (index, positions) in places.enumerated() {
             for position in positions { owner[position] = index }
         }
+        if time != nil, phrases.isEmpty,
+            terms.allSatisfy({ Self.overviews.contains($0.shown.lowercased()) })
+        {
+            terms = []
+            return
+        }
         for (index, positions) in places.enumerated()
         where found[index].weight == 1 && found[index].pieces.count == 1 {
             for position in positions {
@@ -368,6 +374,12 @@ struct AskQuestion: Equatable, Sendable {
     ]
 
     var isEmpty: Bool { phrases.isEmpty && terms.isEmpty }
+
+    var asksOnlyTime: Bool { isEmpty && time != nil }
+
+    private static let overviews: Set<String> = [
+        "summarize", "summarise", "summary", "recap", "doing", "working",
+    ]
 
     static func fold(_ text: String) -> [String] {
         let folded = text.folding(
