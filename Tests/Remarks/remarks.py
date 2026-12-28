@@ -660,7 +660,7 @@ def beside_the_video(memory, first):
             kit.say(f"    {at - remark['began']:+.1f} s, {source}: {entry['text'][:200]!r}")
 
 
-def web_pages(memory):
+def web_pages(memory, recall):
     class Pages(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             number = self.path.strip("/")
@@ -682,20 +682,27 @@ def web_pages(memory):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     found = []
     try:
-        for browser in ("Safari", "Google Chrome"):
+        chrome = ["-na", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={kit.WORK}/chrome"]
+        for browser, how, opening in (("Safari", "as it is", ["-a", "Safari"]), ("Google Chrome", "as it is", ["-a", "Google Chrome"]), ("Google Chrome", "without its first questions", chrome)):
             if not pathlib.Path(f"/Applications/{browser}.app").exists():
                 kit.say("  WEB", browser, "isn't on this Mac")
                 continue
             for number in (1, 3):
                 began = time.time()
-                kit.run("/usr/bin/open", "-a", browser, f"http://127.0.0.1:{server.server_port}/{number}")
-                time.sleep(25)
+                kit.run("/usr/bin/open", *opening, f"http://127.0.0.1:{server.server_port}/{number}")
+                time.sleep(20)
+                kit.run("/usr/sbin/screencapture", "-x", "-D", "1", OUT / f"web-{len(found)}.png")
+                time.sleep(5)
+                kit.say("  WEB", browser, how, "in front:", kit.run("/usr/bin/lsappinfo", "info", "-only", "name", kit.run("/usr/bin/lsappinfo", "front")[1])[1][:120])
+                for line in recall.state().get("sources") or []:
+                    if line.startswith(("Screen text", "  OCR", "Visual record", "  frames")):
+                        kit.say("     ", line.replace("\n", " ")[:300])
                 page = memory.call("get_timeline", since=utc(began), limit=100)
                 entries = [entry for entry in page["entries"] if entry["kind"] == "screen" and entry.get("app") == browser]
                 text = plain(" ".join(entry["text"] for entry in entries))
                 parts = {kind: {word: plain(word) in text for word in PAGES[number][kind]} for kind in ("lines", "buttons")}
                 kit.say("  WEB", browser, "page", number, "entries", len(entries), json.dumps(parts))
-                found.append({"browser": browser, "page": number, "saved": parts, "answer": page})
+                found.append({"browser": browser, "how": how, "page": number, "saved": parts, "answer": page})
     finally:
         server.shutdown()
         (OUT / "web.json").write_text(json.dumps(found, indent=1))
@@ -790,7 +797,7 @@ def main():
         kit.say("  FILE", born, "s", kind, size)
     if only and os.environ.get("REMARKS_WEB") != "no":
         try:
-            web_pages(memory)
+            web_pages(memory, recall)
         except Exception as error:
             trouble("the web pages", error)
     recall.quit()
