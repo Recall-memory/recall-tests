@@ -716,18 +716,31 @@ struct AskQuestion: Equatable, Sendable {
     ]
 
     private static let lengthOfJustNow: TimeInterval = 300
+    private static let lengthOfJustDone: TimeInterval = 900
 
     private static let justDone: Set<String> = [
-        "say", "said", "see", "saw", "seen", "hear", "heard", "mention", "mentioned", "talk",
-        "talked", "discuss", "discussed", "speak", "spoke", "open", "opened", "do", "did", "done",
-        "happen", "happened", "ask", "asked", "type", "typed", "look", "looked", "decide",
-        "decided",
+        "said", "saw", "seen", "heard", "mentioned", "talked", "discussed", "spoke", "opened",
+        "did", "done", "happened", "asked", "typed", "looked", "decided",
     ]
 
-    private static func justNow(_ keys: [String], _ parted: [Bool]) -> [Int]? {
+    private static let justDoing: Set<String> = [
+        "say", "see", "hear", "mention", "talk", "discuss", "speak", "open", "do", "happen",
+        "ask", "type", "look", "decide",
+    ]
+
+    private static func justNow(_ keys: [String], _ parted: [Bool])
+        -> (said: [Int], length: TimeInterval)?
+    {
         for index in keys.indices.dropLast() where keys[index] == "just" && !parted[index + 1] {
-            if keys[index + 1] == "now" { return [index, index + 1] }
-            if index > 0, !parted[index], justDone.contains(keys[index + 1]) { return [index] }
+            let next = keys[index + 1]
+            if next == "now" { return ([index, index + 1], lengthOfJustNow) }
+            guard index > 0, !parted[index] else { continue }
+            let start = keys.indices.prefix(index + 1).last { parted[$0] } ?? 0
+            if justDone.contains(next)
+                || (justDoing.contains(next) && keys[start..<index].contains("did"))
+            {
+                return ([index], lengthOfJustDone)
+            }
         }
         return nil
     }
@@ -1040,8 +1053,8 @@ struct AskQuestion: Equatable, Sendable {
             clockAt = clock(keys, raws, at: index)
         }
         var isVague = false
-        if window == nil, clockAt == nil, let said = justNow(keys, parted) {
-            window = (said, now.addingTimeInterval(-lengthOfJustNow), now)
+        if window == nil, clockAt == nil, let just = justNow(keys, parted) {
+            window = (just.said, now.addingTimeInterval(-just.length), now)
             isVague = true
         }
         var part = dayPart ? window : nil

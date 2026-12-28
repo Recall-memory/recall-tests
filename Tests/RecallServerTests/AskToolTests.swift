@@ -1899,13 +1899,43 @@ struct AskToolTests {
         #expect(time["until"] == "2026-12-21T18:00:00Z")
     }
 
+    private func addOldMentions(to day: AskDay) throws {
+        for index in 0..<250 {
+            let time = "2026-12-20T\(10 + index / 50):\(10 + index % 50)"
+            try day.speech(time + ":00Z", "Supabase item \(index).")
+            try day.screen(time + ":30Z", "Supabase row \(index).")
+        }
+    }
+
+    @Test func justWithNothingRecentGivesTheOlderAnswers() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try addOldMentions(to: day)
+        let plain = try await day.ask("What did I say about Supabase?")
+        let just = try await day.ask("What did I just say about Supabase?")
+        #expect(just.times == plain.times && just.times.count == 5 && !just.weak)
+        let time = try #require(just.fields["read"]?.objectValue?["time"]?.objectValue)
+        #expect(time["since"] == "2026-12-21T17:45:00Z" && time["until"] == "2026-12-21T18:00:00Z")
+    }
+
+    @Test(arguments: [
+        ("What did I just say about login?", 900), ("What was it I just said about login?", 900),
+        ("I just saw a login page, what was on it?", 900), ("What did we just discuss?", 900),
+        ("What just happened with the login?", 900), ("What was on the login page just now?", 300),
+        ("Show me just the login errors.", nil), ("Can you just show me the login page?", nil),
+        ("Does the app just open the login file?", nil), ("Can you just look at the login?", nil),
+        ("What does \"I just said login\" mean?", nil),
+    ])
+    func justIsRecentOnlyWhenSomethingWasJustDone(text: String, length: Double?) {
+        let time = AskQuestion(text, now: now, zone: chicago).time
+        #expect(time.map { $0.until.timeIntervalSince($0.since) } == length, "\(text)")
+        #expect(time == nil || time?.isVague == true, "\(text)")
+    }
+
     @Test func whatWasJustSaidIsFoundBehindManyOlderMentions() async throws {
         let day = try AskDay()
         defer { day.remove() }
-        for index in 10..<50 {
-            try day.speech("2026-12-20T10:\(index):00Z", "Supabase item \(index).")
-            try day.screen("2026-12-20T11:\(index):00Z", "Supabase row \(index).")
-        }
+        try addOldMentions(to: day)
         try day.speech(
             "2026-12-21T17:58:00Z",
             "This Supabase function fails when the invite has no email address in it."
@@ -1992,7 +2022,7 @@ struct AskToolTests {
 
     @Test(arguments: [
         ("What did I say in the last 10 minutes?", ["17:58", "17:52"], "get_transcript"),
-        ("What did I just say?", ["17:58"], "get_transcript"),
+        ("What did I just say?", ["17:58", "17:52"], "get_transcript"),
         ("What happened in the last ten minutes?", ["17:58", "17:56", "17:52"], "get_timeline"),
         ("Summarize the past 10 minutes.", ["17:58", "17:56", "17:52"], "get_timeline"),
         ("What was on my screen in the last 5 minutes?", ["17:56"], "get_timeline"),
@@ -2011,8 +2041,8 @@ struct AskToolTests {
         let step = try #require(reply.next.first)
         #expect(step["tool"]?.stringValue == tool, "\(text)")
         let bounds = try #require(step["arguments"]?.objectValue)
-        let short = text.contains("just") || text.contains("5 minutes")
-        #expect(bounds["since"]?.stringValue == "2026-12-21T17:\(short ? 55 : 50):00Z", "\(text)")
+        let start = text.contains("just") ? 45 : text.contains("5 minutes") ? 55 : 50
+        #expect(bounds["since"]?.stringValue == "2026-12-21T17:\(start):00Z", "\(text)")
         #expect(bounds["until"] == "2026-12-21T18:00:00Z", "\(text)")
     }
 
