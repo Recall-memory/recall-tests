@@ -117,20 +117,33 @@ func aWordInsideTextWithoutSpacesIsNotFoundYet(text: String, word: String) throw
 }
 
 @Test func aLooserQueryLeavesOutAtMostOneOfThreeWords() {
-    #expect(SearchQuery.ftsQuery(withMostOf: []) == nil)
-    #expect(SearchQuery.ftsQuery(withMostOf: ["--"]) == nil)
-    #expect(SearchQuery.ftsQuery(withMostOf: ["login*"]) == #""login"*"#)
+    func query(_ most: [String], all: [String] = []) -> String? {
+        SearchQuery.ftsQuery(from: LooseWords(all: all, most: most))
+    }
+    #expect(query([]) == nil)
+    #expect(query(["--"]) == nil)
+    #expect(query(["login*"]) == #""login"*"#)
+    #expect(query(["login*", "red"]) == #""login"* AND "red""#)
     #expect(
-        SearchQuery.ftsQuery(withMostOf: ["login*", "red button"])
-            == #""login"* AND "red button""#
+        query(["Next.js", "16", "error*"])
+            == #"("16" AND "error"*) OR ("Next js" AND "error"*) OR ("Next js" AND "16")"#
+    )
+}
+
+@Test func aLooserQueryNeverLeavesOutQuotedWords() {
+    #expect(
+        SearchQuery.ftsQuery(from: LooseWords(all: ["blue button"], most: ["Miller", "Berlin"]))
+            == #""blue button" AND "Miller" AND "Berlin""#
     )
     #expect(
-        SearchQuery.ftsQuery(withMostOf: ["Next.js", "16", "error*"])
-            == #"("16" AND "error"*) OR ("Next js" AND "error"*) OR ("Next js" AND "16")"#
+        SearchQuery.ftsQuery(from: LooseWords(all: ["blue button"], most: ["a", "b", "c"]))
+            == #"("blue button" AND "b" AND "c") OR ("blue button" AND "a" AND "c")"#
+            + #" OR ("blue button" AND "a" AND "b")"#
     )
 }
 
 @Test(arguments: ["1.0.10", "v1.0.10", "V1.0.10"])
 func aLooserQueryFindsAVersionWithAndWithoutItsLetter(_ version: String) {
-    #expect(SearchQuery.ftsQuery(withMostOf: [version]) == #"("1 0 10" OR "v1 0 10")"#)
+    let words = LooseWords(all: [], most: [version])
+    #expect(SearchQuery.ftsQuery(from: words) == #"("1 0 10" OR "v1 0 10")"#)
 }

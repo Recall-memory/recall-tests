@@ -1,5 +1,17 @@
 import Foundation
 
+package struct LooseWords: Equatable, Sendable {
+    package var all: [String]
+    package var most: [String]
+
+    package init(all: [String], most: [String]) {
+        self.all = all
+        self.most = most
+    }
+
+    package var mayMissOne: Bool { most.count > 2 }
+}
+
 package enum SearchQuery {
     package static let mostWords = 64
     private static let wordsLookedAt = 256
@@ -12,13 +24,15 @@ package enum SearchQuery {
         return terms.isEmpty ? nil : terms.joined(separator: " ")
     }
 
-    static func ftsQuery(withMostOf terms: [String]) -> String? {
-        let wanted = terms.compactMap { eitherVersion($0[...]) }
-        guard wanted.count > 2 else {
+    static func ftsQuery(from words: LooseWords) -> String? {
+        let all = words.all.compactMap { eitherVersion($0[...]) }
+        let most = words.most.compactMap { eitherVersion($0[...]) }
+        guard words.mayMissOne, most.count > 1 else {
+            let wanted = all + most
             return wanted.isEmpty ? nil : wanted.joined(separator: " AND ")
         }
-        return wanted.indices.map { left in
-            let others = wanted.indices.filter { $0 != left }.map { wanted[$0] }
+        return most.indices.map { left in
+            let others = all + most.indices.filter { $0 != left }.map { most[$0] }
             return "(\(others.joined(separator: " AND ")))"
         }.joined(separator: " OR ")
     }

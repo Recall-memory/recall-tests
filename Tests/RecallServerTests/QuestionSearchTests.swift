@@ -53,15 +53,20 @@ private struct History {
         )
     }
 
-    func show(_ text: String, app: String = "Safari", title: String = "Page", ago: Double = 2)
-        throws
-    {
+    func show(
+        _ text: String,
+        app: String = "Safari",
+        title: String = "Page",
+        url: String? = nil,
+        ago: Double = 2
+    ) throws {
         try database.moments.insert(
             Moment(
                 timestamp: now.addingTimeInterval(-ago * 60),
                 appName: app,
                 bundleID: "example." + app,
                 windowTitle: title,
+                url: url,
                 text: text,
                 source: .accessibility
             )
@@ -111,7 +116,6 @@ private struct History {
     question,
     "What did I say about the login button 10 minutes ago?",
     "Did I say anything about \"the blue button\"?",
-    "What did I say about login buttons and v1.0.10?",
 ])
 func anAIAppFindsARemarkByAWholeQuestion(_ asked: String) async throws {
     let history = try History()
@@ -124,6 +128,61 @@ func anAIAppFindsARemarkByAWholeQuestion(_ asked: String) async throws {
     #expect(reply.results.first?.snippet.contains("continue") == true)
     #expect(reply.mode == .keyword)
     #expect(reply.note?.hasPrefix("Keyword search only.") == true)
+}
+
+@Test(arguments: [
+    "What was the Supabase login error?", "What did I say about login buttons and v1.0.10?",
+])
+func anAnswerSaysWhenAWordOfTheQuestionMayBeMissing(_ asked: String) async throws {
+    let history = try History()
+    defer { history.remove() }
+    try history.show("Cloudflare login error", title: "Cloudflare")
+    try history.say("The login buttons are red in 1.0.10.")
+    let note = ServiceSearch.missingWordNote
+
+    let reply = try await history.answer(asked)
+    #expect(reply.results.count == 1)
+    #expect(reply.note?.hasPrefix(note + " Keyword search only.") == true)
+    let tools = MCPTools(queries: history.queries(), dataFolder: history.folder.path)
+    for format in ["json", "lines", "compact", "evidence"] {
+        let arguments: [String: JSONValue] = ["q": .string(asked), "format": .string(format)]
+        let text = "\(await tools.call("search", arguments: arguments))"
+        #expect(text.contains(note), "\(format): \(text)")
+    }
+
+    let two = try await history.answer("What was the login error?")
+    #expect(two.results.map(\.app) == ["Safari"])
+    #expect(two.note?.contains(note) == false)
+}
+
+@Test func theShortPreviewKeepsTheNoteAboutAMissingWord() async throws {
+    let history = try History()
+    defer { history.remove() }
+    let services = ["Cloudflare", "Heroku", "Netlify"]
+    for (index, service) in services.enumerated() {
+        let tail = String(repeating: "\(service.lowercased()) status row, ", count: 6)
+        try history.show(
+            "\(service) login error, \(tail)",
+            title: service,
+            ago: Double(index * 40 + 2)
+        )
+    }
+    let tools = MCPTools(queries: history.queries(), dataFolder: history.folder.path)
+    let asked: [String: JSONValue] = ["q": "What was the Supabase login error?"]
+    let text = "\(await tools.call("search", arguments: asked))"
+    #expect(text.contains(MCPSearchPreview.hint), "\(text)")
+    #expect(text.contains(ServiceSearch.missingWordNote), "\(text)")
+}
+
+@Test func quotedWordsMustAlwaysMatch() async throws {
+    let history = try History()
+    defer { history.remove() }
+    try history.say("Miller called about Berlin and the train.")
+
+    let quoted = "Did I say \"blue button\" to Miller in Berlin on the train?"
+    #expect(try await history.answer(quoted).results.isEmpty)
+    let loose = "Did I say something blue to Miller in Berlin on the train?"
+    #expect(try await history.answer(loose).results.count == 1)
 }
 
 @Test func aPageShowsTheLinesWithTheWordsThatWereUsed() async throws {
@@ -154,6 +213,8 @@ func anAIAppFindsARemarkByAWholeQuestion(_ asked: String) async throws {
     try history.show("invoices for the harbor")
 
     #expect(try await history.answer("harbor invoice").results.isEmpty)
+    #expect(try await history.answer("harbor harbor invoice").results.isEmpty)
+    #expect(try await history.answer("harbor's invoice").results.isEmpty)
     #expect(try await history.answer("the harbor invoice").results.count == 1)
     #expect(try await history.answer("What did I just say?").results.isEmpty)
     #expect(try await history.answer("What did I say about unicorns?").results.isEmpty)
@@ -198,6 +259,16 @@ func anAIAppFindsARemarkByAWholeQuestion(_ asked: String) async throws {
     let vault = ShareFilter(bundleIDs: ["example.Vault"], hosts: [])
     #expect(try await found([:], hiding: vault) == ["Safari", "speech"])
     #expect(try await found(["app": "Vault"], hiding: vault) == [])
+    try history.show(
+        "login button for the account",
+        app: "Browser",
+        title: "Account",
+        url: "https://bank.example/start",
+        ago: 60
+    )
+    #expect(try await found([:]) == ["Browser", "Safari", "Vault", "speech"])
+    let website = ShareFilter(hosts: ["bank.example"])
+    #expect(try await found([:], hiding: website) == ["Safari", "Vault", "speech"])
 }
 
 @Test(arguments: [nil, "lines", "evidence"] as [String?])

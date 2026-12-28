@@ -191,7 +191,7 @@ public struct SearchService: Sendable {
         _ candidates: Int,
         for request: SearchRequest
     ) throws -> BestAndNewest<SearchHit> {
-        guard request.newerFirst > 0 || !request.mostOf.isEmpty else {
+        guard request.newerFirst > 0 || request.looseWords != nil else {
             return BestAndNewest(
                 best: try database.moments.search(
                     keywords,
@@ -206,7 +206,7 @@ public struct SearchService: Sendable {
         }
         return try database.moments.bestAndNewest(
             keywords,
-            withMostOf: request.mostOf,
+            loosely: request.looseWords,
             best: candidates,
             newest: request.limit,
             app: request.app,
@@ -222,7 +222,7 @@ public struct SearchService: Sendable {
         _ candidates: Int,
         for request: SearchRequest
     ) throws -> BestAndNewest<TranscriptHit> {
-        guard request.newerFirst > 0 || !request.mostOf.isEmpty else {
+        guard request.newerFirst > 0 || request.looseWords != nil else {
             return BestAndNewest(
                 best: try database.transcripts.search(
                     keywords,
@@ -236,7 +236,7 @@ public struct SearchService: Sendable {
         }
         return try database.transcripts.bestAndNewest(
             keywords,
-            withMostOf: request.mostOf,
+            loosely: request.looseWords,
             best: candidates,
             newest: request.limit,
             since: request.since,

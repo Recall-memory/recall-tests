@@ -14,7 +14,9 @@ enum MCPSearchPreview {
         var note = hint
         if let warning = reply["note"]?.stringValue {
             let short = try encoder.encode(warning).count <= 120
-            note = (short ? warning : "Search warning omitted.") + " " + hint
+            let missing = ServiceSearch.missingWordNote
+            let long = warning.hasPrefix(missing) ? missing : "Search warning omitted."
+            note = (short ? warning : long) + " " + hint
         }
         reply["note"] = .string(note)
         reply["results"] = .array([])

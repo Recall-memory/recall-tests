@@ -23,7 +23,7 @@ public struct SearchRequest: Equatable, Sendable {
     package var realMatchesFirst = false
     package var askedAt: Date?
     package var looksAgainWithoutFillers = false
-    package var mostOf: [String] = []
+    package var looseWords: LooseWords?
     public var answerLines = false
     package var excerptLength: Int?
     public var mode: SearchMode

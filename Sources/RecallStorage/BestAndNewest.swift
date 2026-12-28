@@ -18,7 +18,7 @@ private func readsInOnePass(_ ftsQuery: String) -> Bool { ftsQuery.contains("*")
 extension MomentStore {
     package func bestAndNewest(
         _ query: String,
-        withMostOf terms: [String] = [],
+        loosely loose: LooseWords? = nil,
         best: Int,
         newest: Int,
         app: String? = nil,
@@ -28,12 +28,14 @@ extension MomentStore {
         phrase: Bool = false,
         inOnePass: Bool? = nil
     ) throws -> BestAndNewest<SearchHit> {
-        let wanted =
-            terms.isEmpty
-            ? SearchQuery.ftsQuery(from: query, phrase: phrase)
-            : SearchQuery.ftsQuery(withMostOf: terms)
+        let wanted: String? =
+            if let loose {
+                SearchQuery.ftsQuery(from: loose)
+            } else {
+                SearchQuery.ftsQuery(from: query, phrase: phrase)
+            }
         guard let ftsQuery = wanted else { return BestAndNewest() }
-        guard !terms.isEmpty || (inOnePass ?? readsInOnePass(ftsQuery)) else {
+        guard loose != nil || (inOnePass ?? readsInOnePass(ftsQuery)) else {
             let hits = try search(
                 query,
                 limit: best,
@@ -209,7 +211,7 @@ extension MomentStore {
 extension TranscriptStore {
     package func bestAndNewest(
         _ query: String,
-        withMostOf terms: [String] = [],
+        loosely loose: LooseWords? = nil,
         best: Int,
         newest: Int,
         since: Date? = nil,
@@ -218,12 +220,14 @@ extension TranscriptStore {
         phrase: Bool = false,
         inOnePass: Bool? = nil
     ) throws -> BestAndNewest<TranscriptHit> {
-        let wanted =
-            terms.isEmpty
-            ? SearchQuery.ftsQuery(from: query, phrase: phrase)
-            : SearchQuery.ftsQuery(withMostOf: terms)
+        let wanted: String? =
+            if let loose {
+                SearchQuery.ftsQuery(from: loose)
+            } else {
+                SearchQuery.ftsQuery(from: query, phrase: phrase)
+            }
         guard let ftsQuery = wanted else { return BestAndNewest() }
-        guard !terms.isEmpty || (inOnePass ?? readsInOnePass(ftsQuery)) else {
+        guard loose != nil || (inOnePass ?? readsInOnePass(ftsQuery)) else {
             let hits = try search(
                 query,
                 limit: best,

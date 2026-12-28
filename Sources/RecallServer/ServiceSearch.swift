@@ -10,6 +10,8 @@ public struct ServiceSearch: SearchProviding {
     private let isReady: @Sendable () -> Bool
     private let unavailableReason: @Sendable () -> String
     private let repeatedLines = RepeatedLines()
+    static let missingWordNote =
+        "Some results may lack one word of the question. Check that they are about the same thing."
     var hasExcerptTime: @Sendable (ContinuousClock.Instant) -> Bool = {
         $0.duration(to: .now) < .seconds(2)
     }
@@ -61,7 +63,10 @@ public struct ServiceSearch: SearchProviding {
                 if !found.isEmpty {
                     request = again
                     answer.items = found
-                    if answer.note == SearchService.weakMatchNote { answer.note = nil }
+                    let kept = answer.note == SearchService.weakMatchNote ? nil : answer.note
+                    let missing = again.looseWords?.mayMissOne == true ? Self.missingWordNote : nil
+                    let notes = [missing, kept].compactMap { $0 }
+                    answer.note = notes.isEmpty ? nil : notes.joined(separator: " ")
                 }
             }
         } catch let error as SearchError {
@@ -121,12 +126,21 @@ public struct ServiceSearch: SearchProviding {
         else { return nil }
         let question = AskQuestion(request.query, now: request.askedAt ?? Date(), zone: .current)
         let terms = question.phrases + question.terms
-        let kept = terms.reduce(question.unused) { $0 + $1.pieces.count }
-        guard !terms.isEmpty, kept < AskQuestion.fold(request.query).count else { return nil }
+        let leftOut = AskQuestion.fold(request.query).contains { word in
+            word != "s"
+                && !terms.contains { term in
+                    term.pieces.contains(word)
+                        || (term.prefix && term.pieces.contains(where: word.hasPrefix))
+                }
+        }
+        guard !terms.isEmpty, leftOut else { return nil }
         var again = request
         again.query = terms.map(\.shown).joined(separator: " ")
         again.mode = .keyword
-        again.mostOf = terms.map(\.search)
+        again.looseWords = LooseWords(
+            all: question.phrases.map(\.search),
+            most: question.terms.map(\.search)
+        )
         return again
     }
 
