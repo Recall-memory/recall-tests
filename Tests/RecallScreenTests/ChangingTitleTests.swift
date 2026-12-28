@@ -105,6 +105,8 @@ private func picturesKept(titles: (Int) -> String) async -> Int {
         ("| build", "/ build"), ("- build", "\\ build"), ("build +", "build"), ("a - b", "a b"),
         ("Thinking", "Thinking."), ("Thinking..", "Thinking..."), ("Thinking…", "Thinking"),
         ("Thinking.. — 80×24", "Thinking. — 80×24"), ("cd ..", "cd | .."),
+        ("Building…⠋", "Building…"), ("Thinking⠋...", "Thinking..."), ("⠋- x", "- x"),
+        ("⠋ |", "⠙ |"), ("⠋ -", "⠙ -"),
     ]
     let different = [
         ("bash", "zsh"), ("notes 1", "Private 1"), ("⠋", "⠙"), ("", "⠙"), ("⠋ a", "⠋ A"),
@@ -144,6 +146,10 @@ private let signsThatHide = [
         "Work secret", "Work secret\u{2026}",
         ExclusionList(bundleIDs: [], hosts: [], privateWindowMarkers: ["secret\u{2026}"])
     ),
+    (
+        "Room 4", "Room 5",
+        ExclusionList(bundleIDs: [], hosts: [], privateWindowMarkers: ["Room 5"])
+    ),
 ]
 
 @Test(arguments: signsThatHide)
@@ -171,6 +177,35 @@ func aSignThatMakesATitlePrivateNeverGetsIn(
     #expect(flow.ledger.snapshot.drops[.unjudgedWindow] == 1)
 }
 
+private let signsNearAPrivateWord = [
+    ("Work - secret", "Work | secret", "Work \\ secret"),
+    ("work - SECRET", "| Work secret", "/ Work secret"),
+    ("secret\u{2026}", "a secret.", "a secret"),
+    (". b", "a b", "a\u{2026} b"),
+    ("-", "a | b", "a / b"),
+]
+
+@Test(arguments: signsNearAPrivateWord)
+func aTitleOneSignAwayFromAPrivateWordNeedsANewCheck(
+    _ word: String,
+    _ checked: String,
+    _ now: String
+) async {
+    let hiding = ExclusionList(bundleIDs: [], hosts: [], privateWindowMarkers: [word])
+    #expect(!hiding.isPrivateWindow(title: checked) && !hiding.isPrivateWindow(title: now))
+    #expect(ChangingTitle.onlySpinsOrCounts(now, since: checked))
+    for (exclusions, held) in [(hiding, 0), (ExclusionList.defaults, 1)] {
+        let screen = Terminal()
+        screen.show(checked)
+        let flow = makeFlow(screen, exclusions: exclusions)
+        await flow.started(plan: plan(clearing: checked), displays: [1])
+        screen.pass(.seconds(6))
+        screen.show(now)
+        arrive(on: flow, screen)
+        #expect(flow.held.count == held)
+    }
+}
+
 @Test func aSignInFrontDoesNotCoverAPrivateTitle() {
     let shown = OnScreenWindow(windowID: 400, processID: terminal, title: "| a", frame: place)
     var now = shown
@@ -194,8 +229,9 @@ func aSignThatMakesATitlePrivateNeverGetsIn(
             arrived: FrontWindowStamp(shown, ordinary: [terminal])
         )
     }
+    let hidden = FrontWindowBlock(reason: .privateWindow, app: "Terminal")
     #expect(verdict("/ a") == .eligible)
-    #expect(verdict("a Private Browsing") != .eligible)
+    #expect(verdict("a Private Browsing") == .excluded(hidden))
 }
 
 @Test func aTitleWithNewWordsEveryTimeStillCostsPictures() async {

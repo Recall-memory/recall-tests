@@ -451,7 +451,7 @@ final class CaptureGate: @unchecked Sendable {
                 }
                 localOnly.insert(window.windowID)
             } else if plan.titleCheckedProcessIDs.contains(window.processID), window.isNormal,
-                !Self.isStillCleared(window, in: plan)
+                !Self.isStillCleared(window, in: plan, exclusions: exclusions)
             {
                 return .unjudgedWindow
             } else if exclusions.exclusionReason(
@@ -479,11 +479,17 @@ final class CaptureGate: @unchecked Sendable {
         )
     }
 
-    private static func isStillCleared(_ window: OnScreenWindow, in plan: CaptureFilterPlan)
-        -> Bool
-    {
+    private static func isStillCleared(
+        _ window: OnScreenWindow,
+        in plan: CaptureFilterPlan,
+        exclusions: ExclusionList
+    ) -> Bool {
         guard let checked = plan.clearedWindows[window.windowID] else { return false }
-        return ChangingTitle.onlySpinsOrCounts(window.title, since: checked)
+        return ChangingTitle.onlySpinsOrCounts(
+            window.title,
+            since: checked,
+            privateWords: exclusions.privateWindowMarkers
+        )
     }
 
     private func carried(listed: Set<UInt32>, places: [UInt32: CGRect], on display: UInt32)

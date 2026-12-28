@@ -1,13 +1,44 @@
 import Foundation
 
 enum ChangingTitle {
-    static func onlySpinsOrCounts(_ title: String, since checked: String) -> Bool {
+    static func onlySpinsOrCounts(
+        _ title: String,
+        since checked: String,
+        privateWords: [String] = []
+    ) -> Bool {
         if title == checked { return true }
-        let rest = steadyPart(title)
-        return !rest.isEmpty && rest == steadyPart(checked)
+        if isSame(title, checked, withoutSigns: false) { return true }
+        return isSame(title, checked, withoutSigns: true)
+            && !mayTurnPrivate(title, words: privateWords)
     }
 
-    static func steadyPart(_ title: String) -> String {
+    private static func isSame(_ title: String, _ checked: String, withoutSigns: Bool) -> Bool {
+        let rest = steadyPart(title, withoutSigns: withoutSigns)
+        return !rest.isEmpty && rest == steadyPart(checked, withoutSigns: withoutSigns)
+    }
+
+    private static func mayTurnPrivate(_ title: String, words: [String]) -> Bool {
+        let rest = lettersAndCounts(title)
+        return words.contains { word in
+            let hidden = lettersAndCounts(word)
+            return hidden.isEmpty || rest.localizedCaseInsensitiveContains(hidden)
+        }
+    }
+
+    private static func lettersAndCounts(_ title: String) -> String {
+        var part = String.UnicodeScalarView()
+        for scalar in title.unicodeScalars
+        where scalar != " " && !isSpinner(scalar) && !isSign(scalar) && !isDot(scalar) {
+            guard isDigit(scalar) else {
+                part.append(scalar)
+                continue
+            }
+            if part.last != "0" { part.append("0") }
+        }
+        return String(part)
+    }
+
+    private static func steadyPart(_ title: String, withoutSigns: Bool) -> String {
         let scalars = Array(title.unicodeScalars)
         var part = String.UnicodeScalarView()
         var inNumber = false
@@ -15,11 +46,11 @@ enum ChangingTitle {
         var index = 0
         while index < scalars.count {
             let scalar = scalars[index]
-            if isSpinner(scalar) || isLoneSign(at: index, in: scalars) {
+            if isSpinner(scalar) || (withoutSigns && isLoneSign(at: index, in: scalars)) {
                 index += 1
                 continue
             }
-            if let end = endOfTrailingDots(from: index, in: scalars) {
+            if withoutSigns, let end = endOfTrailingDots(from: index, in: scalars) {
                 index = end
                 continue
             }
@@ -44,7 +75,7 @@ enum ChangingTitle {
     }
 
     private static func isLoneSign(at index: Int, in scalars: [Unicode.Scalar]) -> Bool {
-        guard "|/-\\+".unicodeScalars.contains(scalars[index]) else { return false }
+        guard isSign(scalars[index]) else { return false }
         return (index == 0 || scalars[index - 1] == " ")
             && (index == scalars.count - 1 || scalars[index + 1] == " ")
     }
@@ -54,6 +85,10 @@ enum ChangingTitle {
         else { return nil }
         let end = scalars[index...].firstIndex { !isDot($0) } ?? scalars.count
         return end == scalars.count || scalars[end] == " " ? end : nil
+    }
+
+    private static func isSign(_ scalar: Unicode.Scalar) -> Bool {
+        "|/-\\+".unicodeScalars.contains(scalar)
     }
 
     private static func isDot(_ scalar: Unicode.Scalar) -> Bool {
