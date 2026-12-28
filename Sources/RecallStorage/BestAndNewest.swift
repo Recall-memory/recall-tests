@@ -13,6 +13,11 @@ package struct BestAndNewest<Hit: Sendable>: Sendable {
 private let newestScanned = 120
 private let fewestPerWindow = 3
 
+private func hasEveryWord(_ query: String?, _ table: String, at place: Int32) -> String {
+    guard query != nil else { return "0" }
+    return "\(table).rowid IN (SELECT rowid FROM \(table) WHERE \(table) MATCH ?\(place))"
+}
+
 private func readsInOnePass(_ ftsQuery: String) -> Bool { ftsQuery.contains("*") }
 
 extension MomentStore {
@@ -61,11 +66,14 @@ extension MomentStore {
                 newest: recent.filter { !known.contains($0.moment.id) }
             )
         }
+        let everyWord = loose.flatMap(SearchQuery.everyWord)
+        let place = 8 + MentionFilter.maximum
         return try database.whileWanted {
             let statement = try database.prepare(
                 """
                 WITH matched AS MATERIALIZED (
-                    SELECT m.rowid AS hit, bm25(moments_fts) AS score, m.timestamp AS time
+                    SELECT m.rowid AS hit, bm25(moments_fts) AS score, m.timestamp AS time,
+                           \(hasEveryWord(everyWord, "moments_fts", at: place)) AS whole
                     FROM moments_fts
                     JOIN moments AS m ON m.rowid = moments_fts.rowid
                     WHERE moments_fts MATCH ?3
@@ -78,7 +86,8 @@ extension MomentStore {
                       AND \(try shownSQL("m."))
                 ),
                 best AS MATERIALIZED (
-                    SELECT hit, score FROM matched ORDER BY score, time DESC, hit LIMIT ?7
+                    SELECT hit, score, whole FROM matched
+                    ORDER BY whole DESC, score, time DESC, hit LIMIT ?7
                 ),
                 newest AS MATERIALIZED (
                     SELECT hit FROM matched ORDER BY hit DESC
@@ -109,7 +118,7 @@ extension MomentStore {
                 CROSS JOIN moments AS m ON m.rowid = picked.hit
                 LEFT JOIN best ON best.hit = picked.hit
                 WHERE moments_fts MATCH ?3
-                ORDER BY best.hit IS NULL, best.score, m.timestamp DESC, m.rowid
+                ORDER BY best.hit IS NULL, best.whole DESC, best.score, m.timestamp DESC, m.rowid
                 """
             )
             try statement.bind(phrase ? "" : Self.highlightStart, at: 1)
@@ -120,6 +129,7 @@ extension MomentStore {
             try statement.bind(until?.timeIntervalSince1970, at: 6)
             try statement.bind(best, at: 7)
             try MentionFilter.bind(words, to: statement, from: 8)
+            if let everyWord { try statement.bind(everyWord, at: place) }
 
             var found = BestAndNewest<SearchHit>()
             while try statement.step() {
@@ -251,11 +261,13 @@ extension TranscriptStore {
                 newest: recent.filter { !known.contains($0.record.id) }
             )
         }
+        let everyWord = loose.flatMap(SearchQuery.everyWord)
         return try database.whileWanted {
             let statement = try database.prepare(
                 """
                 WITH matched AS MATERIALIZED (
-                    SELECT t.id AS hit, bm25(transcripts_fts) AS score, t.started_at AS time
+                    SELECT t.id AS hit, bm25(transcripts_fts) AS score, t.started_at AS time,
+                           \(hasEveryWord(everyWord, "transcripts_fts", at: 8)) AS whole
                     FROM transcripts_fts
                     JOIN transcript_segments AS t ON t.id = transcripts_fts.rowid
                     WHERE transcripts_fts MATCH ?3
@@ -264,7 +276,8 @@ extension TranscriptStore {
                       AND (?6 IS NULL OR t.speaker = ?6 COLLATE NOCASE)
                 ),
                 best AS MATERIALIZED (
-                    SELECT hit, score FROM matched ORDER BY score, time DESC, hit LIMIT ?7
+                    SELECT hit, score, whole FROM matched
+                    ORDER BY whole DESC, score, time DESC, hit LIMIT ?7
                 ),
                 picked AS MATERIALIZED (
                     SELECT hit FROM best
@@ -281,7 +294,7 @@ extension TranscriptStore {
                 CROSS JOIN transcript_segments AS t ON t.id = picked.hit
                 LEFT JOIN best ON best.hit = picked.hit
                 WHERE transcripts_fts MATCH ?3
-                ORDER BY best.hit IS NULL, best.score, t.started_at DESC, t.id
+                ORDER BY best.hit IS NULL, best.whole DESC, best.score, t.started_at DESC, t.id
                 """
             )
             try statement.bind(phrase ? "" : MomentStore.highlightStart, at: 1)
@@ -291,6 +304,7 @@ extension TranscriptStore {
             try statement.bind(until, at: 5)
             try statement.bind(speaker, at: 6)
             try statement.bind(best, at: 7)
+            if let everyWord { try statement.bind(everyWord, at: 8) }
 
             var found = BestAndNewest<TranscriptHit>()
             while try statement.step() {

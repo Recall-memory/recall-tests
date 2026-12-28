@@ -1,3 +1,5 @@
+import Foundation
+import RecallCore
 import Testing
 
 @testable import RecallStorage
@@ -126,7 +128,7 @@ func aWordInsideTextWithoutSpacesIsNotFoundYet(text: String, word: String) throw
     #expect(query(["login*", "red"]) == #""login"* AND "red""#)
     #expect(
         query(["Next.js", "16", "error*"])
-            == #"("16" AND "error"*) OR ("Next js" AND "error"*) OR ("Next js" AND "16")"#
+            == #"(("Next js" AND ("16" OR "error"*)) OR ("16" AND "error"*))"#
     )
 }
 
@@ -137,13 +139,125 @@ func aWordInsideTextWithoutSpacesIsNotFoundYet(text: String, word: String) throw
     )
     #expect(
         SearchQuery.ftsQuery(from: LooseWords(all: ["blue button"], most: ["a", "b", "c"]))
-            == #"("blue button" AND "b" AND "c") OR ("blue button" AND "a" AND "c")"#
-            + #" OR ("blue button" AND "a" AND "b")"#
+            == #""blue button" AND (("a" AND ("b" OR "c")) OR ("b" AND "c"))"#
     )
+}
+
+private func writtenOut(_ all: [String], _ most: [String]) -> String {
+    func quoted(_ word: String) -> String {
+        word.hasSuffix("*") ? "\"\(word.dropLast())\"*" : "\"\(word)\""
+    }
+    let groups =
+        most.count < 3
+        ? [most] : most.indices.map { left in most.indices.filter { $0 != left }.map { most[$0] } }
+    return groups.map { group in
+        "(\((all + group).map(quoted).joined(separator: " AND ")))"
+    }.joined(separator: " OR ")
+}
+
+private func holds(_ line: [String], _ wanted: String) -> Bool {
+    if wanted.hasSuffix("*") { return line.contains { $0.hasPrefix(wanted.dropLast()) } }
+    let parts = wanted.split(separator: " ").map(String.init)
+    return line.indices.contains { line[$0...].starts(with: parts) }
+}
+
+@Test(arguments: 2...8, [[], ["blue button"]] as [[String]])
+func theShortQueryFindsWhatTheWrittenOutOneFinds(_ count: Int, _ quoted: [String]) throws {
+    let database = try TempDatabase().openDatabase()
+    let names = ["login", "invoice", "harbor", "table", "column", "version", "release", "crew"]
+    let vocabulary = names + names.map { $0 + "s" } + ["blue", "button", "red", "page"]
+    var random = SeededGenerator(seed: UInt64(count) * 31 + UInt64(quoted.count) + 1)
+    var lines: [[String]] = []
+    func add(_ line: [String]) throws {
+        lines.append(line)
+        try database.moments.insert(
+            makeMoment(
+                line.joined(separator: " "),
+                at: 1_800_000_000 + Double(lines.count - 1) * 60
+            )
+        )
+    }
+    for choice in 0..<(1 << count) {
+        let line = names.prefix(count).enumerated().filter { choice >> $0.offset & 1 == 1 }.map(
+            \.element
+        )
+        try add(line + ["page", "blue", "button"])
+    }
+    for index in 0..<200 {
+        var line = (0..<Int.random(in: 4...30, using: &random)).map { _ in
+            vocabulary.randomElement(using: &random) ?? ""
+        }
+        if index.isMultiple(of: 2) { line += ["blue", "button"] }
+        try add(line)
+    }
+    func found(_ query: String) throws -> Set<Int> {
+        let statement = try database.database.prepare(
+            """
+            SELECT m.timestamp FROM moments_fts JOIN moments AS m ON m.rowid = moments_fts.rowid
+            WHERE moments_fts MATCH ?1
+            """
+        )
+        try statement.bind(query, at: 1)
+        var places: Set<Int> = []
+        while try statement.step() {
+            places.insert(Int((statement.double(at: 0) - 1_800_000_000) / 60))
+        }
+        return places
+    }
+
+    let most = names.prefix(count).enumerated().map { $0.isMultiple(of: 2) ? $1 : $1 + "*" }
+    let wanted = lines.indices.filter { place in
+        quoted.allSatisfy { holds(lines[place], $0) }
+            && most.count { !holds(lines[place], $0) } <= (count > 2 ? 1 : 0)
+    }
+    let short = try #require(SearchQuery.ftsQuery(from: LooseWords(all: quoted, most: most)))
+    #expect(!wanted.isEmpty && wanted.count < lines.count)
+    #expect(try found(short) == Set(wanted))
+    #expect(try found(writtenOut(quoted, most)) == Set(wanted))
 }
 
 @Test(arguments: ["1.0.10", "v1.0.10", "V1.0.10"])
 func aLooserQueryFindsAVersionWithAndWithoutItsLetter(_ version: String) {
     let words = LooseWords(all: [], most: [version])
     #expect(SearchQuery.ftsQuery(from: words) == #"("1 0 10" OR "v1 0 10")"#)
+}
+
+@Test(arguments: [[], ["blue button"]] as [[String]])
+func aLongPageWithEveryWordComesBeforeShortOnesThatLackOne(_ quoted: [String]) throws {
+    let database = try TempDatabase().openDatabase()
+    let names = ["login", "invoice", "harbor", "table", "column", "version"]
+    let filler = (0..<1_000).map { "filler\($0 % 300)" }
+    func insert(_ words: [String], _ index: Int) throws {
+        let text = (words + quoted).joined(separator: " ")
+        try database.moments.insert(makeMoment(text, at: 1_800_000_000 + Double(index) * 60))
+        try database.transcripts.insert(
+            TranscriptRecord(
+                stream: .mic,
+                startedAt: Date(timeIntervalSince1970: 1_800_000_000 + Double(index) * 60),
+                endedAt: Date(timeIntervalSince1970: 1_800_000_030 + Double(index) * 60),
+                speaker: "Me",
+                text: text
+            )
+        )
+    }
+    try insert(filler + names, 0)
+    for index in 1...24 {
+        try insert(names.enumerated().filter { $0.offset != index % 6 }.map(\.element), index)
+    }
+    for index in 25...80 { try insert(Array(filler.prefix(100)), index) }
+
+    let words = LooseWords(all: quoted, most: names.map { $0 + "*" })
+    let pages = try database.moments.bestAndNewest("", loosely: words, best: 10, newest: 5)
+    let speech = try database.transcripts.bestAndNewest("", loosely: words, best: 10, newest: 5)
+    #expect(pages.best.count == 10 && speech.best.count == 10)
+    #expect(pages.best.first?.moment.text.hasPrefix("filler0") == true)
+    #expect(speech.best.first?.record.text.hasPrefix("filler0") == true)
+    let filtered = try database.moments.bestAndNewest(
+        "",
+        loosely: words,
+        best: 10,
+        newest: 5,
+        mentioning: ["Untitled", "elsewhere"]
+    )
+    #expect(filtered.best.map(\.moment.text) == pages.best.map(\.moment.text))
 }

@@ -27,14 +27,27 @@ package enum SearchQuery {
     static func ftsQuery(from words: LooseWords) -> String? {
         let all = words.all.compactMap { eitherVersion($0[...]) }
         let most = words.most.compactMap { eitherVersion($0[...]) }
-        guard words.mayMissOne, most.count > 1 else {
-            let wanted = all + most
-            return wanted.isEmpty ? nil : wanted.joined(separator: " AND ")
-        }
-        return most.indices.map { left in
-            let others = all + most.indices.filter { $0 != left }.map { most[$0] }
-            return "(\(others.joined(separator: " AND ")))"
-        }.joined(separator: " OR ")
+        let wanted = all + (words.mayMissOne && most.count > 1 ? [allButOne(of: most[...])] : most)
+        return wanted.isEmpty ? nil : wanted.joined(separator: " AND ")
+    }
+
+    static func everyWord(of words: LooseWords) -> String? {
+        guard words.mayMissOne else { return nil }
+        let wanted = (words.all + words.most).compactMap { eitherVersion($0[...]) }
+        return wanted.isEmpty ? nil : wanted.joined(separator: " AND ")
+    }
+
+    private static func allButOne(of words: ArraySlice<String>) -> String {
+        let half = words.count / 2
+        let first = words.prefix(half)
+        let second = words.dropFirst(half)
+        func whole(_ words: ArraySlice<String>) -> String { words.joined(separator: " AND ") }
+        guard words.count > 2 else { return "(\(words.joined(separator: " OR ")))" }
+        let missingLater = "(\(whole(first)) AND \(allButOne(of: second)))"
+        let missingEarlier =
+            first.count == 1
+            ? "(\(whole(second)))" : "(\(allButOne(of: first)) AND \(whole(second)))"
+        return "(\(missingLater) OR \(missingEarlier))"
     }
 
     private static func eitherVersion(_ word: Substring) -> String? {
