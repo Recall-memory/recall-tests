@@ -1,0 +1,53 @@
+name: Quit again while closing
+
+on:
+  push:
+    branches: [test/second-quit]
+
+concurrency:
+  group: second-quit-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  second-quit:
+    name: ${{ matrix.version }}, ${{ matrix.mac }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+        version: ["1.0.10", "1.0.5"]
+        include:
+          - version: "1.0.10"
+            commit: 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
+            built: "52181950038"
+          - version: "1.0.5"
+            commit: c57be40cbdab409ad8bdf4eb1b393b997139aabf
+            built: "52043339462"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: zip
+          run-id: ${{ matrix.built }}
+          github-token: ${{ github.token }}
+      - name: Quit once, and quit again at different moments
+        timeout-minutes: 42
+        env:
+          RECALL_CLOUD_JOB: "1"
+        run: |
+          caffeinate -d -i /usr/bin/python3 -B Tests/SecondQuit/second.py zip/Recall-test-only.zip ${{ matrix.commit }} 7
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: second-quit-${{ matrix.version }}-${{ matrix.mac }}
+          path: ${{ runner.temp }}/sealed
+          retention-days: 7
