@@ -254,8 +254,8 @@ package struct CoverageReader: Sendable {
             let local = LocalOnlyMovie(
                 file: movie.file,
                 displayID: segment.displayID,
-                startedAt: segment.startedAt,
-                endedAt: segment.endedAt,
+                startedAt: found.page.start,
+                endedAt: found.page.end,
                 width: movie.width,
                 height: movie.height,
                 bytes: movie.bytes,
