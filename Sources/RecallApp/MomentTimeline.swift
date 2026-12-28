@@ -401,6 +401,9 @@ struct MomentTimeline: View {
             .onChange(of: player.currentLine, initial: true) {
                 if let current = player.currentLine { proxy.scrollTo(current, anchor: .center) }
             }
+            .onChange(of: player.window.map { Int($0.duration.rounded()) }) {
+                if let current = player.currentLine { proxy.scrollTo(current, anchor: .center) }
+            }
         }
         .accessibilityLabel(player.recent == nil ? "Selected moments" : "Recent moments")
     }
