@@ -1,0 +1,80 @@
+name: Ask ago
+
+on:
+  push:
+    branches: [test/ask-ago]
+
+permissions:
+  contents: read
+
+env:
+  BASE: 6e0c94af5db470c81d22d787c0ee28c004e5e13c
+  JUST_NOW: whatWasJustSaidAndSeenIsFound|theLastTenMinutesWithoutATopic|aLongWalkComesBackWhole|aNameSeenHundredsOfTimesIsFoundAgainAtOnce
+  SPEED: theNewestPagesOfALongHistoryAreTimed
+  SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 8
+
+jobs:
+  ask-ago:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+
+      - name: Build
+        timeout-minutes: 25
+        run: swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: Tests of the newest pages
+        timeout-minutes: 8
+        run: swift test --skip-build --filter 'LatestMomentsTests|LatestSegmentsTests|EmptiedPageTests|AskToolTests'
+
+      - name: Time of the newest pages in long made-up histories
+        if: always()
+        timeout-minutes: 25
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter "$SPEED" 2>&1 | tee "$RUNNER_TEMP/latest.txt"
+          test "$(grep -c "^LATEST COMPLETE" "$RUNNER_TEMP/latest.txt")" = 4
+
+      - name: What was just said
+        if: always()
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter "$JUST_NOW" 2>&1 | tee "$RUNNER_TEMP/now.txt"
+          for part in questions open often walk; do
+            grep -q "^JUSTNOW COMPLETE $part" "$RUNNER_TEMP/now.txt" || { echo "NO RESULT: $part"; exit 1; }
+          done
+          grep -E "^JUSTNOW (TOTAL ask|OPEN|OFTEN)" "$RUNNER_TEMP/now.txt"
+
+      - name: The other server tests
+        if: always()
+        timeout-minutes: 10
+        run: |
+          eval "$(scripts/ci.sh groups)"
+          swift test --skip-build --filter 'RecallServerTests\.' --skip "$probes|AskToolTests|$JUST_NOW"
+
+      - name: Build without the change for times ago
+        if: always()
+        timeout-minutes: 15
+        run: |
+          git checkout "$BASE" -- Sources Tests/RecallStorageTests/LatestMomentsTests.swift
+          rm Tests/RecallStorageTests/LatestMomentsSpeedTests.swift
+          rm Tests/RecallStorageTests/LatestSegmentsTests.swift
+          git diff --quiet "$BASE" -- Sources Package.swift
+          swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: Exactly the three tests for times ago fail without the change
+        if: always()
+        timeout-minutes: 5
+        run: |
+          swift test --skip-build --filter 'AskToolTests' > "$RUNNER_TEMP/old.txt" 2>&1 || true
+          grep "Test run with" "$RUNNER_TEMP/old.txt"
+          grep -oE '✘ Test [A-Za-z0-9]+\(.*failed after' "$RUNNER_TEMP/old.txt" | sed -E 's/✘ Test ([A-Za-z0-9]+)\(.*/\1/' | sort -u > "$RUNNER_TEMP/failed.txt"
+          printf '%s\n' aTimeAgoWithLittleAroundItGivesTheNearestFirst aTimeAgoWithoutATopicGivesWhatWasAroundIt weeksAgoLookAtTheDaysAroundTheNamedTime > "$RUNNER_TEMP/expected.txt"
+          diff "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/failed.txt"
+          echo "ASK AGO COMPLETE"
