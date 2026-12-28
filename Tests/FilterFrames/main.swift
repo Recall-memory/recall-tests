@@ -38,12 +38,15 @@ enum Window {
     private static var sources: [DispatchSourceSignal] = []
     private static var isBright = false
 
-    static func run(_ shape: Shape, shift: CGFloat) {
+    static func run(_ shape: Shape, shift: CGVector) {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         for index in 0..<(shape == .filler ? 8 : 1) {
             let window = NSWindow(
-                contentRect: shape.frame.offsetBy(dx: shift, dy: CGFloat(index) * 30),
+                contentRect: shape.frame.offsetBy(
+                    dx: shift.dx,
+                    dy: shift.dy + CGFloat(index) * 30
+                ),
                 styleMask: [.borderless],
                 backing: .buffered,
                 defer: false
@@ -308,6 +311,7 @@ struct Screens {
 
 struct Round {
     static let blocks = 4
+    nonisolated(unsafe) static var hasBegun = false
     static let changes = 60
 
     var name: String
@@ -338,6 +342,7 @@ struct Round {
     }
 
     func block(_ number: Int) async throws -> Block {
+        Self.hasBegun = true
         var block = Block()
         for index in 0..<Self.changes {
             let isOpening = index.isMultiple(of: 2)
@@ -371,22 +376,25 @@ func measure(program: String, other: String, isLoaded: Bool) async throws
 {
     let displays = try await content().displays.sorted { $0.frame.minX < $1.frame.minX }
     guard displays.count == 2 else { throw NotClear() }
-    let shifts = displays.map { String(Double($0.frame.minX)) }
+    let top = CGDisplayBounds(CGMainDisplayID()).height
+    let shifts = displays.map {
+        [String(Double($0.frame.minX)), String(Double(top - $0.frame.maxY))]
+    }
     var running: [Process] = []
     var hidden: [Process] = []
     do {
-        let unnamed = try started(other, ["window", Shape.unnamed.rawValue, shifts[1]])
+        let unnamed = try started(other, ["window", Shape.unnamed.rawValue] + shifts[1])
         hidden.append(unnamed)
-        let steady = try started(program, ["window", Shape.steady.rawValue, shifts[1]])
+        let steady = try started(program, ["window", Shape.steady.rawValue] + shifts[1])
         running.append(steady)
-        let marked = try started(program, ["window", Shape.marked.rawValue, shifts[1]])
+        let marked = try started(program, ["window", Shape.marked.rawValue] + shifts[1])
         running.append(marked)
-        let turning = try started(program, ["window", Shape.turning.rawValue, shifts[0]])
+        let turning = try started(program, ["window", Shape.turning.rawValue] + shifts[0])
         running.append(turning)
         if isLoaded {
             for index in 0..<40 {
                 let shift = shifts[index % 2]
-                running.append(try started(program, ["window", Shape.filler.rawValue, shift]))
+                running.append(try started(program, ["window", Shape.filler.rawValue] + shift))
             }
         }
         for process in running + hidden {
@@ -441,7 +449,7 @@ func run(program: String, other: String) async -> Bool {
         say("RESULT \(isEnough ? "A" : "few") \(total.changes) \(total.inside)")
         return true
     } catch {
-        say("RESULT C")
+        say("RESULT \(Round.hasBegun ? "C" : "S")")
         return false
     }
 }
@@ -496,8 +504,8 @@ guard ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true" else {
     print("Only for GitHub's Macs: it opens windows and records the screen.")
     exit(3)
 }
-if words.count == 3, words[0] == "window", let shape = Shape(rawValue: words[1]) {
-    Window.run(shape, shift: Double(words[2]) ?? 0)
+if words.count == 4, words[0] == "window", let shape = Shape(rawValue: words[1]) {
+    Window.run(shape, shift: CGVector(dx: Double(words[2]) ?? 0, dy: Double(words[3]) ?? 0))
 } else if words == ["busy"] {
     let limit = Instant.now + .seconds(1_500)
     while Instant.now < limit, getppid() != 1 {}
