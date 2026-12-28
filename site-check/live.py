@@ -87,10 +87,13 @@ def show_keys():
 try:
     if SIZE == "mac":
         call("POST", S + "/window/rect", {"width": 1024, "height": 700})
+    if BROWSER == "chrome":
+        call("POST", S + "/goog/cdp/execute", {"cmd": "Emulation.setEmulatedMedia", "params": {"features": [{"name": "prefers-reduced-motion", "value": "no-preference"}]}})
     call("POST", S + "/url", {"url": ADDRESS})
     time.sleep(5)
     size = js("return [innerWidth,innerHeight,document.documentElement.scrollWidth,location.href,document.title]")
     print("PAGE", KIND, json.dumps(size), flush=True)
+    print("MOVES", KIND, json.dumps(js("return {live:document.querySelector('.dive').classList.contains('live'),calm:matchMedia('(prefers-reduced-motion: reduce)').matches,webgl:!!document.createElement('canvas').getContext('webgl2')}")), flush=True)
     picture("1-top")
     tell(size[2] <= size[0], "no sideways scrolling")
     js(pathlib.Path(__file__).with_name("steps.js").read_text())
