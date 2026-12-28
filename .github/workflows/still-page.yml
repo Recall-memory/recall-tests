@@ -1,0 +1,49 @@
+name: A page that does not change
+
+on:
+  push:
+    branches: [test/still-page]
+
+concurrency:
+  group: still-page-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  still-page:
+    name: ${{ matrix.mac }}, turn ${{ matrix.turn }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mac: macos-26, turn: 1 }
+          - { mac: macos-26, turn: 2 }
+          - { mac: macos-15, turn: 3 }
+    env:
+      APP_COMMIT: 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: zip
+          run-id: 52181950038
+          github-token: ${{ github.token }}
+      - name: Switch between the page and another window
+        timeout-minutes: 22
+        run: |
+          set -o pipefail
+          caffeinate -d -i /usr/bin/python3 -B Tests/StillPage/still.py zip/Recall-test-only.zip ${{ matrix.turn }} 2>&1 | tee "$RUNNER_TEMP/still-page.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: still-page-${{ matrix.turn }}
+          path: ${{ runner.temp }}/still-page.txt
+          retention-days: 7
