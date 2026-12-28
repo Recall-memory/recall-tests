@@ -5,15 +5,14 @@ if os.environ.get("CLOUD_JOB") != "1" or subprocess.run(["/usr/sbin/sysctl", "-n
 here = pathlib.Path(__file__).resolve().parent
 work = pathlib.Path(sys.argv[1])
 out = pathlib.Path(sys.argv[2])
-BEGAN, SIZE, LIMIT = time.time(), 3_000_000, 1200
+BEGAN, SIZE, LIMIT = time.time(), 3_000_000, 1500
 OPTIONS = ["--no-first-run", "--no-default-browser-check"]
 BROWSERS = {
     "Google Chrome": ("com.google.Chrome", "chrome"),
     "Microsoft Edge": ("com.microsoft.edgemac", "edge"),
 }
-WAITS = (1, 3, 8)
-WAYS = ("letters", "into")
-COUNTS = (1, 10, 20)
+TABS = (1, 60)
+PHASE = 140
 notes, seen = [], {}
 
 
@@ -94,83 +93,51 @@ def show(name, folder, *where):
     return run("/usr/bin/open", "-a", name, *where, limit=30)
 
 
-def whose(text, a, b):
-    text = str(text)
-    return "new" if f"n={b}" in text or f"Title {b}" in text or f"Heading {b}" in text else "old" if f"n={a}" in text or f"Title {a}" in text or f"Heading {a}" in text else f"other {text[:60]!r}"
+def busy(on, running=[]):
+    while running:
+        running.pop().kill()
+    if on:
+        for _ in range(os.cpu_count() or 4):
+            running.append(subprocess.Popen(["/usr/bin/yes"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL))
 
 
-def one_round(look, hands, bundle, middle, name, number, way, wait, state):
-    a, b = f"{bundle[-4:]}{number:02d}a", f"{bundle[-4:]}{number:02d}b"
-    target = address(b, wait)
-    hands("key 37 cmd")
-    hands("type " + address(a, to=target if way in ("letters", "into") else ""))
-    hands("key 36")
-    if not wait_for("loaded", a, 20):
-        return note(f"ROUND {name} {state} {number} {way} wait {wait} NOT PLAYED, the first page")
-    time.sleep(1.5)
-    steps, reads, over = [], [], threading.Event()
-
-    def act():
-        if way == "letters":
-            hands("key 37 cmd")
-            steps.append((time.time(), "field chosen"))
-            hands("type zq")
-            steps.append((time.time(), "two letters typed"))
-            time.sleep(0.8)
-        steps.append((time.time(), "click"))
-        hands(f"click {middle[0]} {middle[1]}")
-        if way == "letters" and not wait_for("drawn", b, 1):
-            steps.append((time.time(), "second click"))
-            hands(f"click {middle[0]} {middle[1]}")
-        if way == "into" and wait_for("drawn", b, 15):
-            time.sleep(0.3)
-            steps.append((time.time(), "field chosen while loading"))
-            hands("key 37 cmd")
-        drawn = wait_for("drawn", b, 15)
-        time.sleep(max(0, (drawn or time.time()) + wait + 1.5 - time.time()))
-        over.set()
-
-    actor = threading.Thread(target=act, daemon=True)
-    actor.start()
-    while not over.is_set():
-        at = time.time()
-        try:
-            reads.append((at, json.loads(look("read " + bundle))))
-        except ValueError:
-            break
-        time.sleep(0.02)
-    actor.join(30)
-    drawn, loaded = seen.get(("drawn", b)), seen.get(("loaded", b))
-    if not drawn:
-        note(f"ROUND {name} {state} {number} {way} wait {wait} NOT PLAYED, the second page", [step for _, step in steps])
-        return note("   LAST LOOK", json.dumps(reads[-1][1])[:420] if reads else "none")
-    kinds = ("title", "document", "area", "bar", "heading")
-    start = next(at for at, step in steps if step == "click")
-    news = {kind: next((round(at - drawn, 2) for at, read in reads if at >= start and whose(read.get(kind), a, b) == "new"), None) for kind in kinds}
-    found = next((at_read for at_read, (at, read) in enumerate(reads) if at >= start and whose(read.get("title"), a, b) == "new"), None)
-    note(f"ROUND {name} {state} {number} {way} wait {wait} | loaded {loaded - drawn if loaded else -1:.2f} after drawn | first new, seconds after drawn", json.dumps(news))
-    if found is not None:
-        read = reads[found][1]
-        gap = reads[found][0] - reads[found - 1][0] if found else -1
-        note("   AT THE FIRST NEW TITLE", json.dumps({kind: whose(read.get(kind), a, b) for kind in kinds}), "focused", read.get("focused"), "loaded", read.get("loaded"), "progress", read.get("progress"), f"last look before it {gap:.2f} s earlier, this look took {read.get('ms')} ms")
-    marks, last = [(at, "STEP " + step) for at, step in steps], None
-    for at, read in reads:
-        now = {key: value for key, value in read.items() if key not in ("ms", "question")}
-        if now != last:
-            marks.append((at, json.dumps(now, ensure_ascii=False)[:420]))
-        last = now
-    for at, words in sorted(marks):
-        note(f"   {at - drawn:+.2f}", words)
-    return True
+def middle_and_worst(values):
+    values = sorted(values)
+    return {"count": len(values), "middle": values[len(values) // 2] if values else None, "worst": values[-5:]}
 
 
-def about(look, bundle, tabs, name):
-    said = look("about " + bundle)
-    note("FIELD", name, "tabs", tabs, said)
-    return json.loads(said)
+def phase(look, hands, bundle, name, tabs, load):
+    rows, missing = [], 0
+    until = time.time() + PHASE
+    look("mark " + bundle)
+    while time.time() < until:
+        hands("key 45 cmd")
+        row = json.loads(look("fresh " + bundle))
+        if "error" in row:
+            missing += 1
+            look("mark " + bundle)
+            continue
+        rows.append(row)
+        hands("key 13 cmd")
+        time.sleep(0.25)
+        look("mark " + bundle)
+    slow = [row for row in rows if row["first_us"] > 100_000]
+    twice = [row for row in slow if row["second_us"] > 100_000]
+    note("WINDOWS", name, "tabs", tabs, "load", load, json.dumps({
+        "new_windows": len(rows), "not_seen": missing, "first_over_100_ms": len(slow), "two_in_a_row": len(twice),
+        "first_us": middle_and_worst([row["first_us"] for row in rows]),
+        "second_us": middle_and_worst([row["second_us"] for row in rows]),
+        "questions": 20 * sum("unanswered" in row for row in rows),
+        "unanswered": sum(row.get("unanswered", 0) for row in rows),
+        "slowest_question_us": middle_and_worst([row["question_slowest_us"] for row in rows if "question_slowest_us" in row]),
+        "question_over_250_ms": sum(row.get("question_slowest_us", 0) > 250_000 for row in rows),
+        "first_without_field": sum(not row["first_found"] for row in rows),
+        "second_without_field": sum(not row["second_found"] for row in rows),
+    }))
 
 
 def main():
+    note("CORES", os.cpu_count())
     note("ACCESS", run(work / "look", "access")[1], "MACOS", run("/usr/bin/sw_vers", "-productVersion")[1])
     look, hands = Helper("read"), Helper("hands")
     played = 0
@@ -184,29 +151,21 @@ def main():
         show(name, folder, address(first))
         note("START", name, bool(wait_for("loaded", first, 90)), run("/usr/bin/defaults", "read", app + "/Contents/Info", "CFBundleShortVersionString")[1])
         time.sleep(3)
-        try:
-            place = about(look, bundle, 1, name)
-            middle = (place["x"], place["y"])
-        except (ValueError, KeyError):
-            note("NO WINDOW", name)
-            continue
-        rounds = [(way, wait) for _ in range(2) for way in WAYS for wait in WAITS]
-        random.Random(5).shuffle(rounds)
-        for number, (way, wait) in enumerate(rounds):
-            if time.time() - BEGAN > LIMIT - 300:
-                note("NO TIME", name, number)
-                break
-            played += one_round(look, hands, bundle, middle, name, number, way, wait, "plain") is True
-        opened = 1
-        for count in COUNTS:
-            while opened < count:
-                n = f"{bundle[-4:]}w{opened:02d}a"
-                show(name, folder, "--new-window", address(n))
-                wait_for("loaded", n, 20)
-                opened += 1
-            time.sleep(3)
-            for turn in range(3):
-                note("MANY", name, "windows wanted", count, "turn", turn, look("many " + bundle))
+        for tabs in TABS:
+            if tabs > 1:
+                show(name, folder, *[address(f"{bundle[-4:]}t{at:02d}a") for at in range(tabs - 1)])
+                wait_for("loaded", f"{bundle[-4:]}t{tabs - 2:02d}a", 60)
+                time.sleep(5)
+            for load in ("quiet", "busy"):
+                busy(load == "busy")
+                time.sleep(3)
+                try:
+                    phase(look, hands, bundle, name, tabs, load)
+                    played += 1
+                except (ValueError, KeyError) as problem:
+                    note("PHASE BROKEN", name, tabs, load, repr(problem))
+                finally:
+                    busy(False)
         run("/usr/bin/killall", "-KILL", name)
         time.sleep(2)
     note("PLAYED", played)
@@ -233,6 +192,7 @@ try:
     main()
 except BaseException:
     note("STOPPED", traceback.format_exc()[-2000:])
+busy(False)
 signal.alarm(0)
 sealed = False
 try:

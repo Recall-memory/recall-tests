@@ -61,6 +61,7 @@ final class Reader {
     var label = "none"
     var before = -1
     var walk = -1
+    var known: [AXUIElement] = []
 
     init(_ process: pid_t) {
         app = AXUIElementCreateApplication(process)
@@ -217,6 +218,45 @@ final class Reader {
         ]
     }
 
+    func mark() -> [String: Any] {
+        known = value(app, "AXWindows") as? [AXUIElement] ?? []
+        return ["windows": known.count]
+    }
+
+    func fresh() -> [String: Any] {
+        let end = Date().addingTimeInterval(4)
+        while Date() < end {
+            let listed = value(app, "AXWindows") as? [AXUIElement] ?? []
+            guard let window = listed.first(where: { one in !known.contains { CFEqual($0, one) } }) else {
+                usleep(10_000)
+                continue
+            }
+            known = listed
+            var found: (AXUIElement?, Int) = (nil, 0)
+            let first = microseconds { found = bar(in: window) }
+            let firstFound = found.0 != nil
+            let second = microseconds { found = bar(in: window) }
+            guard let field = found.0 else {
+                return ["first_us": first, "first_found": firstFound, "second_us": second, "second_found": false]
+            }
+            var asked: [Int] = []
+            var unanswered = 0
+            for _ in 0..<20 {
+                var answer: [AnyObject]?
+                asked.append(microseconds { answer = several(field, ["AXRole", "AXValue", "AXFocused", "AXWindow"]) })
+                if answer == nil { unanswered += 1 }
+                usleep(20_000)
+            }
+            asked.sort()
+            return [
+                "first_us": first, "first_found": firstFound, "second_us": second, "second_found": true,
+                "elements_before": found.1, "question_middle_us": asked[asked.count / 2],
+                "question_slowest_us": asked.last ?? -1, "unanswered": unanswered,
+            ]
+        }
+        return ["error": "no new window"]
+    }
+
     func enhance() -> [String: Any] {
         let result = AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
         return ["enhanced": Int(result.rawValue)]
@@ -254,6 +294,8 @@ func serveReads() {
         case "about": line(reader!.1.about())
         case "enhance": line(reader!.1.enhance())
         case "many": line(reader!.1.many())
+        case "mark": line(reader!.1.mark())
+        case "fresh": line(reader!.1.fresh())
         default: line(reader!.1.read())
         }
     }

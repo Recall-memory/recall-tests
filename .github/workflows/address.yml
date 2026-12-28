@@ -1,8 +1,8 @@
-name: Window count
+name: Window time
 
 on:
   push:
-    branches: [test/window-count]
+    branches: [test/window-time]
 
 permissions:
   contents: read
