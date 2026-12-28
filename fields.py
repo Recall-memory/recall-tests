@@ -124,7 +124,7 @@ def phase(look, hands, bundle, name, tabs, load):
     slow = [row for row in rows if row["first_us"] > 100_000]
     twice = [row for row in slow if row["second_us"] > 100_000]
     note("WINDOWS", name, "tabs", tabs, "load", load, json.dumps({
-        "new_windows": len(rows), "not_seen": missing, "first_over_100_ms": len(slow), "two_in_a_row": len(twice),
+        "new_windows": len(rows), "not_seen": missing, "first_over_100_ms": len(slow), "first_over_200_ms": sum(row["first_us"] > 200_000 for row in rows), "second_over_200_ms": sum(row["second_us"] > 200_000 for row in slow), "two_in_a_row": len(twice),
         "first_us": middle_and_worst([row["first_us"] for row in rows]),
         "second_us": middle_and_worst([row["second_us"] for row in rows]),
         "questions": 20 * sum("unanswered" in row for row in rows),
