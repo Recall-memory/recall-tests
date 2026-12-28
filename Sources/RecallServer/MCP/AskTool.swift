@@ -1148,9 +1148,11 @@ enum AskTool {
                     "The question names a time but no topic, so these are only its newest records, not matches for words."
                 )
             }
-            if answer.short, pageSpan(question, in: scope)?.isCut == true {
+            if let pages = pageSpan(question, in: scope), pages.isCut,
+                answer.short || answer.shown.contains(where: { $0.record.end < pages.since })
+            {
                 lines.append(
-                    "Only screen pages from the last 31 days of the asked time were looked at. A topic or an earlier until finds older ones."
+                    "Screen pages were looked at only for the last 31 days of the asked time. A topic or an earlier until can find older ones."
                 )
             }
             if question.asksOwnWords, scope.audio {

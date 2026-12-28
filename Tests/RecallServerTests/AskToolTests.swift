@@ -2146,7 +2146,7 @@ struct AskToolTests {
 
     private static let longTime = "What was on my screen in the last 1000 hours?"
     private static let cutNote =
-        "Only screen pages from the last 31 days of the asked time were looked at."
+        "Screen pages were looked at only for the last 31 days of the asked time."
 
     @Test func aLongTimeWithoutATopicLooksAtItsLast31DaysAndSaysSo() async throws {
         let day = try AskDay()
@@ -2189,6 +2189,13 @@ struct AskToolTests {
         #expect(said.times == ["2026-11-11T18:00:00Z"] && !said.note.contains(Self.cutNote))
         let both = try await day.ask("What happened in the last 1000 hours?")
         #expect(both.times == ["2026-11-11T18:00:00Z"] && both.note.contains(Self.cutNote))
+        for minute in 11..<15 {
+            try day.speech("2026-11-11T18:\(minute):00Z", "Remark \(minute).")
+        }
+        try day.screen("2026-11-18T18:00:00Z", "Later drawing.")
+        let full = try await day.ask("What happened in the last 1000 hours?")
+        #expect(full.results.count == 5 && full.note.contains(Self.cutNote))
+        #expect(!full.text.contains("Later drawing"))
     }
 
     @Test func theNoteAboutALongTimeNeverDependsOnHiddenPages() async throws {
