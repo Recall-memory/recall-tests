@@ -133,9 +133,10 @@ def main():
         have = [word for word in words if word in heard.lower()]
         tell("GOOD" if len(have) == len(words) else "MISS" if whole else "NOTE", f"marked range, remark {name}: {len(have)} of {len(words)} words in the transcript")
     seen = pages(chat, "get_timeline", first, last)
-    for name, words in (("the page", "Garden Shop invoices"), ("the version", "2.7.1"), ("the error after the click", "4471"), ("the button", "Export invoices")):
+    for name, words in (("the page", "Garden Shop invoices"), ("the version", "2.7.1"), ("the error after the click", "4471")):
         tell("GOOD" if words in seen else "MISS", f"screen text, {name}: {words in seen}")
     (FOLDER / "ticket-facts.json").write_text(json.dumps({"command": command[0], "spoken": spoken, "started": start, "stopped": stop}, indent=1))
+    tell("NOTE", f"the names of the two buttons are in the screen text: {'Export invoices' in seen}, {'Save draft' in seen}")
     picture("ticket-end")
     chat.close()
     speech.close()

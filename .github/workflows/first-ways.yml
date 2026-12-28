@@ -6,31 +6,14 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: first-ways-with-key
+  group: first-ways-second
   cancel-in-progress: false
 
 jobs:
-  build:
-    if: github.repository == 'Recall-memory/recall-tests'
-    runs-on: macos-26
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - run: swiftc -typecheck -swift-version 5 stranger/drive.swift
-      - run: python3 -I stranger/test-key.py && RECALL_SIGN_IDENTITY=- scripts/build-app.sh
-      - run: ditto -ck --keepParent build/Recall.app Recall.zip
-      - uses: actions/upload-artifact@v7
-        with:
-          name: app-key-in-a-file
-          path: Recall.zip
-          retention-days: 3
-
   ways:
-    needs: build
     if: github.repository == 'Recall-memory/recall-tests'
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 30
@@ -38,16 +21,28 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        mac: [macos-26, macos-15]
-        ways: ["ticket", "ai", "picker eager no later", "quick mic close twice"]
+        include:
+          - { mac: macos-26, ways: ticket, name: ticket }
+          - { mac: xcode-27, ways: ticket, name: ticket }
+          - { mac: macos-15, ways: ticket, name: ticket }
+          - { mac: macos-15, ways: ai, name: ai }
+          - { mac: macos-26, ways: replay, name: replay }
+          - { mac: xcode-27, ways: replay, name: replay }
+          - { mac: macos-26, ways: picker eager no later, name: a }
+          - { mac: macos-26, ways: close twice, name: b }
+          - { mac: macos-15, ways: picker eager no later, name: a }
+          - { mac: macos-15, ways: quick mic close twice, name: b }
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
           sparse-checkout: stranger
+      - run: swiftc -typecheck -swift-version 5 stranger/drive.swift
       - uses: actions/download-artifact@v8
         with:
           name: app-key-in-a-file
+          run-id: 52261809881
+          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/app
       - name: The ways
         timeout-minutes: 25
@@ -58,7 +53,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
-          name: ways-${{ matrix.mac }}-${{ matrix.ways == 'ticket' && 'ticket' || matrix.ways == 'ai' && 'ai' || startsWith(matrix.ways, 'picker') && 'a' || 'b' }}
+          name: ways-${{ matrix.mac }}-${{ matrix.name }}
           path: ${{ runner.temp }}/walk
           if-no-files-found: warn
           retention-days: 3

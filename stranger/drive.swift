@@ -927,20 +927,29 @@ func quitAndOpen() { restart(); show(welcome()); spin(2) }
 func allowAll() {
     allowByScript("kTCCServiceAccessibility"); allowByScript("kTCCServiceScreenCapture"); allowByScript("kTCCServiceMicrophone"); quitAndOpen()
 }
+func trustedNow() -> Bool { appState()["accessibilityTrusted"] as? Bool == true || allowed("Accessibility") }
+func giveAccessibility() {
+    allowByScript("kTCCServiceAccessibility"); let given = Date()
+    DistributedNotificationCenter.default().postNotificationName(Notification.Name("com.apple.accessibility.api"), object: nil, userInfo: nil, deliverImmediately: true)
+    if wait(20, trustedNow) { event("note", "Accessibility reached the running Recall after \(Int(Date().timeIntervalSince(given))) s") } else {
+        event("note", "The script's way of giving Accessibility doesn't reach a running Recall, so it's opened again"); restart()
+        if !wait(15, trustedNow) { event("note", "Accessibility isn't there after opening it again either, so this way isn't tested") }
+    }
+}
 func wayEager() {
     begin("Start recording at once, nothing allowed"); startNow(); spin(3)
     while question(true, 4) {}
     sees("eager after start"); check(has("can't record yet") || has("Access needed"), "It says that access is missing", "It doesn't say that access is missing")
     _ = menuNow("eager after start"); keepStatus("eager after start")
     if pressRecall("Review Permissions") { spin(3); sees("eager review"); check(has("Accessibility"), "Review Permissions shows them", "Review Permissions shows no permissions") } else { event("miss", "No Review Permissions button") }
-    allowByScript("kTCCServiceAccessibility"); let given = Date()
+    giveAccessibility(); let given = Date()
     let going = wait(60) { appState()["state"] as? String == "recording" }
     check(going, "Recording \(Int(Date().timeIntervalSince(given))) s after Accessibility, without opening Recall again", "Not recording 60 s after Accessibility, state \(appState()["state"] ?? "none")")
     sees("eager with access"); _ = menuNow("eager with access"); keepStatus("eager with access")
     let t = noteOnScreen("Garden", "The purple harbor lantern is number 4417."); spin(10); findAfter("eager", "purple harbor", "harbor", t)
 }
 func wayNo() {
-    begin("Say no first"); allowByScript("kTCCServiceAccessibility"); show(welcome())
+    begin("Say no first"); giveAccessibility(); show(welcome())
     if pressRecall("Screen & System Audio Recording: Allow"), wait(25, { settingsPane() != nil }) {
         spin(4); closeSettings(); check(wait(6) { helper() == nil }, "The drag panel went with System Settings", "The drag panel stays without System Settings"); show(welcome()); sees("no after closing settings")
     } else { event("miss", "Screen recording opened no System Settings") }
@@ -957,7 +966,7 @@ func wayNo() {
     let t = noteOnScreen("Garden", "The purple harbor lantern is number 4417."); spin(10); findAfter("no", "purple harbor", "harbor", t)
 }
 func wayLater() {
-    begin("Screen recording allowed, Recall not opened again"); allowByScript("kTCCServiceAccessibility"); show(welcome())
+    begin("Screen recording allowed, Recall not opened again"); giveAccessibility(); show(welcome())
     if pressRecall("Microphone: ") { _ = question(true, 12) }
     allowByScript("kTCCServiceScreenCapture"); show(welcome()); spin(4); sees("later before start")
     startNow(); while question(true, 8) {}
@@ -974,7 +983,7 @@ func wayClose() {
     if let w = welcome(), let x = element(w, "AXCloseButton") { press(x) }; wait(4) { welcome() == nil }
     tool("/usr/bin/open", [installed]); let back = wait(6) { !seen().isEmpty }; spin(1); sees("opened again after closing"); check(back, "Opening Recall again shows a window", "Opening Recall again shows nothing")
     if welcome() == nil || recallButton("Start recording") == nil { openMenu(); pick("Finish Setup"); wait(6) { recallButton("Start recording") != nil } }
-    allowByScript("kTCCServiceAccessibility"); show(welcome()); startNow(); while question(true, 6) {}
+    giveAccessibility(); show(welcome()); startNow(); while question(true, 6) {}
     let t = noteOnScreen("Garden", "The purple harbor lantern is number 4417."); spin(10); findAfter("close", "purple harbor", "harbor", t)
 }
 func copies() -> Int { NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier == "io.github.harsha0912.recall" && !$0.isTerminated }.count }
@@ -982,7 +991,7 @@ func wayTwice() {
     event("step", "Open Recall twice"); start("/usr/bin/open", [installed]); spin(0.4); start("/usr/bin/open", [installed]); spin(1); start("/usr/bin/open", [installed])
     check(wait(40) { welcome() != nil }, "The welcome window came", "The welcome window didn't come"); spin(4)
     check(copies() == 1, "One Recall runs", "\(copies()) copies of Recall run"); sees("twice")
-    allowByScript("kTCCServiceAccessibility"); show(welcome()); startNow(); while question(true, 6) {}
+    giveAccessibility(); show(welcome()); startNow(); while question(true, 6) {}
     spin(3); _ = pressRecall("Done"); spin(2)
     tool("/usr/bin/open", [installed]); let back = wait(6) { !seen().isEmpty }; spin(1); sees("opened while recording"); check(back, "Opening it while it records shows a window", "Opening it while it records shows nothing")
     closeSearch(); for _ in 0..<2 where !seen().isEmpty { key(13, .maskCommand); spin(0.8) }
@@ -1036,12 +1045,21 @@ func openShortcuts() {
     openMenu(); pick("Settings"); wait(8) { !seen().isEmpty }; spin(1.5)
     if let e = recallHas({ e in ["AXButton", "AXStaticText", "AXRow", "AXCell"].contains(role(e)) && words(e).contains("Shortcuts") }) { press(e); spin(2) } else { event("miss", "Settings has no Shortcuts") }
 }
-func markerSwitch() -> AXUIElement? { recallHas { e in ["AXCheckBox", "AXSwitch"].contains(role(e)) && words(e).contains { $0.contains("Enable time marker") } } }
+func markerSwitch() -> AXUIElement? {
+    guard let pid = recallPid() else { return nil }
+    let all = windows(pid), kinds = ["AXCheckBox", "AXSwitch"]
+    if let direct = collect(all, { kinds.contains(role($0)) && words($0).contains { $0.contains("Enable time marker") } }).first { return direct }
+    guard let label = collect(all, { role($0) == "AXStaticText" && words($0).contains { $0.hasPrefix("Enable time marker") } }).compactMap(frame).first else { return nil }
+    return collect(all) { kinds.contains(role($0)) }.first { e in frame(e).map { abs($0.midY - label.midY) < 14 && $0.minX > label.minX } ?? false }
+}
+func welcomeOrSettings() -> CGRect? { recallPid().flatMap { windows($0).first }.flatMap(frame) }
 func setMarker() {
     openShortcuts(); guard let e = markerSwitch() else { event("miss", "The time marker has no switch"); sees("shortcuts"); return }
     AXUIElementPerformAction(e, "AXScrollToVisible" as CFString); spin(1); picture("marker-off")
-    if !isOn(e) { AXUIElementPerformAction(e, "AXPress" as CFString); spin(2) }
-    event("note", "The marker's switch is on \(markerSwitch().map(isOn) ?? false)")
+    if !isOn(e) { press(e); spin(2) }
+    if markerSwitch().map(isOn) != true, let e = markerSwitch() { event("note", "The click didn't turn it on, a script presses it"); AXUIElementPerformAction(e, "AXPress" as CFString); spin(2) }
+    check(markerSwitch().map(isOn) ?? false, "The marker's switch is on", "The marker's switch doesn't go on")
+    if let w = welcomeOrSettings() { glide(CGPoint(x: w.maxX - 220, y: w.maxY - 90)); for _ in 0..<14 { CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap); spin(0.05) }; spin(1) }
 }
 func markerSays() -> String { seen().first { $0.contains("Fn to start") || $0.contains("Fn once to start") || $0.contains("confirm this Mac") || $0.contains("Marking") && $0.contains("now") || $0.contains("Time marking") || $0.contains("monitor Fn") || $0.contains("verify this session") } ?? "none of the known texts" }
 func markerOn() {
@@ -1088,6 +1106,35 @@ func pressShop(_ part: Double, _ name: String) {
     click(CGPoint(x: w.minX + 260, y: w.minY + part)); spin(0.6); picture("clicked-\(name)"); say("CLICKED \(name) \(Date().timeIntervalSince1970 - 0.6)")
 }
 func settingsLike(_ bundle: String) -> CGRect? { running(bundle).flatMap { windows($0.processIdentifier).first }.flatMap(frame) }
+func wayReplay() {
+    begin("A fresh picture in Replay"); allowAll(); startNow(); while question(true, 10) {}
+    _ = pressRecall("Done"); spin(1)
+    let site = folder + "/site"; try? FileManager.default.createDirectory(atPath: site, withIntermediateDirectories: true)
+    let list = [Moment(words: "Copper Falcon", code: "71", color: "#b3400f", stay: 25, moving: false, kind: "a still page"), Moment(words: "Silver Meadow", code: "72", color: "#1f6f43", stay: 25, moving: false, kind: "a still page")]
+    for (i, m) in list.enumerated() { try? page(m).write(toFile: "\(site)/\(i).html", atomically: true, encoding: .utf8) }
+    start("/usr/bin/python3", ["-I", "-m", "http.server", "8123", "--bind", "127.0.0.1", "--directory", site]); spin(3); desk(); spin(4)
+    for (i, rest) in [(0, 45.0), (1, 75.0)] {
+        let m = list[i], name = "replay-\(i + 1)", first = m.words.lowercased().split(separator: " ")[0]
+        openPage(i); check(wait(20) { running(chrome).map { windows($0.processIdentifier).contains { words($0).contains { $0.contains(m.words) } } } ?? false }, "\(name): the page is open", "\(name): the page didn't open")
+        fill(chrome); let shownAt = Date(); spin(m.stay); picture("\(name)-page"); desk(); spin(rest)
+        func age() -> Int { Int(Date().timeIntervalSince(shownAt)) }
+        openMenu(); pick("Replay Last 30 Seconds"); let asked = Date()
+        guard wait(8, timelineOpen) else { event("miss", "\(name): Replay didn't open"); picture("\(name)-none"); continue }
+        spin(1); if let five = recallHas({ e in ["AXRadioButton", "AXButton"].contains(role(e)) && words(e).contains { $0 == "5m" || $0.hasPrefix("5 min") || $0.contains("5 minutes") } }) { press(five); spin(2) } else { event("note", "\(name): no button for 5 minutes") }
+        let line = { recallHas { e in identifier(e).hasPrefix("recall.search.timeline.line.") && (words(e) + collect([e]) { _ in true }.flatMap(words)).contains { $0.lowercased().contains(first) } } }
+        guard wait(20, { line() != nil }), let hit = line() else { event("miss", "\(name): the page isn't in Replay's list, \(age()) s after it was shown"); picture("\(name)-not-listed"); if let p = recallPid() { tree(p, name) }; closeAll(); continue }
+        AXUIElementPerformAction(hit, "AXScrollToVisible" as CFString); spin(0.5); press(hit); let chosen = Date(); var last = ""
+        let there = wait(45) { let now = stageNow(); if now.0 != last { last = now.0; say("STAGE \(name) after \(String(format: "%.1f", Date().timeIntervalSince(chosen))): \(now.0) \(now.2)") }; return now.1 != nil }
+        guard there, let small = stageNow().1.flatMap(frame) else { event("note", "\(name): no picture within 45 s, it says \(last), page \(age()) s old"); picture("\(name)-no-picture"); closeAll(); continue }
+        event("note", "\(name): picture \(String(format: "%.1f", Date().timeIntervalSince(chosen))) s after choosing the page, \(String(format: "%.1f", Date().timeIntervalSince(asked))) s after opening Replay, page \(age()) s old, \(stageNow().2)")
+        spin(1); picture("\(name)-small"); say("SMALL \(small)")
+        if let e = recallHas({ identifier($0) == "recall.search.timeline.expand" }) { press(e); spin(2) }
+        if let large = stageNow().1.flatMap(frame) { picture("\(name)-large"); shoot("\(name)-large", m, large) } else { event("note", "\(name): the picture was gone in the larger view") }
+        if let e = recallHas({ identifier($0) == "recall.search.timeline.expand" }) { press(e); spin(1) }
+        closeAll()
+    }
+    keepStatus("replay at the end"); tool("/usr/bin/pkill", ["-f", "http.server 8123"])
+}
 func wayPicker() {
     begin("Say no to the private window picker"); allowAll(); startNow()
     if !question(false, 15) { event("note", "macOS didn't ask about the window picker, this way isn't tested") }
@@ -1100,7 +1147,7 @@ glide(CGPoint(x: 660, y: 540), 0.3); spin(1)
 let plans: [String: [() -> Void]] = [
     "probe": [stepProbe], "first": [stepAccessibility, stepFirstPanel], "panel": [stepAccessibility, stepPanel], "return": [stepAccessibility, stepReturn, stepPlus], "web": [stepWeb], "install": [stepInstall], "open": [stepOpen, stepWelcome, stepPaused],
     "allow": [stepAccessibility, stepScreen, stepMicrophone, stepRest], "start": [stepStart], "show": [stepShow],
-    "way-eager": [wayEager], "way-no": [wayNo], "way-later": [wayLater], "way-close": [wayClose], "way-twice": [wayTwice], "way-quick": [wayQuick], "way-picker": [wayPicker], "way-mic": [wayMic], "way-ready": [wayReady],
+    "way-eager": [wayEager], "way-no": [wayNo], "way-later": [wayLater], "way-close": [wayClose], "way-twice": [wayTwice], "way-quick": [wayQuick], "way-picker": [wayPicker], "way-mic": [wayMic], "way-ready": [wayReady], "way-replay": [wayReplay],
     "marker-on": [markerOn], "mark-start": [markStart], "mark-stop": [markStop], "shop": [shopPage], "shop-export": [{ pressShop(300, "export") }], "shop-save": [{ pressShop(520, "save") }],
     "find": [stepNote, stepSearch, stepMenu], "again": [stepAgain],
 ]
