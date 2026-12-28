@@ -65,5 +65,5 @@ jobs:
           name: window-scenes-${{ matrix.mac }}
           path: |
             ${{ runner.temp }}/scenes.txt
-            ${{ runner.temp }}/kept
+            ${{ runner.temp }}/sealed
           retention-days: 7

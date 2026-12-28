@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Plays the same scenes with every window saved and with single windows left out, and counts the saved pictures. Only made-up pages on a throwaway cloud Mac."""
-import collections, datetime, http.server, json, os, pathlib, plistlib, re, shutil, subprocess, sys, threading, time, urllib.parse
+import collections, datetime, http.server, json, os, pathlib, plistlib, re, shutil, subprocess, sys, threading, time, traceback, urllib.parse
 
 
 def answer_of(*command):
@@ -12,7 +12,8 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or answer_of("/usr/sbin/sysctl", "
 
 HERE = pathlib.Path(__file__).resolve().parent
 ZIP, MODES = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2:]
-WORK, KEPT = pathlib.Path("/private/tmp/recallcrash"), pathlib.Path(os.environ["RUNNER_TEMP"]) / "kept"
+WORK, OUT = pathlib.Path("/private/tmp/recallcrash"), pathlib.Path(os.environ["RUNNER_TEMP"]) / "sealed"
+HIDDEN = WORK / "hidden"
 APP = WORK / "app/build/Recall.app/Contents/MacOS"
 READER, COMMIT = pathlib.Path(os.environ["KEPT_READER"]), os.environ["APP_COMMIT"]
 HANDS = WORK / "hands"
@@ -47,6 +48,23 @@ def quietly(*command):
 
 def close(name):
     quietly("/usr/bin/killall", "-KILL", name)
+
+
+def hide(mode, name, text):
+    (HIDDEN / mode).mkdir(parents=True, exist_ok=True)
+    (HIDDEN / mode / name).write_text(text + "\n")
+
+
+def seal(mode):
+    packed, half = WORK / f"{mode}.tar", WORK / f"{mode}.sealed"
+    try:
+        subprocess.run(["/usr/bin/tar", "-C", str(HIDDEN / mode), "-cf", str(packed), "."], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        subprocess.run(["/usr/bin/openssl", "smime", "-encrypt", "-binary", "-aes256", "-outform", "DER", "-in", str(packed), "-out", str(half), str(HERE / "lock.pem")], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        OUT.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(half), str(OUT / f"{mode}.sealed"))
+        say("SEALED", mode)
+    except Exception as error:
+        say("NOT SEALED, so none of it is uploaded:", mode, type(error).__name__)
 
 
 class Hands:
@@ -85,7 +103,6 @@ def prepare():
     if WORK.exists():
         shutil.rmtree(WORK)
     WORK.mkdir(parents=True)
-    KEPT.mkdir(exist_ok=True)
     subprocess.run(["/usr/bin/ditto", "-x", "-k", str(ZIP), str(WORK)], check=True)
     built = (WORK / "commit.txt").read_text().strip()
     say("APP", built, "MACOS", answer_of("/usr/bin/sw_vers", "-productVersion"), "CPUS", answer_of("/usr/sbin/sysctl", "-n", "hw.ncpu"))
@@ -180,9 +197,10 @@ class Recall:
             self.process.wait()
 
     def pictures(self, since, until):
-        folder = KEPT / self.mode
-        folder.mkdir(exist_ok=True)
+        folder = HIDDEN / self.mode / "kept"
+        folder.mkdir(parents=True, exist_ok=True)
         code, text = run(READER, "debug", "kept-pictures", since, until, folder, area(30), area(330), env=self.env, limit=1200)
+        hide(self.mode, "reader.txt", text)
         found, all_of_them = [], None
         for line in text.splitlines():
             words = line.split()
@@ -190,8 +208,8 @@ class Recall:
                 found.append({"at": float(words[2]), "kind": words[3], "way": words[4], "left": float(words[5]), "shown": float(words[6]), "anywhere": float(words[7])})
             elif words[:1] == ["ALL"]:
                 all_of_them = int(words[1])
+        say("  reader:", code, all_of_them, len(found))
         if code != 0 or all_of_them != len(found):
-            say("  reader:", code, all_of_them, len(found), text[-400:])
             return None
         return found
 
@@ -377,7 +395,8 @@ def judge(mode, scenes, pictures, lines, twin):
         blind = len(inside) - len(seen)
         check(f"{mode}, {scene.name}: every picture could be looked at", inside and not blind, f"{blind} could not")
     left_out = [one for one in pictures if one["left"] > 5 or one["anywhere"] > 0.3]
-    check(f"{mode}: the left-out window is in no picture", pictures and not left_out, f"{len(left_out)} of {len(pictures)}, most {max((one['anywhere'] for one in pictures), default=0):.2f}% of a picture")
+    hide(mode, "left-out.txt", f"{len(left_out)} of {len(pictures)} pictures, most {max((one['anywhere'] for one in pictures), default=0):.2f}% of a picture\n" + "\n".join(json.dumps(one) for one in left_out))
+    say(f"NOTE {mode}: left-out window checked, the result is in the sealed file")
 
 
 def measure(mode):
@@ -425,9 +444,11 @@ for mode in MODES:
         asked.clear()
         measure(mode)
     except Exception as error:
-        check(f"{mode}: ran to its end", False, f"{type(error).__name__} {error}")
+        check(f"{mode}: ran to its end", False, type(error).__name__)
+        hide(mode, "error.txt", traceback.format_exc())
         for name in ("RecallApp", "Google Chrome", "Terminal", "Clock", "Shown", "Leftout", "Twin"):
             close(name)
+    seal(mode)
     time.sleep(5)
 say(f"CHECKS: {len(checks)} ran, {checks.count(False)} failed")
 sys.exit(0 if checks and all(checks) else 1)

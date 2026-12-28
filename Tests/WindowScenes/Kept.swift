@@ -81,6 +81,7 @@ struct KeptPicturesCommand: ParsableCommand {
         let areas = (Self.area(firstArea), Self.area(secondArea))
         var held: (name: String, bytes: Data)?
         var written = 0
+        var spare: [(name: String, image: CGImage)] = []
         for (index, picture) in pictures.enumerated() {
             let kind = picture.local == nil ? "ordinary" : "local"
             let line = "SEEN \(picture.display) \(picture.capturedAt.timeIntervalSince1970) \(kind)"
@@ -118,15 +119,24 @@ struct KeptPicturesCommand: ParsableCommand {
             )
             fflush(nil)
             let isOdd = shares.first > 5 || shares.firstAnywhere > 0.3 || shares.second < 50
-            guard index.isMultiple(of: 120) || isOdd && written < 12 else { continue }
-            if isOdd { written += 1 }
-            try? FrameReader.writePNG(
-                image,
-                to: URL(fileURLWithPath: folder).appendingPathComponent("\(kind)-\(index).png")
-            )
+            let name = "\(kind)-\(index).png"
+            if !index.isMultiple(of: 120) {
+                guard isOdd, written < 12 else {
+                    if spare.count < 12 { spare.append((name, image)) }
+                    continue
+                }
+                written += 1
+            }
+            write(image, name: name)
         }
+        for one in spare.prefix(12 - written) { write(one.image, name: one.name) }
         print("ALL \(pictures.count)")
         fflush(nil)
+    }
+
+    private func write(_ image: CGImage, name: String) {
+        let file = URL(fileURLWithPath: folder).appendingPathComponent(name)
+        try? FrameReader.writePNG(image, to: file)
     }
 
     private static func area(_ text: String) -> CGRect {
