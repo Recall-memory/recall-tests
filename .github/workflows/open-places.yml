@@ -1,0 +1,44 @@
+name: Apps in different folders
+
+on:
+  push:
+    branches: [test/open-places]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: open-places
+  cancel-in-progress: false
+
+jobs:
+  places:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15, macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: stranger
+      - name: Get the released app
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/Recall.zip" https://github.com/Harsha0912/recall/releases/download/v1.0.10/Recall-1.0.10.zip
+          echo "c702063dd3c5c60572f0729340aa679c3b3f18ec4915ac9ed4ff36aa6dc6c217  $RUNNER_TEMP/Recall.zip" | shasum -a 256 -c -
+      - name: Open a made-up app from each folder
+        timeout-minutes: 25
+        env:
+          WAYS: places
+          MINUTES: 22
+        run: bash stranger/first.sh ways "$RUNNER_TEMP/Recall.zip" 1 "$RUNNER_TEMP/walk"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: places-${{ matrix.mac }}
+          path: ${{ runner.temp }}/walk
+          if-no-files-found: warn
+          retention-days: 3
