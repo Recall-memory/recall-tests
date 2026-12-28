@@ -1890,9 +1890,6 @@ struct AskToolTests {
         let time = try #require(reply.fields["read"]?.objectValue?["time"]?.objectValue)
         #expect(time["since"] == "2026-12-21T17:50:00Z")
         #expect(time["until"] == "2026-12-21T18:00:00Z")
-        let open = try await day.ask("What did I say in the last 10 minutes?")
-        #expect(open.results.isEmpty)
-        #expect(open.next.first?["tool"] == "get_timeline")
     }
 
     @Test func whatWasJustSaidIsFoundBehindManyOlderMentions() async throws {
@@ -1959,6 +1956,117 @@ struct AskToolTests {
         let question = AskQuestion(text, now: now, zone: chicago)
         #expect(question.time?.since == since.map(utc), "\(text)")
         #expect(question.terms.map(\.shown) == ["login", "button"], "\(text)")
+    }
+
+    private func recentDay() throws -> AskDay {
+        let day = try AskDay()
+        try day.speech("2026-12-21T17:58:00Z", "Make the header sticky.")
+        try day.speech("2026-12-21T17:52:00Z", "The gear opens the wrong panel.")
+        try day.speech("2026-12-21T17:20:00Z", "Lunch is at noon.")
+        try day.screen("2026-12-21T17:56:00Z", "Acme settings, profile, billing.")
+        try day.screen("2026-12-21T16:00:00Z", "The last 10 minutes of the film.")
+        try day.screen(
+            "2026-12-21T17:57:00Z",
+            "Secret page",
+            app: "Vault",
+            bundle: "example.vault",
+            title: "Vault"
+        )
+        try day.screen(
+            "2026-12-21T17:59:00Z",
+            "Search window",
+            app: OwnApp.name,
+            bundle: OwnApp.bundleID,
+            title: "Search"
+        )
+        try day.configure(#"{"claudeHiddenBundleIDs":["example.vault"]}"#)
+        return day
+    }
+
+    @Test(arguments: [
+        ("What did I say in the last 10 minutes?", ["17:58", "17:52"], "get_transcript"),
+        ("What did I just say?", ["17:58"], "get_transcript"),
+        ("What happened in the last ten minutes?", ["17:58", "17:56", "17:52"], "get_timeline"),
+        ("Summarize the past 10 minutes.", ["17:58", "17:56", "17:52"], "get_timeline"),
+        ("What was on my screen in the last 5 minutes?", ["17:56"], "get_timeline"),
+    ])
+    func aTimeWithoutATopicGivesItsNewestRecords(text: String, times: [String], tool: String)
+        async throws
+    {
+        let day = try recentDay()
+        defer { day.remove() }
+        let reply = try await day.ask(text)
+        #expect(reply.times == times.map { "2026-12-21T\($0):00Z" }, "\(text)")
+        #expect(!reply.weak && !reply.note.contains("No close match"), "\(text)")
+        #expect(reply.results.allSatisfy { $0["match"] == "asked time" && $0["matched"] == nil })
+        #expect(!reply.text.contains("Vault") && !reply.text.contains("Search window"))
+        #expect(reply.next.count == 1)
+        let step = try #require(reply.next.first)
+        #expect(step["tool"]?.stringValue == tool, "\(text)")
+        let bounds = try #require(step["arguments"]?.objectValue)
+        let short = text.contains("just") || text.contains("5 minutes")
+        #expect(bounds["since"]?.stringValue == "2026-12-21T17:\(short ? 55 : 50):00Z", "\(text)")
+        #expect(bounds["until"] == "2026-12-21T18:00:00Z", "\(text)")
+    }
+
+    @Test func aTimeWithoutATopicStaysInsideTheAskedScope() async throws {
+        let day = try recentDay()
+        defer { day.remove() }
+        let all = "What happened in the last 10 minutes?"
+        let one = try await day.ask(all, ["limit": .integer(1)])
+        #expect(one.times == ["2026-12-21T17:58:00Z"])
+        let cut = try await day.ask(
+            all,
+            ["since": "2026-12-21T17:51:00Z", "until": "2026-12-21T17:57:00Z"]
+        )
+        #expect(cut.times == ["2026-12-21T17:56:00Z", "2026-12-21T17:52:00Z"])
+        #expect(
+            cut.next.first?["arguments"]?.objectValue?["since"] == "2026-12-21T17:51:00Z"
+                && cut.next.first?["arguments"]?.objectValue?["until"] == "2026-12-21T17:57:00Z"
+        )
+        let screen = try await day.ask(all, ["kind": "screen"])
+        #expect(screen.times == ["2026-12-21T17:56:00Z"] && screen.next.isEmpty)
+        let app = try await day.ask(all, ["app": "Notes"])
+        #expect(app.times == ["2026-12-21T17:56:00Z"] && app.next.isEmpty)
+        let hidden = try await day.ask(all, ["app": "Vault"])
+        #expect(hidden.results.isEmpty)
+        let apart = try await day.ask(all, ["until": "2026-12-21T12:00:00Z"])
+        #expect(apart.results.isEmpty && apart.next.isEmpty)
+        let none = try await day.ask("What did I say 3 hours ago?")
+        #expect(none.results.isEmpty && none.next.first?["tool"] == "get_transcript")
+        #expect(none.note.contains("Absence is not proof"))
+        let untimed = try await day.ask("What happened?")
+        #expect(untimed.results.isEmpty && untimed.note.contains("no searchable words"))
+    }
+
+    @Test func aTimeWithoutATopicDropsWhatIsDeletedOrHiddenDuringTheCall() async throws {
+        let day = try recentDay()
+        defer { day.remove() }
+        let database = day.database
+        let folder = day.folder
+        let reply = try await day.direct("What happened in the last 10 minutes?") {
+            _ = try database.transcripts.delete(
+                from: utc("2026-12-21T17:58:00Z"),
+                to: utc("2026-12-21T17:58:01Z")
+            )
+            try AskDay.write(
+                #"{"claudeHiddenBundleIDs":["example.vault","example.notes"]}"#,
+                in: folder
+            )
+        }
+        #expect(reply.times == ["2026-12-21T17:52:00Z"])
+        #expect(!reply.text.contains("sticky") && !reply.text.contains("Acme"))
+        #expect(reply.note.contains("2 matches were deleted, changed or hidden during this call"))
+    }
+
+    @Test func aTimeWithoutATopicMasksSecrets() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        let secret = "Zq8vN3pL0xR7"
+        try day.screen("2026-12-21T17:56:00Z", "release notes password: \(secret) end")
+        let reply = try await day.ask("What happened in the last 10 minutes?")
+        #expect(reply.times == ["2026-12-21T17:56:00Z"])
+        #expect(!reply.text.contains(secret) && reply.text.contains("[REDACTED"))
     }
 
     @Test func aClockTimeKeepsAWeekScaleWindow() throws {
