@@ -140,6 +140,10 @@ private let signsThatHide = [
         "Work secret", "Work - secret",
         ExclusionList(bundleIDs: [], hosts: [], privateWindowMarkers: ["Work - secret"])
     ),
+    (
+        "Work secret", "Work secret\u{2026}",
+        ExclusionList(bundleIDs: [], hosts: [], privateWindowMarkers: ["secret\u{2026}"])
+    ),
 ]
 
 @Test(arguments: signsThatHide)
