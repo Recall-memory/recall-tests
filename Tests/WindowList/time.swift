@@ -72,7 +72,7 @@ else {
 let name = CommandLine.arguments[2]
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let windows = makeWindows(count)
+let windows = MainActor.assumeIsolated { makeWindows(count) }
 
 Thread.detachNewThread {
     let limit = ContinuousClock.now + .seconds(30)
