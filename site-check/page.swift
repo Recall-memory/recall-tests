@@ -127,6 +127,38 @@ struct Page: UIViewRepresentable {
             await shot("cover-\(name)")
         }
     }
+    func ended(within seconds: Double) async -> Bool {
+        var gone = 0.0
+        while gone < seconds {
+            if await ask("String(film.start.hidden)") == "false" { return true }
+            await rest(0.5); gone += 0.5
+        }
+        return false
+    }
+    func ending() async {
+        holder.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
+        await rest(3)
+        _ = await ask("""
+        window.seenFilm=[];for(const n of ['playing','pause','waiting','stalled','seeking','seeked','ended','error'])film.m.addEventListener(n,()=>seenFilm.push(n+' '+film.m.currentTime.toFixed(1)));
+        film.see();film.start.click();'ok'
+        """)
+        await reaches(1)
+        _ = await ask("film.to(98);'ok'")
+        let ranOut = await ended(within: 45)
+        await rest(2)
+        let end = await ask("film.state()")
+        judge(ranOut && end.contains("Watch again"), "the film runs from 98 s to its end, and the cover comes back \(end)")
+        say("film events \(await ask("JSON.stringify(seenFilm)"))")
+        await shot("ran-out")
+        guard ranOut else { return }
+        _ = await ask("film.start.click();'ok'")
+        await rest(4)
+        let again = await number("film.m.currentTime"), paused = await ask("String(film.m.paused)")
+        judge(again > 0.5 && again < 10 && paused == "false", "Watch again plays from the start, at \(again)")
+        _ = await ask("seenFilm.length=0;film.to(film.m.duration-2.5);'ok'")
+        let jumped = await ended(within: 15)
+        say("NOTE a jump to 2.5 s before the end: \(jumped ? "ends" : "doesn't end") \(await ask("JSON.stringify(seenFilm)")) \(await ask("film.state()"))")
+    }
     func fold() async {
         _ = await ask(ROW + ";'ok'")
         var place = ""
@@ -151,7 +183,7 @@ struct Page: UIViewRepresentable {
             let lines = await ask("String([...document.querySelectorAll('p')].filter(e=>e.checkVisibility()&&/^On your (phone|iPad)\\?\\s*Open recall-memory.com on your Mac\\.$/.test(e.innerText.trim())).length)")
             judge((Int(lines) ?? 0) >= 1, "the line that points to the Mac is in sight \(lines) times")
             judge(await ask("String([...document.querySelectorAll('a')].filter(e=>e.checkVisibility()&&/\\.dmg$/.test(e.href)).length)") == "0", "no button leads to the file")
-            if CommandLine.arguments.contains("cover") { await covers(); say("end"); return }
+            if CommandLine.arguments.contains("cover") { await covers(); await ending(); say("end"); return }
             if CommandLine.arguments.contains("film") { await playFilm(); await fold(); say("end"); return }
             let short = CommandLine.arguments.contains("row")
             if short { await shot("top"); await row(); await fold() }
