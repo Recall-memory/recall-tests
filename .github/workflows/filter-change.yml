@@ -1,0 +1,24 @@
+name: Filter change test
+
+on:
+  push:
+    branches: [test/filter-change]
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 8
+    env:
+      CLOUD_JOB: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash Tests/FilterChange/run.sh
