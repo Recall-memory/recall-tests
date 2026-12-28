@@ -705,6 +705,7 @@ final class Test {
         var trials: [Trial] = []
         var failed = 0
         var early: [Double] = []
+        var leaving: [Double] = []
         var later: [Int] = []
         var program: Program?
         for index in 0..<times {
@@ -737,7 +738,8 @@ final class Test {
                     try await Task.sleep(for: .milliseconds(1_300))
                     continue
                 }
-                early.append(time)
+                early.append(time.early)
+                leaving.append(time.leaving)
             }
             let area = looks.shown.filter { ids.contains($0.key) }.map(\.value.frame)
                 .max { $0.width * $0.height < $1.width * $1.height }
@@ -799,6 +801,9 @@ final class Test {
             "  still exists after 1.3 s: \(trials.filter { $0.stays > 0 }.count), after 10 s more: \(later)"
         )
         if !early.isEmpty {
+            print(
+                "  still listed after it was sent to the Dock: \(spread(leaving)); \(over(leaving))"
+            )
             let before = early.filter { $0 > 0 }
             print(
                 "  drawn before the first look with it: \(before.count) of \(early.count), \(spread(before))"
@@ -812,10 +817,10 @@ final class Test {
         _ window: Listed,
         beside old: Set<UInt32>,
         _ watch: Watch
-    ) async throws -> Double? {
+    ) async throws -> (early: Double, leaving: Double)? {
         let open = hostTime()
         program.say("shrink")
-        guard looks.waitForEnd(of: [window.id], seconds: 4) != nil else { return nil }
+        guard let left = looks.waitForEnd(of: [window.id], seconds: 4) else { return nil }
         try await Task.sleep(for: .milliseconds(1_300))
         let asked = hostTime()
         program.say("back")
@@ -832,7 +837,7 @@ final class Test {
             let at = looks.cameAt(window.id),
             let first = pictures.first(where: { $0.drawn >= asked && fields.isShown(in: $0) })
         else { return nil }
-        return at - first.drawn
+        return (at - first.drawn, left - open)
     }
 
     private func browse(
