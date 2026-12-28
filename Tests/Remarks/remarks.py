@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 """Speaks made-up remarks over made-up pages and writes down what comes back: the words, the screen text and the pictures.
 Only for a throwaway cloud Mac. Usage: remarks.py ZIP REMARKS.json 1|2 off|on words|pictures"""
-import json, os, pathlib, plistlib, queue, re, shutil, subprocess, sys, threading, time
+import html, http.server, json, os, pathlib, plistlib, queue, re, shutil, subprocess, sys, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "BothDisplays"))
@@ -597,6 +597,47 @@ def keep_logs(began):
         shutil.copy2(file, OUT / "app.log")
 
 
+def web_pages(memory):
+    class Pages(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            number = self.path.strip("/")
+            page = PAGES.get(int(number)) if number.isdigit() else None
+            title = html.escape(page["title"]) if page else ""
+            lines = "".join(f"<p>{html.escape(line)}</p>" for line in page["lines"]) if page else ""
+            buttons = "".join(f"<p><button>{html.escape(name)}</button></p>" for name in page["buttons"]) if page else ""
+            body = f"<!doctype html><meta charset=utf-8><title>{title}</title><h1>{title}</h1>{lines}{buttons}".encode()
+            self.send_response(200 if page else 404)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *words):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    found = []
+    try:
+        for browser in ("Safari", "Google Chrome"):
+            if not pathlib.Path(f"/Applications/{browser}.app").exists():
+                kit.say("  WEB", browser, "isn't on this Mac")
+                continue
+            for number in (1, 3):
+                began = time.time()
+                kit.run("/usr/bin/open", "-a", browser, f"http://127.0.0.1:{server.server_port}/{number}")
+                time.sleep(25)
+                page = memory.call("get_timeline", since=utc(began), limit=100)
+                entries = [entry for entry in page["entries"] if entry["kind"] == "screen" and entry.get("app") == browser]
+                text = plain(" ".join(entry["text"] for entry in entries))
+                parts = {kind: {word: plain(word) in text for word in PAGES[number][kind]} for kind in ("lines", "buttons")}
+                kit.say("  WEB", browser, "page", number, "entries", len(entries), json.dumps(parts))
+                found.append({"browser": browser, "page": number, "saved": parts, "answer": page})
+    finally:
+        server.shutdown()
+        (OUT / "web.json").write_text(json.dumps(found, indent=1))
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     kit.prepare()
@@ -676,6 +717,11 @@ def main():
     (OUT / f"{name}.json").write_text(json.dumps(shaped(name, pictures, dropped, talk), default=str))
     for born, kind, size in pieces(recall, first):
         kit.say("  FILE", born, "s", kind, size)
+    if only:
+        try:
+            web_pages(memory)
+        except Exception as error:
+            trouble("the web pages", error)
     recall.quit()
     return all("ended" in remark and (not only or "words_after" in remark) for remark in PLAN["remarks"])
 
