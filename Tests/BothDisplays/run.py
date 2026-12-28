@@ -314,10 +314,13 @@ try:
     prepare()
     for case in CASES:
         say("CASE", case)
+        mouse = WORK / f"mouse-{case}.log"
+        spawn(mouse, WORK / "page", "mouse")
         try:
             CASE[case]()
         except Exception as error:
             check(f"{case}: ran to its end", False, f"{type(error).__name__} {error}")
+        say(" ", mouse.read_text().strip().splitlines()[-1:])
         for child in children:
             end(child)
 finally:

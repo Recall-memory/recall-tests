@@ -155,6 +155,27 @@ if words.count == 3, words[1] == "look" {
             display == CGMainDisplayID() ? "main" : "other"
         )
     }
+} else if words.count == 2, words[1] == "mouse" {
+    let source = CGEventSource(stateID: .hidSystemState)
+    var turn = 0
+    while getppid() != 1 {
+        turn += 1
+        CGEvent(
+            mouseEventSource: source,
+            mouseType: .mouseMoved,
+            mouseCursorPosition: CGPoint(x: 300 + turn % 40, y: 60),
+            mouseButton: .left
+        )?.post(tap: .cghidEventTap)
+        if let anyInput = CGEventType(rawValue: ~0), turn % 10 == 1 {
+            usleep(200_000)
+            let waited = CGEventSource.secondsSinceLastEventType(
+                .combinedSessionState,
+                eventType: anyInput
+            )
+            print("MOUSE", turn, String(format: "last input %.1f s ago", waited))
+        }
+        sleep(4)
+    }
 } else if words.count == 5, words[1] == "page", let display = UInt32(words[2]) {
     let app = NSApplication.shared
     let color =
