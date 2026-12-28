@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Control</title>
+<body style="margin:40px;background:#fff">
+<canvas id="three" width="300" height="300"></canvas>
+<canvas id="flat" width="300" height="300"></canvas>
+<script>
+const gl = document.querySelector("#three").getContext("webgl2", { antialias: false, alpha: false });
+const flat = document.querySelector("#flat").getContext("2d");
+flat.fillStyle = "rgb(0,255,0)";
+flat.fillRect(0, 0, 300, 300);
+const facts = { webgl2: !!gl };
+if (gl) {
+  gl.clearColor(1, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  const read = new Uint8Array(4);
+  gl.readPixels(150, 150, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, read);
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  Object.assign(facts, { read: [...read], error: gl.getError(), card: gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) });
+}
+window.facts = facts;
+</script>

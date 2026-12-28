@@ -18,6 +18,7 @@ path = sys.argv[1]; text = open(path).read(); assert text.count("<head>") == 1
 open(path, "w").write(text.replace("<head>", "<head><script>const real=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(kind,...rest){return String(kind).startsWith('webgl')?null:real.call(this,kind,...rest)};</script>"))
 P
 cp -R "$p/www/new" "$p/www/moving"
+cp "$here/control.html" "$p/www/control.html"
 python3 -I - "$p/www/moving/index.html" <<'P'
 import sys
 path = sys.argv[1]; text = open(path).read(); assert text.count("<head>") == 1
