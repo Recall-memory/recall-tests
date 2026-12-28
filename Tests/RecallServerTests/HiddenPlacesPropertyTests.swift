@@ -501,6 +501,7 @@ extension History {
     private static let questions = [
         "ledger", "ledger plan", "ledgr plan", "led*", "\"ledger plan\"", "TypeError ledger",
         "what was the ledger plan", "when did I open the ledger",
+        "What happened in the last 100 hours?", "What was I doing 5 hours ago?",
     ]
 
     private mutating func question() -> [String: JSONValue] {

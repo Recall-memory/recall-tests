@@ -53,7 +53,10 @@ struct LatestSegmentsTests {
     @Test func speechThatBeganBeforeTheTimeIsFound() throws {
         let temp = try TempDatabase()
         let database = try temp.openDatabase()
-        let lines = [(-900.0, -870.0, "over"), (-620, -590, "across"), (-60, -50, "in")]
+        let lines = [
+            (-18_000.0, -300.0, "long"), (-900, -870, "over"), (-620, -590, "across"),
+            (-60, -50, "in"),
+        ]
         for (start, end, text) in lines {
             try database.transcripts.insert(
                 TranscriptRecord(
@@ -70,6 +73,6 @@ struct LatestSegmentsTests {
             micOnly: true,
             limit: 30
         )
-        #expect(found.map(\.text) == ["in", "across"])
+        #expect(found.map(\.text) == ["in", "across", "long"])
     }
 }

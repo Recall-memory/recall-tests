@@ -303,13 +303,18 @@ enum AskTool {
         func joined(_ terms: [AskQuestion.Term]) -> String {
             terms.map(\.search).joined(separator: " ")
         }
-        func look(for terms: [AskQuestion.Term], stage: Int) throws {
+        func look(
+            for terms: [AskQuestion.Term],
+            stage: Int,
+            during time: AskQuestion.Time? = nil
+        ) throws {
             let other = terms.map { $0.version ? "v" + $0.search : $0.search }
             try run(
                 joined(terms),
                 phrase: false,
                 stage: stage,
-                also: terms.contains(where: \.version) ? other.joined(separator: " ") : nil
+                also: terms.contains(where: \.version) ? other.joined(separator: " ") : nil,
+                during: time
             )
         }
         func complete() -> Int {
@@ -320,7 +325,7 @@ enum AskTool {
         }
         if let time = question.time, scope.since == nil, scope.until == nil {
             if !words.isEmpty {
-                try run(joined(words), phrase: false, stage: 1, during: time)
+                try look(for: words, stage: 1, during: time)
             } else if let phrase = question.phrases.first {
                 try run(phrase.search, phrase: true, stage: 0, during: time)
             }
@@ -356,7 +361,7 @@ enum AskTool {
         if question.asksOnlyTime, let range = askedSpan(question, in: scope) {
             let source = scope.screen && scope.audio ? question.source : nil
             let pages = pageSpan(question, in: scope)
-            let named = question.time?.ago?.named ?? range.until
+            let named = question.time?.named ?? range.until
             let split = min(max(named, range.since), range.until)
             var closest: [Record] = []
             if range.since < split {
@@ -738,7 +743,7 @@ enum AskTool {
         let latestFirst = !question.wording.isDisjoint(with: [.decision, .correction, .declined])
         scored.sort { left, right in
             if question.asksOnlyTime {
-                if let named = question.time?.ago?.named {
+                if let named = question.time?.named {
                     let away = (
                         distance(from: left.record, to: named),
                         distance(from: right.record, to: named)
@@ -788,8 +793,8 @@ enum AskTool {
             let range = askedSpan(question, in: scope)
         else { return nil }
         var latest = range.until
-        if let ago = question.time?.ago {
-            latest = min(max(ago.named, range.since).addingTimeInterval(lookBack / 2), latest)
+        if let named = question.time?.named {
+            latest = min(max(named, range.since).addingTimeInterval(lookBack / 2), latest)
         }
         let earliest = latest.addingTimeInterval(-lookBack)
         return (
@@ -1126,6 +1131,10 @@ enum AskTool {
                 lines.append(
                     "No close match. The question has no searchable words. Add a name, a quoted phrase or a time range."
                 )
+            } else if question.asksOnlyTime {
+                lines.append(
+                    "Nothing found from the asked time in permitted history. Absence is not proof: it may be paused, hidden, deleted or not captured."
+                )
             } else {
                 lines.append(
                     "No close match in permitted history. Absence is not proof: it may be worded differently, paused, hidden, deleted or not captured."
@@ -1189,7 +1198,7 @@ enum AskTool {
         if question.asksOnlyTime {
             if !answer.shown.isEmpty {
                 lines.append(
-                    question.time?.ago == nil
+                    question.time?.named == nil
                         ? "The question names a time but no topic, so these are only its newest records, not matches for words."
                         : "The question names a time but no topic, so these are only the records closest to it, not matches for words."
                 )
@@ -1201,9 +1210,9 @@ enum AskTool {
                     })
             {
                 lines.append(
-                    question.time?.ago == nil
+                    question.time?.named == nil
                         ? "Screen pages were looked at only for the last 31 days of the asked time. A topic or an earlier until can find older ones."
-                        : "Screen pages were looked at only for about 31 days around the asked time. A topic can find others."
+                        : "Screen pages were looked at only in the part of the asked time closest to the named time, at most 31 days. A topic can find others."
                 )
             }
             if question.asksOwnWords, scope.audio {
@@ -1260,8 +1269,20 @@ enum AskTool {
                 ]
             }
             guard scope.app == nil, scope.kind == .all else { return [] }
+            var why = "Browse the asked time."
+            let times = answer.shown.map(\.record.time)
+            if let named = answer.question.time?.named, let first = times.min(),
+                let last = times.max(),
+                let near = formats.span(
+                    max(min(first, named).addingTimeInterval(-context), range.since),
+                    min(max(last, named).addingTimeInterval(context), range.until)
+                )
+            {
+                bounds = near
+                why = "Browse what was around the named time."
+            }
             bounds["limit"] = "20"
-            return [call("get_timeline", bounds, "Browse the asked time.")]
+            return [call("get_timeline", bounds, why)]
         }
         var next: [JSONValue] = []
         let strong = answer.shown.filter { !$0.weak }
@@ -1504,7 +1525,8 @@ enum AskTool {
                 ]),
                 "since": .object([
                     "type": "string",
-                    "description": "Only from, like 2h or 2026-11-28. Times in q only rank.",
+                    "description":
+                        "Only from, like 2h or 2026-11-28. Times in q only rank, unless q has no topic.",
                 ]),
                 "until": .object([
                     "type": "string", "description": "Only before, like 30m.",

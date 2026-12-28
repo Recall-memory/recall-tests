@@ -30,10 +30,6 @@ struct AskQuestion: Equatable, Sendable {
             let half: Bool
         }
 
-        struct Ago: Equatable, Sendable {
-            let named: Date
-        }
-
         let said: String
         let since: Date
         let until: Date
@@ -41,7 +37,7 @@ struct AskQuestion: Equatable, Sendable {
         var day: Day?
         var clock: Clock?
         var isVague = false
-        var ago: Ago?
+        var named: Date?
 
         func mentioned(in tokens: [String], text: String) -> Bool {
             if let weekday, tokens.contains(AskQuestion.weekdays[weekday]) { return true }
@@ -390,7 +386,9 @@ struct AskQuestion: Equatable, Sendable {
         let between: Set<String> = ["just", "ve", "have", "already"]
         let verbs: Set<String> = ["say", "said", "saying", "mention", "mentioned"]
         for index in pieces.indices.dropFirst() where pieces[index] == "i" {
-            guard ["did", "have", "had", "was", "what", "everything"].contains(pieces[index - 1])
+            guard
+                ["did", "have", "had", "was", "what", "everything", "it", "thing", "things"]
+                    .contains(pieces[index - 1])
             else { continue }
             let next = pieces.dropFirst(index + 1).first(where: { !between.contains($0) })
             if let next, verbs.contains(next) { return true }
@@ -757,10 +755,14 @@ struct AskQuestion: Equatable, Sendable {
 
     private static let within: Set<String> = ["in", "within", "during", "over", "for", "from"]
 
-    private static let beforeLately = within.union([
-        "the", "my", "our", "since", "about", "me", "say", "said", "see", "saw", "hear", "heard",
-        "do", "done", "happen", "happened", "show",
-    ])
+    private static let beforeLately = within.union(["the", "my", "our", "these"])
+
+    private static func asksForSummary(_ keys: [String], before index: Int) -> Bool {
+        guard index > 0 else { return false }
+        let position = ["of", "for", "the"].contains(keys[index - 1]) ? index - 2 : index - 1
+        return position >= 0
+            && ["summarize", "summarise", "summary", "recap"].contains(keys[position])
+    }
 
     private static let andAHalf = ["and", "a", "half"]
 
@@ -846,7 +848,7 @@ struct AskQuestion: Equatable, Sendable {
         }
         guard !(index + 1...last).contains(where: { parted[$0] }) else { return nil }
         let next = keys.indices.contains(last + 1) && !parted[last + 1] ? keys[last + 1] : nil
-        guard next != "of", next != "before" else { return nil }
+        guard next != "of", next != "before", next != "ago" else { return nil }
         if next != nil {
             let more = next == "and" ? last + 2 : last + 1
             if key(more) == "half" { return nil }
@@ -860,14 +862,15 @@ struct AskQuestion: Equatable, Sendable {
         }
         let modifies = next.map { isContent($0) && !sourceVerbs.contains($0) } ?? false
         let before = index > 0 && !parted[index] ? keys[index - 1] : nil
+        let summarized = before != nil && asksForSummary(keys, before: index)
         if bare {
             let lead = before == "the" && index > 1 ? keys[index - 2] : before
-            let inside = lead.map(within.contains) ?? false
+            let inside = summarized || lead.map(within.contains) ?? false
             guard keys[end] == "hour" ? inside || !modifies : inside && !modifies,
                 !keys[end].hasSuffix("s")
             else { return nil }
         } else {
-            guard before.map(beforeLately.contains) ?? true,
+            guard summarized || before.map(beforeLately.contains) ?? true,
                 !modifies || keys[end].hasSuffix("s")
             else { return nil }
         }
@@ -919,7 +922,7 @@ struct AskQuestion: Equatable, Sendable {
             : (since: hour(17, of: today), until: day(1))
         var coarse = false
         var weekdayAsked: Int?
-        var agoAsked: Time.Ago?
+        var named: Date?
         var dayAsked: Time.Day?
         for (index, key) in keys.enumerated() where window == nil {
             let next = keys.indices.contains(index + 1) ? keys[index + 1] : nil
@@ -1003,7 +1006,7 @@ struct AskQuestion: Equatable, Sendable {
                 window = (
                     said, middle.addingTimeInterval(-margin), middle.addingTimeInterval(margin)
                 )
-                agoAsked = Time.Ago(named: middle)
+                named = middle
             } else if let date = isoDay(key, calendar) {
                 window = ([index], date, day(1, from: date))
                 dayLevel = true
@@ -1090,7 +1093,7 @@ struct AskQuestion: Equatable, Sendable {
             _ given: (hour: Int, minute: Int, half: Bool, used: [Int]),
             _ part: (said: [Int], since: Date, until: Date),
             goesBack: Bool
-        ) -> (said: [Int], since: Date, until: Date)? {
+        ) -> (said: [Int], since: Date, until: Date, named: Date?)? {
             var clock = given
             if let end = clock.used.max(), keys.indices.contains(end + 1), !clock.half,
                 (1...12).contains(clock.hour), ["a m", "p m"].contains(keys[end + 1])
@@ -1132,14 +1135,16 @@ struct AskQuestion: Equatable, Sendable {
             }.sorted { distance($0) < distance($1) }
             let around = keys.indices.contains(first - 1) && keys[first - 1] == "around"
             let said = part.said + clock.used + (around ? [first - 1] : [])
-            let whole = (said, part.since, part.until)
+            let whole = (said, part.since, part.until, Date?.none)
             guard var moment = moments.first else { return nil }
             let nearest: TimeInterval = moment < part.until ? 3_600 : 7_201
             guard distance(moment) <= nearest else { return settled ? nil : whole }
             if distance(moment) == distance(moments[1]) { return whole }
             while moment > now, goesBack { moment = day(-1, from: moment) }
             guard moment <= now else { return whole }
-            return (said, moment.addingTimeInterval(-3_600), moment.addingTimeInterval(3_600))
+            return (
+                said, moment.addingTimeInterval(-3_600), moment.addingTimeInterval(3_600), moment
+            )
         }
         var extra: [Int] = []
         var clockAsked: Time.Clock?
@@ -1148,8 +1153,8 @@ struct AskQuestion: Equatable, Sendable {
         } else if let near = clockAt.flatMap({ found in
             part.flatMap { beside(found, $0, goesBack: goesBack) }
         }) {
-            window = near
-            agoAsked = nil
+            window = (near.said, near.since, near.until)
+            named = near.named
         } else if let clockAt {
             if window == nil {
                 clockAsked = Time.Clock(
@@ -1169,10 +1174,15 @@ struct AskQuestion: Equatable, Sendable {
             if !dayLevel, moment > now { moment = day(-1, from: moment) }
             let said = (dayLevel ? window?.said ?? [] : []) + clockAt.used
             window = (said, moment.addingTimeInterval(-3_600), moment.addingTimeInterval(3_600))
-            agoAsked = nil
+            named = moment
         }
         guard let window else { return nil }
         let words = window.said.sorted().map { keys[$0] }.joined(separator: " ")
+        if var lead = window.said.min(), lead > 0, !parted[lead] {
+            lead -= 1
+            if lead > 0, keys[lead] == "the", !parted[lead] { lead -= 1 }
+            if ["during", "within", "around"].contains(keys[lead]) { extra.append(lead) }
+        }
         let containsNow = window.since <= now && now < window.until
         let until =
             containsNow ? max(now, window.since.addingTimeInterval(1)) : window.until
@@ -1185,7 +1195,7 @@ struct AskQuestion: Equatable, Sendable {
                 day: dayAsked,
                 clock: clockAsked,
                 isVague: isVague,
-                ago: agoAsked
+                named: named
             ),
             used: Set(window.said + extra)
         )

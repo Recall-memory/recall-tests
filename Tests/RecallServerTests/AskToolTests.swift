@@ -1807,8 +1807,31 @@ struct AskToolTests {
             #expect(time.until == now, "\(text)")
             #expect(question.terms.map(\.shown) == ["login", "button"], "\(text)")
         }
-        let short = AskQuestion("What did I say last 10 minutes?", now: now, zone: chicago)
-        #expect(short.time?.since == now.addingTimeInterval(-600) && short.isEmpty)
+    }
+
+    @Test(arguments: [
+        ("Summarize last 10 minutes.", 600.0), ("Give me a summary of last 2 hours.", 7_200),
+        ("Last 10 minutes, what did I say?", 600), ("Recap the last minute.", 60),
+        ("What happened these past 10 minutes?", 600),
+    ])
+    func aShortTimeIsReadInASummaryOrAtTheBeginning(text: String, length: Double) {
+        let question = AskQuestion(text, now: now, zone: chicago)
+        #expect(question.time?.since == now.addingTimeInterval(-length), "\(text)")
+        #expect(question.asksOnlyTime, "\(text)")
+    }
+
+    @Test(arguments: [
+        "Did the show last two hours?", "Did the call we saw last 2 hours?",
+        "How long did what I heard last, 10 minutes?", "What did I say last 10 minutes?",
+    ])
+    func lastWithoutItsArticleIsNoTime(text: String) {
+        #expect(AskQuestion(text, now: now, zone: chicago).time == nil, "\(text)")
+    }
+
+    @Test func lastBesideAnAgoIsNotTheTime() {
+        let question = AskQuestion("What did I say last, 10 minutes ago?", now: now, zone: chicago)
+        #expect(question.time?.since == now.addingTimeInterval(-900))
+        #expect(question.time?.until == now.addingTimeInterval(-300))
     }
 
     @Test(arguments: [
@@ -2129,7 +2152,7 @@ struct AskToolTests {
             candidates: found.enumerated().map {
                 AskTool.Found(.screen($0.element), stage: 4, order: $0.offset)
             },
-            question: AskQuestion("What did I see in the last 10 days?", now: now, zone: chicago),
+            question: AskQuestion("What did I see in the last 240 hours?", now: now, zone: chicago),
             words: []
         )
         let checked = try queries.refreshingClaudeFilter().underCurrentRules {
@@ -2229,6 +2252,97 @@ struct AskToolTests {
         }
     }
 
+    @Test(arguments: [
+        "What happened during the last hour?", "What did I say within the last 10 minutes?",
+        "What was I doing around 3pm?", "What was I doing around 10 minutes ago?",
+        "What was on my screen during the past 2 hours?", "What did I say around noon yesterday?",
+    ])
+    func wordsBesideATimeAreNoTopic(text: String) {
+        #expect(AskQuestion(text, now: now, zone: chicago).asksOnlyTime, "\(text)")
+    }
+
+    @Test(arguments: [
+        ("What did I say within the last 10 minutes about the login?", ["login"]),
+        ("What was within the budget yesterday?", ["within", "budget"]),
+        ("What moved around the garden in the last hour?", ["moved", "around", "garden"]),
+    ])
+    func theSameWordsStayInATopic(text: String, terms: [String]) {
+        let question = AskQuestion(text, now: now, zone: chicago)
+        #expect(question.time != nil && question.terms.map(\.shown) == terms, "\(text)")
+    }
+
+    @Test(arguments: [
+        ("What was I doing yesterday at 3pm?", "2026-12-20T21:00:00Z"),
+        ("What did I say yesterday at 3pm?", "2026-12-20T21:00:00Z"),
+        ("What did I say yesterday afternoon at 3:00?", "2026-12-20T21:00:00Z"),
+        ("What was on my screen today at 9:30am?", "2026-12-21T15:30:00Z"),
+        ("What did I say at 9:30am?", "2026-12-21T15:30:00Z"),
+        ("What was I doing around 3pm?", "2026-12-20T21:00:00Z"),
+        ("What did I say last night at 9:30?", "2026-12-21T03:30:00Z"),
+        ("What was I doing yesterday at 12:10am?", "2026-12-20T06:10:00Z"),
+    ])
+    func aClockTimeWithoutATopicGivesWhatWasAroundIt(text: String, named: String) async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        for minute in stride(from: -58, through: 58, by: 2) {
+            let start = utc(named).addingTimeInterval(Double(minute) * 60)
+            let stamp = start.formatted(.iso8601)
+            try day.screen(stamp, "Page at \(minute).")
+            try day.speech(stamp, "Remark at \(minute).")
+        }
+        let reply = try await day.ask(text)
+        let away = reply.times.map { abs(utc($0).timeIntervalSince(utc(named))) }
+        #expect(away.count == 5 && away.allSatisfy { $0 <= 600 }, "\(text) \(away)")
+        #expect(reply.note.contains("only the records closest to it") && !reply.weak, "\(text)")
+    }
+
+    @Test func aClockTimeWithNothingSavedSaysSoAndGivesTheNearest() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        let question = "What was I doing yesterday at 3pm?"
+        try day.screen("2026-12-20T16:00:00Z", "In the morning.")
+        try day.screen("2026-12-20T23:00:00Z", "In the evening.")
+        let none = try await day.ask(question)
+        #expect(none.results.isEmpty && none.note.contains("Nothing found from the asked time"))
+        #expect(none.note.contains("Absence is not proof") && none.next.count == 1)
+        try day.screen("2026-12-20T21:40:00Z", "Forty minutes later.")
+        let near = try await day.ask(question)
+        #expect(near.times == ["2026-12-20T21:40:00Z"])
+    }
+
+    @Test func theNextStepOfANamedTimeStaysAroundIt() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        for minute in 10..<60 {
+            try day.screen("2026-12-21T16:\(minute):00Z", "Page \(minute).")
+        }
+        let reply = try await day.ask("What was I doing 90 minutes ago?")
+        let step = try #require(reply.next.first)
+        #expect(step["tool"] == "get_timeline")
+        let bounds = try #require(step["arguments"]?.objectValue)
+        #expect(bounds["since"] == "2026-12-21T16:27:00Z")
+        #expect(bounds["until"] == "2026-12-21T16:33:00Z")
+    }
+
+    @Test func aVersionInsideTheAskedTimeIsFoundWithItsLetter() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        for index in 0..<250 {
+            try day.speech(
+                "2026-12-20T\(10 + index / 50):\(10 + index % 50):00Z",
+                "Release v1.0.10 item \(index)."
+            )
+        }
+        try day.speech(
+            "2026-12-21T17:58:00Z",
+            "We should look at the notes for v1.0.10 again before anybody sends them out today."
+        )
+        for version in ["v1.0.10", "1.0.10"] {
+            let reply = try await day.ask("What did I say in the last 10 minutes about \(version)?")
+            #expect(reply.times.first == "2026-12-21T17:58:00Z", "\(version)")
+        }
+    }
+
     @Test func aTimeAgoWithLittleAroundItGivesTheNearestFirst() async throws {
         let day = try AskDay()
         defer { day.remove() }
@@ -2265,7 +2379,7 @@ struct AskToolTests {
         try day.screen("2026-11-13T18:00:00Z", "Too far from it.")
         let reply = try await day.ask("What was on my screen 10 weeks ago?")
         #expect(reply.times == ["2026-10-12T18:00:00Z"])
-        #expect(reply.note.contains("only for about 31 days around the asked time"))
+        #expect(reply.note.contains("closest to the named time, at most 31 days"))
         #expect(!reply.note.contains(Self.cutNote))
         let far = try await day.ask(
             "What was on my screen 10 weeks ago?",
@@ -2300,7 +2414,7 @@ struct AskToolTests {
             try day.screen("2026-12-20T18:00:00Z", "Acme settings.")
         }
         for number in 10..<50 {
-            for date in ["2026-12-19", "2026-11-11"] {
+            for date in ["2026-12-19", "2026-11-11", "2026-10-12"] {
                 try days[0].screen(
                     "\(date)T12:\(number):00Z",
                     "Secret page \(number)",
@@ -2315,6 +2429,15 @@ struct AskToolTests {
             let clean = try await days[1].ask(Self.longTime, scope)
             #expect(hidden.text == clean.text, "\(scope)")
             #expect(hidden.note.contains(Self.cutNote) == (scope["limit"] == nil), "\(scope)")
+
+            let ago = "What was on my screen 10 weeks ago?"
+            let around = try await days[0].ask(ago, scope)
+            let cleanAround = try await days[1].ask(ago, scope)
+            #expect(around.text == cleanAround.text && around.results.isEmpty, "\(scope)")
+            #expect(
+                around.note.contains("closest to the named time, at most 31 days"),
+                "\(scope)"
+            )
         }
     }
 
@@ -2420,7 +2543,7 @@ struct AskToolTests {
         }
         for text in [
             "What did I say in the last 10 minutes?", "What did I just say?",
-            "What have I said in the last 10 minutes?",
+            "What have I said in the last 10 minutes?", "What was it I just said?",
         ] {
             let mine = try await day.ask(text)
             #expect(mine.times == ["2026-12-21T17:55:30Z"], "\(text)")
