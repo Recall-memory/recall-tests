@@ -199,7 +199,7 @@ extension ServiceSearch {
     ) -> ServiceSearch {
         ServiceSearch(
             database: database,
-            engine: setup.installedEngine(quietLimit: quietLimit),
+            engine: setup.engine(quietLimit: quietLimit),
             isReady: { setup.folder.isDownloaded(setup.model) },
             unavailableReason: { setup.unavailableReason }
         )

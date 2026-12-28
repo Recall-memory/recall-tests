@@ -136,6 +136,23 @@ func theQuietTimeReachesTheProcessWithTheSearchModel(limit: Duration?) throws {
 }
 
 @Test(.enabled(if: EmbeddingEngines.isSupported))
+func aSearchModelThatArrivesLaterIsUsed() throws {
+    let root = modelsFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let setup = try setupWithAModel(in: root)
+    let model = setup.folder.url(for: setup.model)
+    try FileManager.default.removeItem(at: model)
+    let search = ServiceSearch.installed(database: try seededDatabase(), setup: setup)
+    #expect(!search.supportedModes.contains(.meaning))
+    #expect(search.meaningNote?.contains("is not downloaded yet") == true)
+
+    try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
+
+    #expect(search.supportedModes.contains(.meaning))
+    #expect(search.meaningNote == nil)
+}
+
+@Test(.enabled(if: EmbeddingEngines.isSupported))
 func aSearchModelThatWasRemovedIsNotUsed() throws {
     let root = modelsFolder()
     defer { try? FileManager.default.removeItem(at: root) }
