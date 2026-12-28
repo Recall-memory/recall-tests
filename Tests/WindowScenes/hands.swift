@@ -98,6 +98,16 @@ func focus(_ id: String) -> String {
     return "late"
 }
 
+func titles(_ id: String) -> String {
+    guard let app = running(id) else { return "missing" }
+    let named = windows().first { $0["kCGWindowOwnerPID"] as? Int32 == app.processIdentifier && $0["kCGWindowLayer"] as? Int == 0 }?["kCGWindowName"] as? String ?? ""
+    let element = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(element, 1)
+    let window = (attribute(element, "AXWindows") as? [AXUIElement])?.first
+    let read = window.flatMap { attribute($0, "AXTitle") as? String } ?? ""
+    return "\(named) | \(read)".replacingOccurrences(of: "\n", with: " ")
+}
+
 func serve() {
     while let line = readLine() {
         let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
@@ -131,7 +141,7 @@ func serve() {
             answer = "\(Int(place.x)) \(Int(place.y))"
         case "count": answer = "\(windows().count)"
         case "shows": answer = "\(windows().filter { $0["kCGWindowOwnerName"] as? String == rest }.count)"
-        case "title": answer = "title " + (windows().first { $0["kCGWindowLayer"] as? Int == 0 }?["kCGWindowName"] as? String ?? "")
+        case "titles": answer = titles(rest)
         default: answer = "unknown"
         }
         print(answer)

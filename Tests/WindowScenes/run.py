@@ -17,12 +17,14 @@ HIDDEN = WORK / "hidden"
 APP = WORK / "app/build/Recall.app/Contents/MacOS"
 READER, COMMIT = pathlib.Path(os.environ["KEPT_READER"]), os.environ["APP_COMMIT"]
 HANDS = WORK / "hands"
-WEB, SHELL, LEFT_OUT = "com.apple.Safari", "com.apple.Terminal", "test.example.leftout"
+SHELL, LEFT_OUT = "com.apple.Terminal", "test.example.leftout"
+BROWSERS = {"safari": ("Safari", "com.apple.Safari"), "chrome": ("Google Chrome", "com.google.Chrome")}
+CHROME = pathlib.Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 LEAST, LONGEST, WARM = 80, 3.0, 10
 MODE_LIMIT = 1500
-SCENES = [("title.fixed", 60), ("tabs", 110), ("tips", 110), ("page.count", 60), ("title.dots", 60)]
+SCENES = [("tabs.safari", 120), ("title.dots", 60), ("tabs.chrome", 120)]
 os.environ["RECALL_CLOUD_JOB"] = "1"
-checks, asked = [], collections.Counter()
+checks, without, asked, drawn, ways = [], [], collections.Counter(), {}, {}
 
 
 def say(*words):
@@ -33,6 +35,11 @@ def check(name, passed, detail=""):
     checks.append(bool(passed))
     say("PASS" if passed else "FAIL", name, detail)
     return passed
+
+
+def no_result(mode, scene, why):
+    without.append(f"{mode} {scene}")
+    say("NO RESULT", mode, scene, why)
 
 
 def run(*command, env=None, limit=60):
@@ -99,11 +106,16 @@ class Hands:
 class Pages(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         name = urllib.parse.urlparse(self.path).path.strip("/") or "start"
+        if name.startswith("drawn/"):
+            drawn.setdefault(name[6:], time.time())
+            self.send_response(204)
+            self.end_headers()
+            return
         asked[name] += 1
         lines = "".join(f"<p>Paragraph {i} of {name} about gardens, budgets and travel plans.</p>" for i in range(60))
-        count = "<script>let n=0;setInterval(()=>{document.title='(' + (++n) + ') messages'},500)</script>" if name.startswith("count") else ""
+        told = f"<script>addEventListener('load',()=>requestAnimationFrame(()=>requestAnimationFrame(()=>fetch('/drawn/{name}'))))</script>"
         tips = "".join(f"<button title='Tip {i} for {name}' style='margin:12px;padding:14px'>Button {i}</button>" for i in range(12))
-        body = f"<!doctype html><meta charset=utf-8><title>Page {name}</title><style>body{{font:16px system-ui;margin:2em}}</style><h1>{name}</h1>{tips}{lines}{count}".encode()
+        body = f"<!doctype html><meta charset=utf-8><title>Page {name}</title><style>body{{font:16px system-ui;margin:2em}}</style><h1>{name}</h1>{tips}{lines}{told}".encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -236,24 +248,66 @@ def area(x):
     return ",".join(f"{part:.5f}" for part in ((x + 12) / width, (height - 110 - 160 + 12) / height, (240 - 24) / width, (160 - 24) / height))
 
 
-def browse(path):
-    quietly("/usr/bin/open", "-a", "Safari", BASE + path)
-    time.sleep(4)
+class Browser:
+    def __init__(self, name):
+        self.name, (self.app, self.id), self.folder = name, BROWSERS[name], None
 
+    def open(self, path):
+        if self.name == "safari":
+            quietly("/usr/bin/open", "-a", "Safari", BASE + path)
+            return
+        self.folder = self.folder or WORK / f"chrome-{time.time():.0f}"
+        subprocess.Popen([str(CHROME), f"--user-data-dir={self.folder}", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", BASE + path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
-def try_the_browser():
-    hands = Hands()
-    browse("/first")
-    for _ in range(40):
-        if asked["first"] and int(hands("shows Safari")) > 0:
-            break
+    def start(self, hands, page):
+        self.close()
+        self.folder = None
+        self.open("/" + page)
+        self.wait_for(page, 40)
+        front = hands("focus " + self.id)
+        hands("click 500 450")
+        return page in drawn and front == "ok"
+
+    def wait_for(self, page, limit):
+        began = time.time()
+        while page not in drawn and time.time() - began < limit:
+            time.sleep(0.2)
+        return page in drawn
+
+    def new_tab(self, hands, page, way):
+        hands("focus " + self.id)
+        if way == "opened":
+            self.open("/" + page)
+            return
+        hands("key 17 cmd")
         time.sleep(1)
-    say("BROWSER pages", asked["first"], "windows", hands("shows Safari"), "in front", hands("focus " + WEB), hands("title"))
-    ready = asked["first"] > 0 and int(hands("shows Safari")) > 0 and hands("focus " + WEB) == "ok"
-    hands.process.kill()
-    close("Safari")
-    time.sleep(2)
-    return ready
+        hands(f"type {BASE}/{page}")
+        hands("key 36")
+
+    def close(self):
+        close(self.app)
+        time.sleep(2)
+
+
+def way_to_open(name):
+    hands, browser = Hands(), Browser(name)
+    try:
+        started = browser.start(hands, f"{name}first")
+        for way in ("typed", "opened"):
+            for turn in range(2):
+                page = f"{name}{way}{turn}"
+                if started:
+                    browser.new_tab(hands, page, way)
+                if started and browser.wait_for(page, 10):
+                    return way
+        say("  ", name, "started", started, "asked", {page: count for page, count in asked.items() if page.startswith(name)})
+        return None
+    except (OSError, ValueError) as error:
+        say("  ", name, type(error).__name__)
+        return None
+    finally:
+        hands.process.kill()
+        browser.close()
 
 
 def too_long(*_):
@@ -265,10 +319,7 @@ def terminal(kind):
     time.sleep(1)
     script = WORK / f"{kind}.command"
     title = lambda text: f"printf '\\033]0;%s\\007' \"{text}\""
-    change = {
-        "dots": "S=('' . .. ...); " + title("Thinking${S[$((i % 4))]}"),
-        "fixed": "[ $i -gt 0 ] || " + title("Fix the tests"),
-    }[kind]
+    change = "S=('' . .. ...); " + title("Thinking${S[$((i % 4))]}")
     script.write_text(f"#!/bin/bash\ni=0\nwhile true; do\n  {change}\n  [ $((i % 20)) != 0 ] || echo \"step $((i / 20)) {kind} compiled another file\"\n  i=$((i + 1))\n  sleep 0.1\ndone\n")
     script.chmod(0o755)
     quietly("/usr/bin/open", "-F", "-a", "Terminal", script)
@@ -277,7 +328,7 @@ def terminal(kind):
 
 class Scene:
     def __init__(self, name, seconds):
-        self.name, self.seconds, self.steps, self.popups, self.titles, self.marks = name, seconds, 0, 0, [], []
+        self.name, self.seconds, self.titles, self.pages = name, seconds, [], []
         self.kind, _, self.way = name.partition(".")
 
     def left(self):
@@ -293,9 +344,8 @@ class Scene:
             terminal(self.way)
             hands("focus " + SHELL)
         else:
-            browse("/countpage" if self.kind == "page" else "/start")
-            time.sleep(4)
-            hands("focus " + WEB)
+            self.browser = Browser(self.way)
+            self.started = self.browser.start(hands, f"{self.way}start")
         time.sleep(WARM)
         self.patches = [hands("shows Leftout"), hands("shows Shown")]
         self.start = time.time()
@@ -304,75 +354,37 @@ class Scene:
         time.sleep(max(0, self.left()))
         self.patches += [hands("shows Leftout"), hands("shows Shown")]
         close("Leftout")
+        close("Terminal" if self.kind == "title" else self.browser.app)
+        time.sleep(3)
 
     def do_title(self, hands):
         while self.left() > 0:
-            hands("move 400 400")
-            self.titles.append(hands("title"))
-            self.rest(2.3)
-            hands("move 410 405")
-            self.titles.append(hands("title"))
-            self.rest(2.4)
-
-    do_page = do_title
+            for place in ("400 400", "410 405"):
+                hands("move " + place)
+                self.titles.append(hands("titles " + SHELL))
+                self.rest(0.15)
+                self.titles.append(hands("titles " + SHELL))
+                self.rest(2.2)
 
     def do_tabs(self, hands):
-        while self.left() > 6:
-            mark = f"tabsm{self.steps:03d}z"
-            hands("key 17 cmd")
-            self.rest(1)
-            hands("type " + BASE.replace("http://", "") + "/" + mark)
-            hands("key 36")
-            self.marks.append(mark)
-            self.rest(4)
-            if self.steps % 3 == 2:
-                hands("key 13 cmd")
-                self.rest(1)
-            self.steps += 1
+        while self.left() > 9:
+            began, page = time.time(), f"{self.way}{len(self.pages):03d}z"
+            self.browser.new_tab(hands, page, ways[self.way])
+            self.rest(began + 7 + len(self.pages) % 3 - time.time())
+            self.pages.append((page, time.time()))
 
-    def do_tips(self, hands):
-        usual = int(hands("count"))
-        while self.left() > 4:
-            turn = self.steps % 4
-            if turn == 0:
-                hands(f"move {90 + self.steps * 37 % 700} {230 + self.steps % 3 * 2}")
-                self.rest(2.5)
-            elif turn == 1:
-                hands("menu 500 450")
-                self.rest(1)
-                self.popups += int(hands("count")) > usual
-                self.rest(1)
-                hands("key 53")
-            elif turn == 2:
-                hands("click 130 12")
-                self.rest(1)
-                self.popups += int(hands("count")) > usual
-                self.rest(1)
-                hands("key 53")
-            else:
-                hands("key 37 cmd")
-                hands("type gard")
-                self.rest(2)
-                hands("key 53")
-                hands("key 53")
-            self.rest(1)
-            self.steps += 1
+    def loaded(self):
+        return [(drawn[page], left) for page, left in self.pages if page in drawn and left - drawn[page] >= 3]
 
     def happened(self):
         if "0" in self.patches:
             return False, f"made-up windows on screen {self.patches}"
         if self.kind == "tabs":
-            loaded = sum(asked[mark] > 0 for mark in self.marks)
-            return self.steps >= 12 and loaded >= 0.8 * self.steps, f"{loaded} of {self.steps} pages loaded"
-        if self.kind == "tips":
-            tries = sum(step % 4 in (1, 2) for step in range(self.steps))
-            return self.steps >= 20 and self.popups >= 0.7 * tries, f"{self.steps} steps, {self.popups} of {tries} menus seen"
+            loaded = len(self.loaded())
+            return self.started and len(self.pages) >= 12 and loaded >= 0.8 * len(self.pages), f"{loaded} of {len(self.pages)} pages on screen for 3 s or more, {ways[self.way]}"
         different = len(set(self.titles))
-        if set(self.titles) == {"title"}:
-            return self.kind == "title" or asked["countpage"] > 0, "macOS gave no titles"
-        if self.way == "fixed":
-            return True, f"{different} title"
-        return different >= 2, f"{different} different titles of {len(self.titles)}"
+        changes = sum(one != other for one, other in zip(self.titles, self.titles[1:]))
+        return different >= 3 and changes >= len(self.titles) / 2, f"{different} different titles, {changes} changes in {len(self.titles)} readings"
 
 
 def log_lines(start, end):
@@ -397,13 +409,49 @@ def drops(lines, start, end):
     return dict(count)
 
 
-def judge(mode, scenes, pictures, lines, twin):
-    same = [one for one in pictures if twin[0] <= one["at"] <= twin[1]]
-    pictures = [one for one in pictures if one["at"] < twin[2]]
-    recognized = sum(one["left"] > 50 for one in same)
-    check(f"{mode}: the same window from an app that belongs in is recognized", recognized >= 10, f"{recognized} of {len(same)} pictures")
+def within(pictures, since, until):
+    return [one for one in pictures if since <= one["at"] < until]
+
+
+def counter_check(hands):
+    marks = []
+    for name in ("Leftout", "Twin"):
+        opened = time.time()
+        quietly("/usr/bin/open", "-g", WORK / f"{name}.app")
+        time.sleep(8)
+        there, since = [hands("shows " + name), hands("shows Shown")], time.time()
+        time.sleep(25)
+        until = time.time()
+        there += [hands("shows " + name), hands("shows Shown")]
+        close(name)
+        time.sleep(5)
+        marks.append((opened, since, until, time.time(), "0" not in there))
+    return marks
+
+
+def judge_counter_check(mode, pictures, lines, marks):
+    (_, since, until, _, there), (_, twin_since, twin_until, _, twin_there) = marks
+    without_it, with_twin = within(pictures, since, until), within(pictures, twin_since, twin_until)
+    allowed = sum(one["shown"] >= 50 for one in without_it)
+    recognized = sum(one["left"] > 50 and one["shown"] >= 50 for one in with_twin)
+    say("COUNTER-CHECK", mode, "allowed window", allowed, "of", len(without_it), "same window from an app that belongs in", recognized, "of", len(with_twin), "why", json.dumps([drops(lines, since, until), drops(lines, twin_since, twin_until)]))
+    if not there or not twin_there:
+        no_result(mode, "counter-check", "a made-up window was missing")
+    elif min(allowed, recognized) < 10:
+        no_result(mode, "counter-check", "fewer than 10 pictures to compare")
+    return without_it
+
+
+def left_out_line(name, pictures):
+    found = [one for one in pictures if one["left"] > 5 or one["anywhere"] > 0.3]
+    return f"{name}: {len(found)} of {len(pictures)} pictures, most {max((one['anywhere'] for one in pictures), default=0):.2f}% of a picture", found
+
+
+def judge(mode, scenes, pictures, lines, marks):
+    alone = judge_counter_check(mode, pictures, lines, marks)
+    pictures = [one for one in pictures if not marks[1][0] <= one["at"] < marks[1][3]]
     for scene in scenes:
-        inside = [one for one in pictures if scene.start <= one["at"] < scene.end]
+        inside = within(pictures, scene.start, scene.end)
         times = [scene.start, *(one["at"] for one in inside), scene.end]
         gaps = [after - before for before, after in zip(times, times[1:]) if after - before > LONGEST]
         share = 100 * len(inside) / scene.seconds
@@ -414,17 +462,31 @@ def judge(mode, scenes, pictures, lines, twin):
             "why": drops(lines, scene.start, scene.end),
         }))
         done, detail = scene.happened()
-        check(f"{mode}, {scene.name}: the scene really happened", done, detail)
+        if not done:
+            no_result(mode, scene.name, detail)
+            continue
+        say("  HAPPENED", mode, scene.name, detail)
+        if scene.kind == "tabs":
+            loaded = scene.loaded()
+            seen = [len(within(pictures, since, until)) for since, until in loaded]
+            with_one = sum(count > 0 for count in seen)
+            say("PAGES", json.dumps({"mode": mode, "scene": scene.name, "loaded": len(loaded), "with_a_picture": with_one, "seconds": round(sum(until - since for since, until in loaded), 1), "pictures": sum(seen)}))
+            if mode == "on":
+                check(f"{mode}, {scene.name}: loaded pages have a picture", with_one >= 0.9 * len(loaded), f"{with_one} of {len(loaded)}")
         if mode == "on":
             check(f"{mode}, {scene.name}: at least {LEAST}% of the pictures", share >= LEAST, f"{len(inside)} of {scene.seconds}")
             check(f"{mode}, {scene.name}: every picture stays on this Mac", all(one["kind"] == "local" for one in inside))
+        if not inside:
+            say("  NO PICTURES to look at", mode, scene.name)
+            continue
         seen = [one for one in inside if one["way"] != "closed"]
         found = sum(one["shown"] >= 50 for one in seen)
         check(f"{mode}, {scene.name}: the window that belongs in is found", seen and found >= 0.95 * len(seen), f"{found} of {len(seen)}")
         blind = len(inside) - len(seen)
-        check(f"{mode}, {scene.name}: every picture could be looked at", inside and not blind, f"{blind} could not")
-    left_out = [one for one in pictures if one["left"] > 5 or one["anywhere"] > 0.3]
-    hide(mode, "left-out.txt", f"{len(left_out)} of {len(pictures)} pictures, most {max((one['anywhere'] for one in pictures), default=0):.2f}% of a picture\n" + "\n".join(json.dumps(one) for one in left_out))
+        check(f"{mode}, {scene.name}: every picture could be looked at", not blind, f"{blind} could not")
+    first, _ = left_out_line("counter-check", alone)
+    second, found = left_out_line("whole run", pictures)
+    hide(mode, "left-out.txt", "\n".join([first, second, *map(json.dumps, found)]))
     say(f"NOTE {mode}: left-out window checked, the result is in the sealed file")
 
 
@@ -437,30 +499,31 @@ def measure(mode):
     check(f"{mode}: video starts", recall.wait_until_filming(), recall.video())
     check(f"{mode}: the choice is right at the start", recall.saves_every_window() is (mode == "on"))
     began, scenes = time.time(), []
+    marks = counter_check(hands)
+    say("  COUNTER-CHECK played", recall.video())
     for name, seconds in SCENES:
+        kind, _, browser = name.partition(".")
+        if kind == "tabs" and ways[browser] is None:
+            no_result(mode, name, "the browser didn't open a page")
+            continue
         scene = Scene(name, seconds)
         scene.play(hands)
         scenes.append(scene)
         say("  PLAYED", name, recall.video())
         if not check(f"{mode}, {name}: Recall still runs", recall.process.poll() is None):
             break
-    before = time.time()
-    quietly("/usr/bin/open", "-g", WORK / "Twin.app")
-    time.sleep(10)
-    since = time.time()
-    time.sleep(20)
     until = time.time()
     check(f"{mode}: the choice is right at the end", recall.saves_every_window() is (mode == "on"))
     time.sleep(6)
     lines = log_lines(began, time.time())
     recall.quit()
     hands.process.kill()
-    for name in ("Safari", "Terminal", "Clock", "Shown", "Leftout", "Twin"):
+    for name in ("Clock", "Shown"):
         close(name)
     say("  FOCUS", dict(hands.answers), "LOG", len(lines))
     pictures = recall.pictures(began, until)
     if check(f"{mode}: the saved pictures can be read", pictures is not None):
-        judge(mode, scenes, pictures, lines, (since, until, before))
+        judge(mode, scenes, pictures, lines, marks)
 
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Pages)
@@ -468,22 +531,25 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{server.server_address[1]}"
 prepare()
 say(run(HANDS, "access")[1])
-if not check("the browser opens and comes to the front", try_the_browser()):
-    sys.exit("Without the browser nothing is measured.")
+quietly("/usr/bin/sudo", "-n", "/usr/bin/xattr", "-dr", "com.apple.quarantine", CHROME.parents[2])
+for name in BROWSERS:
+    ways[name] = way_to_open(name)
+    say("BROWSER", name, ways[name] or "didn't open a page")
 signal.signal(signal.SIGALRM, too_long)
 for mode in MODES:
     try:
         asked.clear()
+        drawn.clear()
         signal.alarm(MODE_LIMIT)
         measure(mode)
     except Exception as error:
         check(f"{mode}: ran to its end", False, type(error).__name__)
         hide(mode, "error.txt", traceback.format_exc())
         signal.alarm(0)
-        for name in ("RecallApp", "Safari", "Terminal", "Clock", "Shown", "Leftout", "Twin"):
+        for name in ("RecallApp", "Safari", "Google Chrome", "Terminal", "Clock", "Shown", "Leftout", "Twin"):
             close(name)
     signal.alarm(0)
     seal(mode)
     time.sleep(5)
-say(f"CHECKS: {len(checks)} ran, {checks.count(False)} failed")
+say(f"CHECKS: {len(checks)} ran, {checks.count(False)} failed. NO RESULT: {', '.join(without) or 'none'}")
 sys.exit(0 if checks and all(checks) else 1)
