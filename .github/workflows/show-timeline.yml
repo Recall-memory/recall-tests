@@ -1,0 +1,44 @@
+name: A picture from the Timeline
+
+on:
+  push:
+    branches: [test/show-timeline]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: show-timeline
+  cancel-in-progress: false
+
+jobs:
+  show:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: stranger
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-built
+          run-id: 52226381833
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/app
+      - name: Pictures from the Timeline
+        timeout-minutes: 45
+        run: bash stranger/first.sh show "$RUNNER_TEMP/app/Recall.zip" 1 "$RUNNER_TEMP/walk"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: show-${{ matrix.mac }}
+          path: ${{ runner.temp }}/walk
+          if-no-files-found: warn
+          retention-days: 3

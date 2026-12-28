@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Vision
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let settings = ProcessInfo.processInfo.environment
@@ -687,10 +688,174 @@ func stepFirstPanel() {
     event("note", "After it vanished, Allow again: panel came \(came), stayed \(stays)"); picture("first-again")
     if !stays { say("NOT BACK " + everything()) }
 }
+struct Moment { let words: String, code: String, color: String, stay: Double, moving: Bool, kind: String }
+let chrome = "com.google.Chrome"
+let desktop = NSHomeDirectory() + "/Desktop"
+func largeScreen() {
+    let all = CGDisplayCopyAllDisplayModes(CGMainDisplayID(), nil) as? [CGDisplayMode] ?? []
+    say("SCREEN modes \(Set(all.map { "\($0.width)x\($0.height)/\($0.pixelWidth)" }).sorted().joined(separator: " "))")
+    guard let best = all.filter({ $0.width >= 1280 && $0.width <= 1920 && $0.isUsableForDesktopGUI() }).max(by: { ($0.width, $0.height) < ($1.width, $1.height) }) else { return }
+    say("SCREEN set \(CGDisplaySetDisplayMode(CGMainDisplayID(), best, nil).rawValue)"); spin(4)
+    let b = CGDisplayBounds(CGMainDisplayID()); say("SCREEN now \(Int(b.width))x\(Int(b.height))")
+}
+func page(_ m: Moment) -> String {
+    let move = m.moving ? "<script>let n=1;setInterval(()=>{n++;document.getElementById('n').textContent='Step '+n;const r=document.createElement('p');r.textContent='Row '+n+' was added to the list';document.getElementById('l').prepend(r)},3000)</script>" : ""
+    return "<!doctype html><meta charset=utf-8><title>\(m.words) page</title><style>body{margin:0;font:16px/1.5 Helvetica;background:#fff;color:#111}h1{margin:0;padding:36px 48px;background:\(m.color);color:#fff;font-size:44px}main{padding:24px 48px}small{font-size:12px}#n{font-size:30px}</style><h1>\(m.words) page</h1><main><p>The body line says number \(m.code)16.</p><p><small>The small line says number \(m.code)12.</small></p><p id=n>\(m.moving ? "Step 1" : "Nothing moves here")</p><div id=l></div></main>\(move)"
+}
+func fill(_ bundle: String) {
+    guard let pid = running(bundle)?.processIdentifier, let w = windows(pid).first else { say("FILL no window of \(bundle)"); return }
+    let b = CGDisplayBounds(CGMainDisplayID())
+    var at = CGPoint(x: 0, y: 32), size = CGSize(width: b.width, height: b.height - 110)
+    if let v = AXValueCreate(.cgPoint, &at) { AXUIElementSetAttributeValue(w, "AXPosition" as CFString, v) }
+    if let v = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(w, "AXSize" as CFString, v) }
+}
+func start(_ path: String, _ args: [String]) {
+    let p = Process(); p.executableURL = URL(fileURLWithPath: path); p.arguments = args
+    p.standardInput = FileHandle.nullDevice; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+    try? p.run()
+}
+func openPage(_ n: Int) {
+    start("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", ["--user-data-dir=\(folder)/chrome", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "--disable-search-engine-choice-screen", "--new-window", "http://127.0.0.1:8123/\(n).html"])
+}
+func desk() {
+    let file = NSHomeDirectory() + "/Documents/Desk.txt"
+    if !FileManager.default.fileExists(atPath: file) { try? "A plain desk note.\n".write(toFile: file, atomically: true, encoding: .utf8) }
+    tool("/usr/bin/open", ["-a", "TextEdit", file]); wait(8) { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.TextEdit" }
+    fill("com.apple.TextEdit")
+}
+func read(_ file: String) -> [String] {
+    guard let image = NSImage(contentsOfFile: file)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }
+    let ask = VNRecognizeTextRequest(); ask.recognitionLevel = .accurate; ask.usesLanguageCorrection = false
+    try? VNImageRequestHandler(cgImage: image).perform([ask])
+    return ask.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
+}
+func judge(_ file: String, _ m: Moment) -> String {
+    guard let rep = NSImage(contentsOfFile: file)?.representations.first as? NSBitmapImageRep ?? (try? Data(contentsOf: URL(fileURLWithPath: file))).flatMap({ NSBitmapImageRep(data: $0) }) else { return "the file can't be read" }
+    var black = 0, all = 0, kinds = Set<Int>()
+    for x in stride(from: 0, to: rep.pixelsWide, by: 4) { for y in stride(from: 0, to: rep.pixelsHigh, by: 4) {
+        guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+        let r = Int(c.redComponent * 255), g = Int(c.greenComponent * 255), b = Int(c.blueComponent * 255)
+        all += 1; if max(r, g, b) < 12 { black += 1 }; kinds.insert((r / 16) << 8 | (g / 16) << 4 | b / 16)
+    } }
+    let text = read(file), joined = text.joined(separator: " ").lowercased()
+    say("READ \(file.split(separator: "/").last ?? ""): \(text.joined(separator: " | "))")
+    return "\(rep.pixelsWide)x\(rep.pixelsHigh), black \(all == 0 ? 0 : black * 100 / all)%, \(kinds.count) colors, title \(joined.contains(m.words)), body line \(joined.contains(m.code + "16")), small line \(joined.contains(m.code + "12"))"
+}
+func files() -> Set<String> { Set(((try? FileManager.default.contentsOfDirectory(atPath: desktop)) ?? []).filter { $0.hasSuffix(".png") && !$0.hasPrefix(".") }) }
+func selectionKeys() {
+    let source = CGEventSource(stateID: .hidSystemState)
+    func send(_ code: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) { let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down); e?.flags = flags; e?.post(tap: .cghidEventTap); spin(0.08) }
+    send(55, true, .maskCommand); send(56, true, [.maskCommand, .maskShift])
+    send(21, true, [.maskCommand, .maskShift]); send(21, false, [.maskCommand, .maskShift])
+    send(56, false, .maskCommand); send(55, false, [])
+}
+func shoot(_ name: String, _ m: Moment, _ area: CGRect) {
+    let old = files(), began = Date(), r = area.insetBy(dx: 6, dy: 6)
+    let from = CGPoint(x: r.minX, y: r.minY), to = CGPoint(x: r.maxX, y: r.maxY)
+    glide(from, 0.4); selectionKeys(); spin(1.2); survey("\(name) while selecting")
+    drag(from, to)
+    var how = "Shift-Command-4"
+    if !wait(14, { !files().subtracting(old).isEmpty }) {
+        event("note", "\(name): Shift-Command-4 made no file, trying macOS's own selection tool"); survey("\(name) no file"); picture("\(name)-no-file")
+        how = "screencapture -i"; start("/usr/sbin/screencapture", ["-i", "\(desktop)/\(name)-tool.png"]); spin(2); drag(from, to); wait(8) { !files().subtracting(old).isEmpty }
+    }
+    guard let made = files().subtracting(old).sorted().first else { event("note", "\(name): no screenshot file at all"); return }
+    spin(0.5); let kept = "\(folder)/pics/\(name)-shot.png"
+    try? FileManager.default.copyItem(atPath: "\(desktop)/\(made)", toPath: kept)
+    event("note", "\(name): \(how), file after \(String(format: "%.1f", Date().timeIntervalSince(began))) s, \(judge(kept, m)), Timeline still open \(timelineOpen())")
+}
+func timelineOpen() -> Bool { recallHas { identifier($0) == "recall.search.timeline.back" } != nil }
+func stageNow() -> (String, AXUIElement?, String) {
+    let all = recallPid().map { collect(windows($0)) { identifier($0).hasPrefix("recall.search.timeline.frame") } } ?? []
+    if let f = all.first(where: { identifier($0) == "recall.search.timeline.frame" }) { return ("picture", f, words(f).joined(separator: " ")) }
+    return (all.first.map { identifier($0).replacingOccurrences(of: "recall.search.timeline.frame.", with: "") } ?? "nothing or a spinner", nil, all.flatMap(words).joined(separator: " "))
+}
+func lookUp(_ name: String, _ m: Moment, _ shownAt: Date, _ limit: Double) {
+    let small = m.words.lowercased(), first = String(small.split(separator: " ")[0])
+    func s(_ d: Date) -> String { String(format: "%.1f", Date().timeIntervalSince(d)) }
+    event("step", "\(name): \(m.kind), \(small), shown \(s(shownAt)) s ago")
+    let began = Date()
+    key(3, .maskAlternate)
+    if !wait(5, panelOpen) { event("miss", "\(name): search didn't open"); return }
+    if let q = recallHas({ identifier($0) == "recall.search.query" }), words(q).contains(where: { !$0.isEmpty && $0 != "Search Recall" }) { key(0, .maskCommand) }
+    type(small, 0.09)
+    let row = { recallHas { e in identifier(e).hasPrefix("recall.search.row.") && words(e).contains { $0.lowercased().contains(first) } } }
+    guard wait(25, { row() != nil }), let hit = row() else { event("miss", "\(name): nothing was found"); picture("\(name)-nothing"); if let p = recallPid() { tree(p, "\(name) nothing") }; for _ in 0..<3 where panelOpen() { key(53); spin(0.6) }; return }
+    let foundAfter = s(began); picture("\(name)-1-found"); say("ROW \(words(hit).joined(separator: " / ").prefix(300))")
+    press(hit)
+    let opened = { recallHas { identifier($0) == "recall.search.detail.timeline" } != nil }
+    if !wait(4, opened) { key(36); wait(4, opened) }
+    guard opened() else { event("miss", "\(name): the result didn't open"); picture("\(name)-not-opened"); return }
+    let openAfter = s(began)
+    let inside = wait(3) { recallHas { identifier($0) == "recall.search.frame" } != nil }
+    if inside, let f = recallHas({ identifier($0) == "recall.search.frame" }), let r = frame(f) { event("note", "\(name): the opened result shows a picture already, \(Int(r.width))x\(Int(r.height)), \(words(f).joined(separator: " "))") }
+    picture("\(name)-2-opened")
+    let asked = Date(); key(15, .maskCommand)
+    guard wait(8, timelineOpen) else { event("miss", "\(name): Command-R opened no Timeline"); picture("\(name)-no-timeline"); return }
+    var last = "", ready = false
+    while Date().timeIntervalSince(asked) < limit {
+        let now = stageNow()
+        if now.0 != last { say("STAGE \(name) after \(s(asked)): \(now.0) \(now.2)"); last = now.0; if now.1 == nil { picture("\(name)-3-\(now.0.prefix(8))") } }
+        if now.1 != nil { ready = true; break }
+        spin(0.3)
+    }
+    guard ready else { event("note", "\(name): found \(foundAfter) s, open \(openAfter) s, no picture in the Timeline within \(Int(limit)) s, it says \(last): \(stageNow().2)"); picture("\(name)-3-none"); if let p = recallPid() { tree(p, "\(name) none") }; closeAll(); return }
+    let pictureAfter = s(asked), total = s(began)
+    spin(1.5); let label = stageNow().2, small1 = stageNow().1.flatMap(frame) ?? .zero
+    event("note", "\(name): found \(foundAfter) s, open \(openAfter) s, picture \(pictureAfter) s after Command-R, all \(total) s, \(Int(small1.width))x\(Int(small1.height)), \(label), page shown \(s(shownAt)) s ago")
+    picture("\(name)-4-timeline")
+    shoot("\(name)-small", m, small1)
+    if let e = recallHas({ identifier($0) == "recall.search.timeline.expand" }) {
+        press(e); spin(2); let large = stageNow().1.flatMap(frame) ?? .zero
+        event("note", "\(name): expanded \(Int(large.width))x\(Int(large.height))"); picture("\(name)-5-expanded")
+        if large.width > 100 { shoot("\(name)-large", m, large) }
+        if let e = recallHas({ identifier($0) == "recall.search.timeline.expand" }) { press(e); spin(1) }
+    } else { event("note", "\(name): the Timeline wasn't open any more for the larger view"); picture("\(name)-5-gone") }
+    closeAll()
+}
+func closeAll() { for _ in 0..<5 where panelOpen() || timelineOpen() || recallHas({ identifier($0).hasPrefix("recall.search.") }) != nil { key(53); spin(0.7) } }
+func showAll(_ name: String, _ list: [Moment], from base: Int, quiet: Double, limit: Double) {
+    event("step", "\(name): four made-up moments")
+    var times: [Date] = []
+    for (i, m) in list.enumerated() {
+        if i >= 2 { desk(); spin(9) }
+        openPage(base + i)
+        let up = wait(15) { running(chrome).map { windows($0.processIdentifier).contains { words($0).contains { $0.lowercased().contains(m.words.lowercased()) } } } ?? false }
+        let t = Date(); times.append(t); fill(chrome)
+        if !up { event("miss", "\(name) \(i + 1): the page didn't open"); survey("page \(i)") }
+        if m.stay > 5 { spin(2); picture("\(name)-page-\(i + 1)"); spin(m.stay - 2) } else { spin(m.stay) }
+        say("PAGE \(name) \(i + 1) \(m.words) shown for \(String(format: "%.1f", Date().timeIntervalSince(t))) s")
+    }
+    desk(); spin(8); if quiet > 0 { event("wait", "\(Int(quiet)) s of nothing"); spin(quiet); event("go") }
+    for i in [3, 2, 1, 0] { lookUp("\(name)-\(i + 1)", list[i], times[i], limit) }
+}
+func stepShow() {
+    largeScreen()
+    if recallPid() == nil { event("miss", "Recall isn't running") }
+    let one = [
+        Moment(words: "Copper Falcon", code: "71", color: "#b3400f", stay: 40, moving: true, kind: "a page that changes"),
+        Moment(words: "Silver Meadow", code: "72", color: "#1f6f43", stay: 45, moving: false, kind: "a still page"),
+        Moment(words: "Velvet Anchor", code: "73", color: "#1d4fa3", stay: 3, moving: false, kind: "3 s after a switch, then away"),
+        Moment(words: "Amber Glacier", code: "74", color: "#6b3fa0", stay: 8, moving: false, kind: "8 s after a switch, then away"),
+    ]
+    let two = [
+        Moment(words: "Scarlet Bison", code: "81", color: "#b3400f", stay: 40, moving: true, kind: "a page that changes"),
+        Moment(words: "Quiet Orchard", code: "82", color: "#1f6f43", stay: 45, moving: false, kind: "a still page"),
+        Moment(words: "Marble Comet", code: "83", color: "#1d4fa3", stay: 3, moving: false, kind: "3 s after a switch, then away"),
+        Moment(words: "Indigo Saddle", code: "84", color: "#6b3fa0", stay: 8, moving: false, kind: "8 s after a switch, then away"),
+    ]
+    let site = folder + "/site"; try? FileManager.default.createDirectory(atPath: site, withIntermediateDirectories: true)
+    for (i, m) in (one + two).enumerated() { try? page(m).write(toFile: "\(site)/\(i).html", atomically: true, encoding: .utf8) }
+    start("/usr/bin/python3", ["-I", "-m", "http.server", "8123", "--bind", "127.0.0.1", "--directory", site]); spin(3)
+    desk(); spin(6)
+    showAll("now", one, from: 0, quiet: 0, limit: 75)
+    showAll("later", two, from: 4, quiet: 200, limit: 60)
+    tool("/usr/bin/pkill", ["-f", "http.server 8123"]); running(chrome)?.terminate(); spin(2)
+}
 glide(CGPoint(x: 660, y: 540), 0.3); spin(1)
 let plans: [String: [() -> Void]] = [
     "probe": [stepProbe], "first": [stepAccessibility, stepFirstPanel], "panel": [stepAccessibility, stepPanel], "return": [stepAccessibility, stepReturn, stepPlus], "web": [stepWeb], "install": [stepInstall], "open": [stepOpen, stepWelcome, stepPaused],
-    "allow": [stepAccessibility, stepScreen, stepMicrophone, stepRest], "start": [stepStart],
+    "allow": [stepAccessibility, stepScreen, stepMicrophone, stepRest], "start": [stepStart], "show": [stepShow],
     "find": [stepNote, stepSearch, stepMenu], "again": [stepAgain],
 ]
 guard let plan = plans[mode] else { print("no such mode"); exit(2) }

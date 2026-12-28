@@ -66,8 +66,11 @@ ALLOW
   if [ "$kind" = panel ]; then drive first 300; else
     drive allow 600; status "after permissions" paused
     drive start 120; status "after start" recording
+    if [ "$kind" = show ]; then drive show 1800; status "after the pictures" recording; cp "$history/app-status.json" "$p/" 2> /dev/null
+    else
     drive find 300; status "after the first words" recording
     drive again 240; status "after the second start" recording
+    fi
   fi
   crash=$(find "$reports" /Library/Logs/DiagnosticReports -newer "$p/start" -iname 'Recall*' 2> /dev/null); [ -z "$crash" ] || { fault "a crash report"; echo "$crash" | while read -r c; do cp "$c" "$p/"; done; }
   if [ "$broken" = 1 ] && [ "$bad" = "$before" ]; then script=$((script+1)); say "ROUND $n SCRIPT"; elif [ "$bad" = "$before" ]; then good=$((good+1)); say "ROUND $n GOOD"; [ "$n" = 1 ] || rm -rf "$p/pics"; else red=$((red+1)); say "ROUND $n RED"; fi
