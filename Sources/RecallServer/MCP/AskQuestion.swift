@@ -37,6 +37,8 @@ struct AskQuestion: Equatable, Sendable {
         var day: Day?
         var clock: Clock?
         var isVague = false
+        var isLast = false
+        var isUnsure = false
         var named: Date?
 
         func mentioned(in tokens: [String], text: String) -> Bool {
@@ -95,7 +97,7 @@ struct AskQuestion: Equatable, Sendable {
     static let maxPhrases = 3
     static let maxTerms = 8
 
-    init(_ text: String, now: Date, zone: TimeZone) {
+    init(_ text: String, now: Date, zone: TimeZone, strict: Bool = false) {
         var rest = String.UnicodeScalarView()
         var quoted: [String] = []
         let scalars = Array(text.unicodeScalars)
@@ -155,7 +157,8 @@ struct AskQuestion: Equatable, Sendable {
             raws: words.map(\.raw),
             parted: words.map(\.parted),
             now: now,
-            zone: zone
+            zone: zone,
+            strict: strict
         ) {
             time = found.time
             timed = found.used
@@ -191,10 +194,25 @@ struct AskQuestion: Equatable, Sendable {
                 used.insert(position)
             }
         }
+        if time != nil {
+            let parted = words.map(\.parted)
+            let hinted = keys.indices.contains {
+                !timed.contains($0) && Self.sourceWords[keys[$0]] != nil
+            }
+            for position in keys.indices
+            where !used.contains(position)
+                && Self.saysOnlyThatTimePassed(keys, parted, timed, at: position)
+            {
+                used.insert(position)
+                if Self.looksAtTheScreen(keys, at: position) {
+                    source = !hinted || source == .screen ? .screen : nil
+                }
+            }
+        }
         let shortened = keys.indices.filter {
             !used.contains($0) && Self.isShortened(words[$0].raw, key: keys[$0])
         }
-        if !phrases.isEmpty || used.count + shortened.count < keys.count {
+        if !phrases.isEmpty || time != nil || used.count + shortened.count < keys.count {
             used.formUnion(shortened)
         }
         asksOwnWords = Self.asksOwnWords(keys)
@@ -248,10 +266,31 @@ struct AskQuestion: Equatable, Sendable {
             for position in positions { owner[position] = index }
         }
         let starts = words.map(\.first)
+        let last = phrases.isEmpty ? Self.lastThing(keys) : []
+        if !last.isEmpty, places.joined().allSatisfy(last.contains) {
+            if time == nil {
+                time = Time(
+                    said: "last thing",
+                    since: now.addingTimeInterval(-AskTool.lookBack),
+                    until: now,
+                    isVague: true,
+                    isLast: true
+                )
+                if source == nil, last.contains(where: { Self.looksAtTheScreen(keys, at: $0) }) {
+                    source = .screen
+                }
+            }
+            terms = []
+            return
+        }
         if time != nil, phrases.isEmpty,
             places.joined().allSatisfy({ Self.asksForOverview(keys, starts, at: $0) })
         {
             terms = []
+            return
+        }
+        if time?.isUnsure == true, !isEmpty {
+            self = AskQuestion(text, now: now, zone: zone, strict: true)
             return
         }
         for (index, positions) in places.enumerated()
@@ -383,18 +422,212 @@ struct AskQuestion: Equatable, Sendable {
 
     private static func asksOwnWords(_ keys: [String]) -> Bool {
         let pieces = keys.flatMap { $0.split(separator: " ").map(String.init) }
-        let between: Set<String> = ["just", "ve", "have", "already"]
+        let between = adverbs.union(["just", "ve", "have", "already"])
         let verbs: Set<String> = ["say", "said", "saying", "mention", "mentioned"]
         for index in pieces.indices.dropFirst() where pieces[index] == "i" {
             let before = pieces[index - 1]
             guard
                 ["did", "have", "had", "was", "what", "everything"].contains(before)
+                    || (before == "thing" && !lastThing(keys).isEmpty
+                        && ["he", "she", "they"].allSatisfy { !pieces.contains($0) })
                     || (before == "it" && index > 1 && ["was", "is"].contains(pieces[index - 2]))
             else { continue }
             let next = pieces.dropFirst(index + 1).first(where: { !between.contains($0) })
             if let next, verbs.contains(next) { return true }
         }
         return false
+    }
+
+    private static func lastThing(_ keys: [String]) -> Set<Int> {
+        let verbs = justDone.union(endedVerbs).union(plainVerbs).union([
+            "say", "see", "hear", "read",
+        ])
+        let between = helpers.union(adverbs).union(["just", "ever"])
+        for index in keys.indices.dropLast(3)
+        where keys[index] == "last" && keys[index + 1] == "thing"
+            && subjects.contains(String(keys[index + 2].prefix { $0 != " " }))
+        {
+            let lead = index > 0 && keys[index - 1] == "the" ? index - 2 : index - 1
+            if lead >= 0, prepositions.contains(keys[lead]) { continue }
+            let next = (index + 3..<keys.count).first { !between.contains(keys[$0]) }
+            let end = next ?? keys.count
+            let small = (index + 3..<end).filter { adverbs.contains(keys[$0]) }
+            if let next, verbs.contains(keys[next]) { return Set([index, next] + small) }
+            if keys[end - 1] == "did" { return Set([index] + small) }
+        }
+        return []
+    }
+
+    private static let subjects: Set<String> = ["i", "we", "you", "they", "he", "she"]
+
+    private static let plainVerbs: Set<String> = [
+        "work", "talk", "discuss", "chat", "watch", "browse", "open", "visit",
+    ]
+
+    private static let readingVerbs: Set<String> = [
+        "looking", "reading", "browsing", "browse", "browsed",
+    ]
+
+    private static let endedVerbs = readingVerbs.union([
+        "worked", "working", "doing", "discussed", "discussing", "chatted", "chatting", "watched",
+        "watching", "opened", "visited", "visiting", "typing", "writing", "busy",
+    ])
+
+    private static let helpers: Set<String> = [
+        "did", "do", "have", "has", "had", "was", "were", "am", "are", "been",
+    ]
+
+    private static let askers: Set<String> = [
+        "what", "which", "who", "whom", "when", "where", "why", "how",
+    ]
+
+    private static let sayingVerbs: Set<String> = [
+        "say", "said", "says", "saying", "tell", "told", "mention", "mentioned", "hear", "heard",
+        "think", "thinks", "thought", "ask", "asked", "know", "knows", "knew", "wrote", "texted",
+        "emailed", "claimed", "noticed",
+    ]
+
+    private static let timeAsked: Set<String> = [
+        "time", "day", "days", "hour", "hours", "weekday", "shift",
+    ]
+
+    private static let besideWhen = timeAsked.union([
+        "long", "often", "much", "many", "late", "early",
+    ])
+
+    private struct Clause {
+        let start: Int
+        let hasAsker: Bool
+        let asksWhen: Bool
+        let asksWhat: Bool
+        let retells: Bool
+    }
+
+    private static func clause(_ keys: [String], _ parted: [Bool], before person: Int) -> Clause {
+        let start = keys.indices.prefix(person + 1).last { parted[$0] } ?? 0
+        let found = keys[start..<person].lastIndex { askers.contains($0) }
+        let retells = keys[(found ?? start)..<person].contains { sayingVerbs.contains($0) }
+        guard let asker = found else {
+            return Clause(
+                start: start,
+                hasAsker: false,
+                asksWhen: false,
+                asksWhat: false,
+                retells: retells
+            )
+        }
+        let isDirect = keys[(asker + 1)..<person].allSatisfy {
+            helpers.contains($0) || besideASubject.contains($0) || besideWhen.contains($0)
+        }
+        let isWhen = ["when", "where", "why", "how"].contains(keys[asker])
+        let asksWhen = (isWhen && isDirect) || timeAsked.contains(keys[asker + 1])
+        return Clause(
+            start: start,
+            hasAsker: true,
+            asksWhen: asksWhen,
+            asksWhat: !isWhen && !asksWhen && !retells,
+            retells: retells
+        )
+    }
+
+    private static let adverbs: Set<String> = ["actually", "mostly", "mainly"]
+
+    private static let besideASubject = adverbs.union(["just", "already", "also", "all", "really"])
+
+    private static let overviewWords = overviewVerbs.union([
+        "summarize", "summarise", "summary", "recap",
+    ])
+
+    private static func looksAtTheScreen(_ keys: [String], at position: Int) -> Bool {
+        guard readingVerbs.contains(keys[position]) else { return false }
+        if keys.indices.contains(position + 1),
+            ["for", "to", "forward", "after"].contains(keys[position + 1])
+        {
+            return false
+        }
+        return keys[max(0, position - 3)..<position].contains { word in
+            ["i", "we"].contains(word) || word.hasPrefix("i ") || word.hasPrefix("we ")
+        }
+    }
+
+    private static func opensARequest(_ keys: [String], _ parted: [Bool], at position: Int) -> Bool
+    {
+        let after = position + 1
+        guard keys.indices.contains(after) else { return false }
+        if parted[after] { return position == 0 || parted[position] }
+        let asks = overviewWords.contains(keys[after])
+        if keys[position] == "now", asks { return true }
+        guard asks || !isContent(keys[after]) else { return false }
+        var cursor = position
+        while cursor > 0, !parted[cursor] {
+            cursor -= 1
+            guard overviewOpeners.contains(keys[cursor]) else { return false }
+        }
+        return true
+    }
+
+    private static func saysOnlyThatTimePassed(
+        _ keys: [String],
+        _ parted: [Bool],
+        _ timed: Set<Int>,
+        at position: Int
+    ) -> Bool {
+        let key = keys[position]
+        if ["now", "hey"].contains(key) { return opensARequest(keys, parted, at: position) }
+        guard position > 0, !parted[position] else { return false }
+        let previous = keys[position - 1]
+        let after = position + 1
+        let ends =
+            !keys.indices.contains(after) || parted[after] || timed.contains(after)
+            || !isContent(keys[after]) || (key == "looking" && keys[after] == "up")
+        switch key {
+        case "far": return previous == "so"
+        case "whole": return keys.indices.contains(after) && keys[after] == "day"
+        case "day": return ends && ["all", "whole"].contains(previous)
+        case "up" where ["look", "looked", "looking"].contains(previous): return ends
+        case _ where adverbs.contains(key):
+            return subjects.contains(String(previous.prefix { $0 != " " }))
+        default: break
+        }
+        let isUpTo = key == "up" && keys.indices.contains(after) && keys[after] == "to"
+        let isAtWork = key == "work" && previous == "at"
+        guard isUpTo || (ends && (plainVerbs.contains(key) || endedVerbs.contains(key))) else {
+            return false
+        }
+        var cursor = isAtWork ? position - 2 : position - 1
+        guard cursor >= 0 else { return isAtWork }
+        var helped = false
+        while cursor > 0, !parted[cursor],
+            helpers.contains(keys[cursor]) || besideASubject.contains(keys[cursor])
+        {
+            helped = helped || helpers.contains(keys[cursor])
+            cursor -= 1
+        }
+        let pieces = keys[cursor].split(separator: " ").map(String.init)
+        guard let subject = pieces.first, subjects.contains(subject) else { return isAtWork }
+        let isState = !isAtWork && ["work", "open", "busy"].contains(key)
+        let clause = Self.clause(keys, parted, before: cursor)
+        let isMine = ["i", "we"].contains(subject)
+        let isPlain =
+            !clause.asksWhen && !clause.retells && (isMine || clause.hasAsker)
+        if isAtWork { return clause.asksWhat || isPlain }
+        let leadsToATopic =
+            keys.indices.contains(after) && !parted[after] && !timed.contains(after)
+            && !timed.contains(after + 1)
+            && (["on", "about", "with", "through"].contains(keys[after])
+                || (keys[after] == "to" && !isState))
+        guard plainVerbs.contains(key), !helped, pieces.count == 1 else {
+            return clause.asksWhat || leadsToATopic || (!isState && isPlain)
+        }
+        guard cursor > 0, !parted[cursor] else { return false }
+        let lead = keys[cursor - 1]
+        let helper: String? =
+            lead == "and"
+            ? keys[max(clause.start, cursor - 4)..<cursor].last { ["did", "do"].contains($0) }
+            : lead
+        guard let helper, ["did", "do", "had", "have"].contains(helper) else { return false }
+        return clause.asksWhat || leadsToATopic
+            || (!clause.asksWhen && helper != "do" && isMine)
     }
 
     private static func asksForOverview(_ keys: [String], _ starts: [Bool], at position: Int)
@@ -427,6 +660,7 @@ struct AskQuestion: Equatable, Sendable {
         }
         var word = backPastFillers()
         if let verb = word, overviewVerbs.contains(verb) { word = backPastFillers() }
+        while let opener = word, overviewOpeners.contains(opener) { word = back() }
         guard let asker = word else { return true }
         if ["need", "want"].contains(asker) { return back() == "i" }
         guard ["you", "we", "i"].contains(asker), let modal = back() else { return false }
@@ -435,6 +669,10 @@ struct AskQuestion: Equatable, Sendable {
 
     private static let overviewFillers: Set<String> = [
         "a", "an", "quick", "short", "brief", "me", "us", "just", "please",
+    ]
+
+    private static let overviewOpeners: Set<String> = [
+        "ok", "okay", "so", "now", "and", "hey", "then", "also",
     ]
 
     private static let overviewVerbs: Set<String> = [
@@ -754,6 +992,8 @@ struct AskQuestion: Equatable, Sendable {
         "half hour": 1_800,
     ]
 
+    private static let longUnits: [String: TimeInterval] = ["days": 86_400, "weeks": 604_800]
+
     private static let within: Set<String> = ["in", "within", "during", "over", "for", "from"]
 
     private static let beforeLately = within.union(["the", "my", "our"])
@@ -777,7 +1017,7 @@ struct AskQuestion: Equatable, Sendable {
             var lead = start - 1
             guard lead >= 0, !said.contains(lead), !parted[start] else { return nil }
             if lead > 0, articles.contains(keys[lead]), !parted[lead] { lead -= 1 }
-            let isLast = keys[lead] == "last" && said.max().map { keys[$0] } == "ago"
+            let isLast = keys[lead] == "last" && said.contains { keys[$0] == "ago" }
             return besideATime.contains(keys[lead]) || isLast ? lead : nil
         }
     }
@@ -836,12 +1076,14 @@ struct AskQuestion: Equatable, Sendable {
         _ raws: [String],
         _ parted: [Bool],
         at index: Int
-    ) -> (said: [Int], length: TimeInterval)? {
+    ) -> (said: [Int], length: TimeInterval, inDays: Bool, isUnsure: Bool)? {
         guard ["last", "past", "previous"].contains(keys[index]),
             let end = (index + 1...index + 5).first(where: {
-                keys.indices.contains($0) && shortUnits[keys[$0]] != nil
-            }), let unit = shortUnits[keys[end]]
+                keys.indices.contains($0)
+                    && (shortUnits[keys[$0]] != nil || longUnits[keys[$0]] != nil)
+            }), let unit = shortUnits[keys[end]] ?? longUnits[keys[end]]
         else { return nil }
+        let inDays = longUnits[keys[end]] != nil
         func key(_ position: Int) -> String? {
             keys.indices.contains(position) ? keys[position] : nil
         }
@@ -871,7 +1113,7 @@ struct AskQuestion: Equatable, Sendable {
             let more = next == "and" ? last + 2 : last + 1
             if key(more) == "half" { return nil }
             for stop in more + 1...more + 4 {
-                if let unit = key(stop), shortUnits[unit] != nil,
+                if let unit = key(stop), shortUnits[unit] != nil || longUnits[unit] != nil,
                     quantity(keys[more..<stop], of: unit) != nil
                 {
                     return nil
@@ -888,12 +1130,79 @@ struct AskQuestion: Equatable, Sendable {
                 !keys[end].hasSuffix("s")
             else { return nil }
         } else {
-            let isPast = before == "these" && keys[index] != "last"
+            let isPast =
+                before == "these"
+                && (keys[index] != "last" || ["few", "couple"].contains(keys[index + 1]))
             guard summarized || isPast || before.map(beforeLately.contains) ?? true,
                 !modifies || keys[end].hasSuffix("s")
             else { return nil }
         }
-        return (Array(index...last), amount * unit)
+        let hasArticle = before == "the" || before == "these"
+        let lead = hasArticle ? (index > 1 && !parted[index - 1] ? keys[index - 2] : nil) : before
+        let isUnsure =
+            inDays && !summarized
+            && !(lead.map { ["in", "within", "during", "over"].contains($0) } ?? true)
+        return (Array(index...last), amount * unit, inDays, isUnsure)
+    }
+
+    private struct Between {
+        let used: [Int]
+        let from: Int
+        let to: Int
+        let isFrom: Bool
+    }
+
+    private static func partHours(_ word: String) -> (from: Int, to: Int)? {
+        switch word {
+        case "morning": (0, 12)
+        case "afternoon": (12, 17)
+        case "evening": (17, 24)
+        case "night": (17, 30)
+        default: nil
+        }
+    }
+
+    private static func between(_ given: [String], _ raws: [String], _ parted: [Bool]) -> Between? {
+        let keys = given.map { ["a m": "am", "p m": "pm"][$0] ?? $0 }
+        let joining: [String: Set<String>] = ["between": ["and"], "from": ["to", "until", "till"]]
+        for index in keys.indices {
+            guard let joints = joining[keys[index]],
+                let joint = (index + 2...index + 3).first(where: {
+                    keys.indices.contains($0) && joints.contains(keys[$0])
+                }), keys.indices.contains(joint + 1),
+                let last = clock(keys, raws, at: joint + 1), let end = last.used.max(),
+                last.half || last.hour > 12,
+                !(index + 1...end).contains(where: { parted[$0] })
+            else { continue }
+            let end24 = last.hour * 60 + last.minute
+            let to = end24 == 0 ? 1_440 : end24
+            var from: Int
+            var isSettled = false
+            if let first = clock(keys, raws, at: index + 1) {
+                guard first.used.max() == joint - 1 else { continue }
+                from = first.hour * 60 + first.minute
+                isSettled = first.half || first.hour > 12 || !last.half
+            } else {
+                guard joint == index + 2, raws[index + 1].allSatisfy(\.isNumber),
+                    let hour = Int(keys[index + 1]), (1...12).contains(hour)
+                else { continue }
+                from = hour * 60
+            }
+            if !isSettled {
+                from = from % 720 + (to >= 720 ? 720 : 0)
+                if from >= to { from = (from + 720) % 1_440 }
+            }
+            guard from < to || (from >= 720 && to <= 360) || (from >= 1_080 && to <= 720) else {
+                continue
+            }
+            return Between(
+                used: Array(index...end),
+                from: from,
+                to: to,
+                isFrom: keys[index] == "from"
+            )
+        }
+        return nil
     }
 
     private static func time(
@@ -901,7 +1210,8 @@ struct AskQuestion: Equatable, Sendable {
         raws: [String],
         parted: [Bool],
         now: Date,
-        zone: TimeZone
+        zone: TimeZone,
+        strict: Bool
     ) -> Found? {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = zone
@@ -933,13 +1243,17 @@ struct AskQuestion: Equatable, Sendable {
         var dayLevel = false
         var dayPart = false
         var goesBack = false
-        let hourNamed = keys.indices.contains { clock(keys, raws, at: $0) != nil }
+        let hourNamed =
+            keys.indices.contains { clock(keys, raws, at: $0) != nil }
+            || between(keys, raws, parted) != nil
         let early = now < hour(hourNamed ? 6 : 4, of: today)
         let evening =
             early
             ? (since: hour(17, of: day(-1)), until: hour(6, of: today))
             : (since: hour(17, of: today), until: day(1))
         var coarse = false
+        var short = false
+        var isUnsure = false
         var weekdayAsked: Int?
         var named: Date?
         var dayAsked: Time.Day?
@@ -952,8 +1266,15 @@ struct AskQuestion: Equatable, Sendable {
                 dayLevel = true
                 break
             }
-            if let recent = lately(keys, raws, parted, at: index) {
-                window = (recent.said, now.addingTimeInterval(-recent.length), now)
+            if let recent = lately(keys, raws, parted, at: index), !(strict && recent.isUnsure) {
+                let start =
+                    recent.inDays
+                    ? day(-Int((recent.length / 86_400).rounded(.up)))
+                    : now.addingTimeInterval(-recent.length)
+                window = (recent.said, start, now)
+                coarse = recent.inDays
+                short = !recent.inDays
+                isUnsure = recent.isUnsure
                 break
             }
             switch (key, next) {
@@ -1026,6 +1347,7 @@ struct AskQuestion: Equatable, Sendable {
                     said, middle.addingTimeInterval(-margin), middle.addingTimeInterval(margin)
                 )
                 named = middle
+                short = !coarse
             } else if let date = isoDay(key, calendar) {
                 window = ([index], date, day(1, from: date))
                 dayLevel = true
@@ -1077,37 +1399,151 @@ struct AskQuestion: Equatable, Sendable {
                 }
             }
         }
-        var clockAt: (hour: Int, minute: Int, half: Bool, used: [Int])?
-        for index in keys.indices where clockAt == nil && !(window?.said.contains(index) ?? false) {
-            clockAt = clock(keys, raws, at: index)
+        func instant(_ minutes: Int, of start: Date) -> Date {
+            calendar.date(
+                bySettingHour: minutes / 60 % 24,
+                minute: minutes % 60,
+                second: 0,
+                of: start
+            ) ?? start
         }
-        var isVague = false
-        if window == nil, clockAt == nil, let just = justNow(keys, parted) {
-            window = (just.said, now.addingTimeInterval(-just.length), now)
-            isVague = true
+        func distance(
+            _ moment: Date,
+            to part: (said: [Int], since: Date, until: Date)
+        ) -> TimeInterval {
+            moment < part.until
+                ? max(part.since.timeIntervalSince(moment), 0)
+                : moment.timeIntervalSince(part.until) + 1
         }
         var part = dayPart ? window : nil
-        if dayLevel, let named = window, let last = named.said.max(),
-            keys.indices.contains(last + 1)
-        {
-            let hours: (Int, Int)? =
-                switch keys[last + 1] {
-                case "morning": (0, 12)
-                case "afternoon": (12, 17)
-                case "evening": (17, 24)
-                case "night": (17, 30)
-                default: nil
+        if dayLevel, let named = window, let first = named.said.min(), let end = named.said.max() {
+            func isPart(_ index: Int, after words: [String]) -> Bool {
+                let start = index - words.count
+                return start >= 0 && keys.indices.contains(index) && partHours(keys[index]) != nil
+                    && Array(keys[start..<index]) == words
+                    && !(start...index).dropFirst(index < first ? 1 : 0).contains { parted[$0] }
+            }
+            var used: [Int] = []
+            var place: Int?
+            if isPart(end + 1, after: []) {
+                place = end + 1
+            } else if isPart(end + 3, after: ["in", "the"]) {
+                place = end + 3
+            } else if isPart(end + 2, after: ["at"]) {
+                place = end + 2
+            } else if first >= 3, isPart(first - 1, after: ["in", "the"]), !parted[first] {
+                used = Array(first - 3..<first)
+                place = first - 1
+            }
+            if let place, var hours = partHours(keys[place]) {
+                if place > end {
+                    var last = place
+                    while keys.indices.contains(last + 2), keys[last + 1] == "and",
+                        !parted[last + 1], !parted[last + 2],
+                        let more = partHours(keys[last + 2]), more.from >= hours.to
+                    {
+                        hours.to = more.to
+                        last += 2
+                    }
+                    used = Array(end + 1...last)
                 }
-            if let hours {
-                let after = day(1, from: named.since)
                 part = (
-                    named.said + [last + 1],
-                    hour(hours.0, of: named.since),
-                    hours.1 < 24
-                        ? hour(hours.1, of: named.since) : hour(hours.1 - 24, of: after)
+                    named.said + used,
+                    hour(hours.from, of: named.since),
+                    hours.to < 24
+                        ? hour(hours.to, of: named.since)
+                        : hour(hours.to - 24, of: day(1, from: named.since))
                 )
             }
         }
+        var extra: [Int] = []
+        var clockAt: (hour: Int, minute: Int, half: Bool, used: [Int])?
+        let range = between(keys, raws, parted).flatMap { range in
+            range.used.contains(where: { window?.said.contains($0) ?? false }) ? nil : range
+        }
+        let place = part ?? window
+        let topicFirst =
+            range.map { range in
+                let timed = Set((place?.said ?? []) + range.used)
+                return keys.indices.prefix(range.used.first ?? 0).contains { index in
+                    let stays =
+                        range.isFrom ? !stopwords.contains(keys[index]) : isContent(keys[index])
+                    return stays && !timed.contains(index) && !sourceVerbs.contains(keys[index])
+                        && !saysOnlyThatTimePassed(keys, parted, timed, at: index)
+                }
+            } ?? false
+        if let range, !coarse, !short,
+            !(strict && topicFirst && (range.isFrom || place == nil))
+        {
+            var start = place.map { calendar.startOfDay(for: $0.since) } ?? today
+            if let part {
+                let next = day(1, from: start)
+                if distance(instant(range.from, of: next), to: part)
+                    < distance(instant(range.from, of: start), to: part)
+                {
+                    start = next
+                }
+            }
+            while place == nil || goesBack, instant(range.from, of: start) > now {
+                start = day(-1, from: start)
+            }
+            window = (
+                (place?.said ?? []) + range.used,
+                instant(range.from, of: start),
+                instant(
+                    range.to,
+                    of: range.from < range.to && range.to < 1_440 ? start : day(1, from: start)
+                )
+            )
+            isUnsure = topicFirst && (range.isFrom || place == nil)
+            part = nil
+            dayLevel = false
+            dayPart = false
+        } else if let range, coarse || short {
+            if !(strict && topicFirst) {
+                extra = range.used
+                isUnsure = isUnsure || topicFirst
+            }
+        } else {
+            for index in keys.indices
+            where clockAt == nil && !(window?.said.contains(index) ?? false) {
+                clockAt = clock(keys, raws, at: index)
+            }
+        }
+        func namesAThing(_ used: [Int]) -> Bool {
+            guard let next = used.max().map({ $0 + 1 }), keys.indices.contains(next) else {
+                return false
+            }
+            return !parted[next] && !(window?.said.contains(next) ?? false)
+                && isContent(keys[next])
+        }
+        if let found = clockAt, let named = window, short || coarse {
+            let hours =
+                found.half || !(1...12).contains(found.hour)
+                ? [found.hour] : [found.hour % 12, found.hour % 12 + 12]
+            let isInside = hours.contains { hour in
+                [today, day(-1)].contains { start in
+                    distance(instant(hour * 60 + found.minute, of: start), to: named) == 0
+                }
+            }
+            if !namesAThing(found.used), coarse || isInside { extra = found.used }
+            clockAt = nil
+        }
+        var isVague = false
+        if window == nil, let just = justNow(keys, parted),
+            clockAt.map({ found in
+                namesAThing(found.used)
+                    || keys.indices.contains {
+                        keys[$0] == "about" && $0 > (just.said.min() ?? 0)
+                            && $0 < (found.used.min() ?? 0)
+                    }
+            }) ?? true
+        {
+            clockAt = nil
+            window = (just.said, now.addingTimeInterval(-just.length), now)
+            isVague = true
+        }
+        if dayLevel, clockAt == nil, let part, part.since <= now { window = part }
         func beside(
             _ given: (hour: Int, minute: Int, half: Bool, used: [Int]),
             _ part: (said: [Int], since: Date, until: Date),
@@ -1134,11 +1570,6 @@ struct AskQuestion: Equatable, Sendable {
                 between.allSatisfy({ joining.contains(keys[$0]) }),
                 first < start || !["this", "today", "yesterday", "tomorrow"].contains(next)
             else { return nil }
-            func distance(_ moment: Date) -> TimeInterval {
-                moment < part.until
-                    ? max(part.since.timeIntervalSince(moment), 0)
-                    : moment.timeIntervalSince(part.until) + 1
-            }
             let settled = clock.half || !(1...12).contains(clock.hour)
             let hours = settled ? [clock.hour] : [clock.hour % 12, clock.hour % 12 + 12]
             let midnight = calendar.startOfDay(for: part.since)
@@ -1151,25 +1582,22 @@ struct AskQuestion: Equatable, Sendable {
                         of: day(offset, from: midnight)
                     )
                 }
-            }.sorted { distance($0) < distance($1) }
+            }.sorted { distance($0, to: part) < distance($1, to: part) }
             let around = keys.indices.contains(first - 1) && keys[first - 1] == "around"
             let said = part.said + clock.used + (around ? [first - 1] : [])
             let whole = (said, part.since, part.until, Date?.none)
             guard var moment = moments.first else { return nil }
             let nearest: TimeInterval = moment < part.until ? 3_600 : 7_201
-            guard distance(moment) <= nearest else { return settled ? nil : whole }
-            if distance(moment) == distance(moments[1]) { return whole }
+            guard distance(moment, to: part) <= nearest else { return settled ? nil : whole }
+            if distance(moment, to: part) == distance(moments[1], to: part) { return whole }
             while moment > now, goesBack { moment = day(-1, from: moment) }
             guard moment <= now else { return whole }
             return (
                 said, moment.addingTimeInterval(-3_600), moment.addingTimeInterval(3_600), moment
             )
         }
-        var extra: [Int] = []
         var clockAsked: Time.Clock?
-        if let found = clockAt, coarse {
-            extra = found.used
-        } else if let near = clockAt.flatMap({ found in
+        if let near = clockAt.flatMap({ found in
             part.flatMap { beside(found, $0, goesBack: goesBack) }
         }) {
             window = (near.said, near.since, near.until)
@@ -1210,6 +1638,7 @@ struct AskQuestion: Equatable, Sendable {
                 day: dayAsked,
                 clock: clockAsked,
                 isVague: isVague,
+                isUnsure: isUnsure,
                 named: named
             ),
             used: Set(window.said + extra)

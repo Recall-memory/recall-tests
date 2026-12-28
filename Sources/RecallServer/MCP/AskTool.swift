@@ -781,8 +781,10 @@ enum AskTool {
 
     static func askedSpan(_ question: AskQuestion, in scope: Scope) -> (since: Date, until: Date)? {
         guard let time = question.time else { return nil }
-        let since = max(time.since, scope.since ?? .distantPast)
-        let until = min(time.until, scope.until ?? .distantFuture)
+        let latest = scope.until ?? .distantFuture
+        let until = time.isLast && scope.until != nil ? latest : min(time.until, latest)
+        let earliest = time.isLast ? until.addingTimeInterval(-lookBack) : time.since
+        let since = max(earliest, scope.since ?? .distantPast)
         return since < until ? (since, until) : nil
     }
 
@@ -808,6 +810,7 @@ enum AskTool {
 
     static func inside(_ record: Record, _ time: AskQuestion.Time?) -> Bool {
         guard let time else { return false }
+        if time.isLast { return true }
         return record.time < time.until && record.end >= time.since
     }
 
@@ -1133,7 +1136,7 @@ enum AskTool {
                 )
             } else if question.asksOnlyTime {
                 lines.append(
-                    "Nothing found from the asked time in permitted history. Absence is not proof: it may be paused, hidden, deleted or not captured."
+                    "Nothing found \(question.time?.isLast == true ? "in at most 31 days" : "from the asked time") in permitted history. Absence is not proof: it may be paused, hidden, deleted or not captured."
                 )
             } else {
                 lines.append(
@@ -1196,7 +1199,11 @@ enum AskTool {
             )
         }
         if question.asksOnlyTime {
-            if !answer.shown.isEmpty {
+            if !answer.shown.isEmpty, question.time?.isLast == true {
+                lines.append(
+                    "The question asks for the last thing, so these are only the newest records, looked for in at most 31 days, not matches for words."
+                )
+            } else if !answer.shown.isEmpty {
                 lines.append(
                     question.time?.named == nil
                         ? "The question names a time but no topic, so these are only its newest records, not matches for words."
@@ -1256,20 +1263,30 @@ enum AskTool {
             guard let range = askedSpan(answer.question, in: scope),
                 var bounds = formats.span(range.since, range.until)
             else { return [] }
+            var since: Date?
+            if answer.question.time?.isLast == true,
+                let first = answer.shown.map(\.record.time).min()
+            {
+                let start = max(first.addingTimeInterval(-context), range.since)
+                if let near = formats.span(start, range.until) {
+                    bounds = near
+                    since = start
+                }
+            }
             if scope.audio, answer.question.source == .audio || scope.kind == .audio {
+                let own = answer.question.asksOwnWords
+                let span = since == nil ? "from the asked time" : "since just before these records"
                 return [
                     call(
                         "get_transcript",
                         bounds,
-                        answer.question.asksOwnWords
-                            ? "All microphone speech from the asked time."
-                            : "All speech from the asked time.",
-                        micOnly: answer.question.asksOwnWords
+                        "All \(own ? "microphone speech" : "speech") \(span).",
+                        micOnly: own
                     )
                 ]
             }
             guard scope.app == nil, scope.kind == .all else { return [] }
-            var why = "Browse the asked time."
+            var why = since == nil ? "Browse the asked time." : "Browse from these records on."
             let times = answer.shown.map(\.record.time)
             if let named = answer.question.time?.named, let first = times.min(),
                 let last = times.max(),

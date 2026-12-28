@@ -458,7 +458,7 @@ struct AskToolTests {
             ("Which harbor crane isn't O'Brien's?", ["harbor", "crane", "O'Brien"]),
             ("They'd set the Ballon d'Or delivery", ["set", "Ballon", "d'Or", "delivery"]),
             ("Who OK'd the harbor budget?", ["OK'd", "harbor", "budget"]),
-            ("What did I say I'd do today?", ["I'd"]),
+            ("What did I say I'd do today?", []),
             ("What'd we say about \"harbor crane\"?", []),
         ] {
             let question = AskQuestion(said(text), now: now, zone: chicago)
@@ -1684,14 +1684,243 @@ struct AskToolTests {
         #expect(question.terms.map(\.shown) == terms, "\(text)")
     }
 
-    @Test func anHourWithoutAPartOfTheDayAndADayWithoutAnHourStayAsTheyWere() {
+    @Test func anHourWithoutAPartOfTheDayIsNoTimeAndAPartOfADayIsOne() {
         let plain = AskQuestion("What opened at 9?", now: now, zone: chicago)
         #expect(plain.time == nil)
         #expect(plain.terms.map(\.shown) == ["opened", "9"])
         let day = AskQuestion("What opened yesterday evening?", now: now, zone: chicago)
-        #expect(day.time?.since == utc("2026-12-20T06:00:00Z"))
+        #expect(day.time?.since == utc("2026-12-20T23:00:00Z"))
         #expect(day.time?.until == utc("2026-12-21T06:00:00Z"))
-        #expect(day.terms.map(\.shown) == ["opened", "evening"])
+        #expect(day.terms.map(\.shown) == ["opened"])
+    }
+
+    @Test(arguments: [
+        "What did I work on today?", "What have I worked on this week?",
+        "What have I been working on today?", "What I worked on yesterday, please.",
+        "What did we talk about yesterday?", "What did we all discuss yesterday?",
+        "What was I looking at 10 minutes ago?", "What was I reading an hour ago?",
+        "What did I look up yesterday?", "What was I up to yesterday?",
+        "What was I busy with yesterday?", "What did I open this morning?",
+        "What did I have open yesterday?", "What have I done so far today?",
+        "What did I do all day yesterday?", "What happened at work today?",
+        "What was I doing yesterday afternoon?", "What did I do in the last 3 days?",
+        "What was I doing between 2 and 3pm?", "What did I work on on Sunday?",
+        "Ok, summarize today.", "So recap this morning.", "Now give me a summary of today.",
+        "Ok, summarize last 10 minutes.", "What'd I say yesterday?",
+        "What did I say last, a week ago at 3pm?", "What was the last thing I said yesterday?",
+        "What was the last thing I worked on today?", "What was the last thing I worked on?",
+        "What was the last thing I did?", "What did I do yesterday afternoon between 2 and 3pm?",
+        "What did I do yesterday morning and afternoon?", "What did I actually work on today?",
+        "What did I do in the last 3 days between 2 and 3pm?", "Ok now summarize today.",
+        "What happened these last few days?", "What did I do in the morning yesterday?",
+        "Did I work yesterday?", "Can you now summarize today?", "Hey! What did I do today?",
+        "What was the last thing I've said?", "What was the last thing I actually said?",
+        "What was I doing at work yesterday?", "Was I at work yesterday?",
+        "What was the last thing I actually did?", "Tell me what I worked on yesterday.",
+        "What did I work on from 9 to 5pm?",
+        "What was I busy with yesterday?",
+        "What did we do last week from 2 to 3pm?",
+        "What did I do in the last 3 hours from 9 to 10am?",
+    ])
+    func anEverydayVerbBesideATimeIsNoTopic(text: String) {
+        let question = AskQuestion(text, now: now, zone: chicago)
+        #expect(question.asksOnlyTime, "\(text) \(question.terms.map(\.shown))")
+    }
+
+    @Test(arguments: [
+        ("What did I say about work yesterday?", ["work"]),
+        ("What was said about the work plan yesterday?", ["work", "plan"]),
+        ("Where is the talk about roof gardens yesterday?", ["talk", "roof", "gardens"]),
+        ("What was in the morning report yesterday?", ["morning", "report"]),
+        ("What did I work on for the museum today?", ["museum"]),
+        ("What did we talk about with Miller yesterday?", ["Miller"]),
+        ("What did they say about where we work yesterday?", ["work"]),
+        ("Where is the article I was reading yesterday?", ["article"]),
+        ("When did they open the gate yesterday?", ["open", "gate"]),
+        ("When do they open today?", ["open"]), ("Did they work yesterday?", ["work"]),
+        ("Do I have work today?", ["work"]), ("Did he say they were open yesterday?", ["open"]),
+        ("Did she say she was busy yesterday?", ["busy"]),
+        ("Do I have work on Friday?", ["work"]), ("Did they work on Friday?", ["work"]),
+        ("Do I have work to do today?", ["work"]), ("Was she busy on December 18?", ["busy"]),
+        ("Who said they were busy yesterday?", ["busy"]),
+        ("Who said we have work today?", ["work"]),
+        ("What time do they open today?", ["time", "open"]),
+        ("Which days do I work this week?", ["days", "work"]),
+        ("How long did I work yesterday?", ["long", "work"]),
+        ("What time was I busy yesterday?", ["time", "busy"]),
+        ("When did we open yesterday?", ["open"]),
+        ("What happened when they were busy yesterday?", ["busy"]),
+        ("Who wrote that they were busy yesterday?", ["wrote", "busy"]),
+        ("Which files did I have open yesterday?", ["files"]),
+        ("How long was I working yesterday?", ["long", "working"]),
+        ("What time was I working yesterday?", ["time", "working"]),
+        ("Which days was I at work this week?", ["days", "work"]),
+        ("Did she say she was working yesterday?", ["working"]),
+        ("Who said they were at work yesterday?", ["work"]),
+        ("What happened when I was reading yesterday?", ["reading"]),
+        ("When were they visiting yesterday?", ["visiting"]),
+        ("Was she at work yesterday?", ["work"]), ("Have they visited this week?", ["visited"]),
+        ("Did they work on the roof yesterday?", ["roof"]),
+        ("Who changed it from 3pm to 4pm?", ["changed", "4pm"]),
+        ("Are they open from 9am to 5pm?", ["open", "5pm"]),
+        ("What did I actually say between 2 and 3pm about the roof?", ["roof"]),
+        ("What did I say between 2 and 3pm about the roof?", ["roof"]),
+        (
+            "What did we say last week about moving the meeting from 2 to 3pm?",
+            ["moving", "meeting", "2", "3pm"]
+        ),
+        ("Which train leaves between 9 and 10am?", ["train", "leaves", "between", "9"]),
+        ("What did I just say about 3pm?", ["3pm"]),
+        ("The last 3 days, what did I say about the roof?", ["roof"]),
+        ("What did Anna and I discuss yesterday?", ["Anna"]),
+        ("Did we talk about the roof yesterday?", ["roof"]),
+        ("What did he say about looking for work yesterday?", ["looking", "work"]),
+        ("Where are the Hey Jude lyrics from yesterday?", ["Hey", "Jude", "lyrics"]),
+        ("Hey Jude lyrics from yesterday", ["Hey", "Jude", "lyrics"]),
+        ("Who changed the meeting from 3pm to 4pm?", ["changed", "meeting", "4pm"]),
+        ("What did I say about my last 2 weeks at Acme?", ["last", "2", "weeks", "Acme"]),
+        ("What did I just say about the 3pm meeting?", ["3pm", "meeting"]),
+        ("What did I say in the last 10 minutes about leaving at 11:55?", ["leaving"]),
+        ("What did I say in the last 10 minutes about leaving at 5pm?", ["leaving", "5pm"]),
+        ("What did I say in the last 3 days about the 3pm meeting?", ["3pm", "meeting"]),
+        ("Which open tickets came in today?", ["open", "tickets", "came"]),
+        ("What did I say in the last 10 minutes about the 3pm meeting?", ["3pm", "meeting"]),
+        ("What did I say 10 minutes ago about the 3pm meeting?", ["3pm", "meeting"]),
+        ("What was the last thing on the list yesterday?", ["last", "list"]),
+        ("What did he say about the last thing I mentioned yesterday?", ["last"]),
+        ("What did we work on?", ["work"]),
+    ])
+    func theTopicBesideAnEverydayVerbStays(text: String, terms: [String]) {
+        let question = AskQuestion(text, now: now, zone: chicago)
+        #expect(question.terms.map(\.shown) == terms, "\(text)")
+    }
+
+    @Test(arguments: [
+        ("yesterday morning", "2026-12-20T06:00:00Z", "2026-12-20T18:00:00Z"),
+        ("yesterday in the afternoon", "2026-12-20T18:00:00Z", "2026-12-20T23:00:00Z"),
+        ("on Friday evening", "2026-12-18T23:00:00Z", "2026-12-19T06:00:00Z"),
+        ("yesterday night", "2026-12-20T23:00:00Z", "2026-12-21T12:00:00Z"),
+        ("3 days ago in the morning", "2026-12-18T06:00:00Z", "2026-12-18T18:00:00Z"),
+        ("this evening", "2026-12-21T23:00:00Z", "2026-12-22T06:00:00Z"),
+        ("today in the evening", "2026-12-21T06:00:00Z", "2026-12-21T18:00:00Z"),
+        ("in the last 3 days", "2026-12-18T06:00:00Z", "2026-12-21T18:00:00Z"),
+        ("in the past two weeks", "2026-12-07T06:00:00Z", "2026-12-21T18:00:00Z"),
+        ("over the last couple of days", "2026-12-19T06:00:00Z", "2026-12-21T18:00:00Z"),
+        ("between 9 and 10am", "2026-12-21T15:00:00Z", "2026-12-21T16:00:00Z"),
+        ("between 2 and 3pm", "2026-12-20T20:00:00Z", "2026-12-20T21:00:00Z"),
+        ("between 2 pm and 3 pm yesterday", "2026-12-20T20:00:00Z", "2026-12-20T21:00:00Z"),
+        ("from 9 to 5pm yesterday", "2026-12-20T15:00:00Z", "2026-12-20T23:00:00Z"),
+        ("on Friday from 11 to 1:30pm", "2026-12-18T17:00:00Z", "2026-12-18T19:30:00Z"),
+        ("between 10 and noon", "2026-12-21T16:00:00Z", "2026-12-21T18:00:00Z"),
+        ("yesterday between 14:15 and 15:00", "2026-12-20T20:15:00Z", "2026-12-20T21:00:00Z"),
+        ("last night between 11pm and 1am", "2026-12-21T05:00:00Z", "2026-12-21T07:00:00Z"),
+        ("last night between 1 and 2am", "2026-12-21T07:00:00Z", "2026-12-21T08:00:00Z"),
+        ("last night between 6 and 7am", "2026-12-21T12:00:00Z", "2026-12-21T13:00:00Z"),
+        ("last night from 5pm to 1am", "2026-12-20T23:00:00Z", "2026-12-21T07:00:00Z"),
+        ("between 5pm and midnight yesterday", "2026-12-20T23:00:00Z", "2026-12-21T06:00:00Z"),
+        ("yesterday between noon and midnight", "2026-12-20T18:00:00Z", "2026-12-21T06:00:00Z"),
+        ("yesterday between 10 and midnight", "2026-12-21T04:00:00Z", "2026-12-21T06:00:00Z"),
+        ("yesterday from 9am to midnight", "2026-12-20T15:00:00Z", "2026-12-21T06:00:00Z"),
+        ("on Friday between 4pm and 1am", "2026-12-18T22:00:00Z", "2026-12-19T07:00:00Z"),
+        ("yesterday between midnight and 2am", "2026-12-20T06:00:00Z", "2026-12-20T08:00:00Z"),
+        ("on Friday night between 1 and 2am", "2026-12-19T07:00:00Z", "2026-12-19T08:00:00Z"),
+        ("yesterday afternoon between 2 and 3pm", "2026-12-20T20:00:00Z", "2026-12-20T21:00:00Z"),
+        ("yesterday between 2 and 3 p.m.", "2026-12-20T20:00:00Z", "2026-12-20T21:00:00Z"),
+        ("yesterday morning and afternoon", "2026-12-20T06:00:00Z", "2026-12-20T23:00:00Z"),
+        ("in the morning yesterday", "2026-12-20T06:00:00Z", "2026-12-20T18:00:00Z"),
+        ("yesterday at night", "2026-12-20T23:00:00Z", "2026-12-21T12:00:00Z"),
+    ])
+    func partsOfDaysSeveralDaysAndHoursInBetween(words: String, since: String, until: String)
+        throws
+    {
+        let question = AskQuestion("What did I say \(words) ?", now: now, zone: chicago)
+        let time = try #require(question.time, "\(words)")
+        #expect(time.since == utc(since), "\(words)")
+        #expect(time.until == utc(until), "\(words)")
+        #expect(time.named == nil, "\(words)")
+    }
+
+    @Test(arguments: [
+        "Did the rain last 3 days?", "What are the last 3 days of the show?",
+        "What is between 2 and 3?", "What was the last thing on the list?",
+        "What did we plan for the last 2 days in Rome?", "What are the last 2 days on the plan?",
+    ])
+    func daysAndHoursInATopicAreNoTime(text: String) {
+        #expect(AskQuestion(text, now: now, zone: chicago).time == nil, "\(text)")
+    }
+
+    @Test func aRangeAfterMidnightGoesBackToTheDayBefore() throws {
+        let question = try asked(
+            "What did I do this morning between 9 and 10am?",
+            at: "2026-12-21T06:30:00Z",
+            in: "America/Chicago"
+        )
+        #expect(question.time?.since == utc("2026-12-20T15:00:00Z"))
+        #expect(question.time?.until == utc("2026-12-20T16:00:00Z"))
+    }
+
+    @Test(arguments: [
+        ("What was I reading yesterday?", AskQuestion.Source.screen),
+        ("What was I looking at yesterday?", .screen),
+        ("What was she looking for yesterday?", nil), ("What was I looking for yesterday?", nil),
+        ("What did I say and what was I reading yesterday?", nil),
+        ("What did we talk about yesterday?", .audio), ("What did we discuss yesterday?", nil),
+    ])
+    func lookingAndReadingMeanTheScreen(text: String, source: AskQuestion.Source?) {
+        let question = AskQuestion(text, now: now, zone: chicago)
+        #expect(question.source == source, "\(text)")
+        #expect(question.asksOnlyTime, "\(text) \(question.terms.map(\.shown))")
+    }
+
+    @Test func theLastThingISaidIsTheNewestRemark() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        let question = "What was the last thing I said?"
+        try day.speech("2026-11-10T17:00:00Z", "The last thing on the list is the lamp.")
+        let none = try await day.ask(question)
+        #expect(none.results.isEmpty)
+        #expect(none.note.contains("Nothing found in at most 31 days"))
+        try day.speech("2026-12-18T17:00:00Z", "Order the rope.")
+        let older = try await day.ask(question)
+        #expect(older.times == ["2026-12-18T17:00:00Z"] && !older.weak)
+        #expect(older.note.contains("looked for in at most 31 days"))
+        #expect(!older.note.contains("names a time"))
+        let step = try #require(older.next.first)
+        #expect(step["tool"] == "get_transcript")
+        let since = try #require(step["arguments"]?.objectValue?["since"]?.stringValue)
+        #expect(since > "2026-12-18T16" && since < "2026-12-18T17:00:01Z")
+        try day.speech("2026-12-21T15:00:00Z", "Paint the kiosk green.")
+        try day.speech("2026-12-21T17:00:00Z", "Buy two tickets.")
+        try day.speech("2026-12-21T17:30:00Z", "A video.", stream: .system)
+        let reply = try await day.ask(question)
+        #expect(
+            reply.times == [
+                "2026-12-21T17:00:00Z", "2026-12-21T15:00:00Z", "2026-12-18T17:00:00Z",
+            ]
+        )
+        #expect(!reply.weak && reply.note.contains("only from the microphone"))
+        let before = try await day.ask(question, ["until": "2026-12-20T00:00:00Z"])
+        #expect(before.times == ["2026-12-18T17:00:00Z"] && !before.weak)
+        let long = try await day.ask(
+            question,
+            ["since": "2026-11-01T00:00:00Z", "until": "2026-11-20T00:00:00Z"]
+        )
+        #expect(long.times == ["2026-11-10T17:00:00Z"] && !long.weak)
+        #expect(long.results.first?["inAskedTime"] == .bool(true))
+    }
+
+    @Test func anEverydayVerbNeverBringsRecordsFromAnotherDay() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-10T17:00:00Z", "How to work well. Talk about work.")
+        try day.screen("2026-12-20T16:00:00Z", "Museum map.")
+        try day.speech("2026-12-20T17:00:00Z", "The rope is too short.")
+        let worked = try await day.ask("What did I work on yesterday?")
+        #expect(worked.times == ["2026-12-20T17:00:00Z", "2026-12-20T16:00:00Z"])
+        let talked = try await day.ask("What did we talk about yesterday?")
+        #expect(talked.times == ["2026-12-20T17:00:00Z"])
+        let none = try await day.ask("What did I work on on Friday?")
+        #expect(none.results.isEmpty && none.note.contains("Nothing found from the asked time"))
     }
 
     @Test(arguments: [
@@ -2550,6 +2779,7 @@ struct AskToolTests {
         for text in [
             "What did I say in the last 10 minutes?", "What did I just say?",
             "What have I said in the last 10 minutes?", "What was it I just said?",
+            "What did I actually say in the last 10 minutes?",
         ] {
             let mine = try await day.ask(text)
             #expect(mine.times == ["2026-12-21T17:55:30Z"], "\(text)")
