@@ -1,0 +1,42 @@
+name: Titles that keep changing
+
+on:
+  push:
+    branches: [test/title-signs]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: title-signs
+  cancel-in-progress: false
+
+jobs:
+  titles:
+    if: github.repository == 'Recall-memory/recall-tests'
+    name: changing titles, ${{ matrix.mac }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: sw_vers && xcodebuild -version
+      - name: Build
+        id: build
+        timeout-minutes: 45
+        run: swift build --build-tests --disable-index-store -debug-info-format none
+      - name: The title tests
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          swift test --skip-build --filter '[./](onlySpinnersAndDigitsMayChange|aFastSpinnerOrACountdownCostsNoPictures|growingDotsAndTurningLinesCostNoPictures|aSignThatMakesATitlePrivateNeverGetsIn|aTitleOneSignAwayFromAPrivateWordNeedsANewCheck|aSignInFrontDoesNotCoverAPrivateTitle|aTitleWithNewWordsEveryTimeStillCostsPictures|aWindowThatTurnsPrivateBetweenTwoSpinsNeverGetsIn|newSignsCountOnlyInTerminals|aTerminalInFrontOnAnotherScreenIsStillATerminal)[(/]' 2>&1 | tee "$RUNNER_TEMP/titles.txt"
+          grep -Eq 'Test run with 10 tests? .*passed' "$RUNNER_TEMP/titles.txt"
+      - name: All main tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 15
+        run: scripts/ci.sh main
