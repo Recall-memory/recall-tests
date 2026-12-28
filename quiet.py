@@ -71,47 +71,72 @@ def from_log(path):
     return sorted(lookups), {places.get(source, "unknown"): count for source, count in sent.items() if not is_here(places.get(source, "unknown"))}, len(log["events"])
 
 
+def by_program(lines):
+    """Packets that left or reached this Mac, by the program macOS names for them, itself or on its behalf."""
+    ours, others = [], {}
+    for line in lines:
+        names = re.findall(r"\be?proc (.+?):(\d+)", line)
+        if any(name.startswith("Google Chrome") for name, _ in names):
+            ours.append(line[:260])
+        for name in {name for name, _ in names}:
+            others[name] = others.get(name, 0) + 1
+    return ours, others
+
+
+def look(profile, outside):
+    numbers = processes(profile)
+    if numbers:
+        for line in run("/usr/sbin/lsof", "-nP", "-a", "-i", "-p", ",".join(map(str, numbers)))[1].splitlines():
+            far = re.search(r"(TCP|UDP) \S*->(\S+)", line)
+            if far and not is_here(far[2]):
+                outside.add(f"{far[1]} {far[2]} by {line.split()[1]}")
+    return numbers
+
+
 def one_start(name, port, rule):
     profile = work / name
     log, wire = work / f"{name}.json", work / f"{name}.txt"
-    watch = subprocess.Popen(["/usr/bin/sudo", "-n", "/usr/sbin/tcpdump", "-l", "-n", "-i", "all", "udp port 53 or udp port 5353 or udp port 1900"], stdin=subprocess.DEVNULL, stdout=open(wire, "w"), stderr=subprocess.STDOUT)
+    watch = subprocess.Popen(["/usr/bin/sudo", "-n", "/usr/sbin/tcpdump", "-l", "-n", "-i", "pktap,all", "-k", "INPD", "not host 127.0.0.1 and not host ::1"], stdin=subprocess.DEVNULL, stdout=open(wire, "w"), stderr=subprocess.STDOUT)
     time.sleep(2)
     began = time.time()
     run("/usr/bin/open", "-na", "Google Chrome", "--args", f"--user-data-dir={profile}", *OPTIONS, *([RULE] if rule else []), f"--log-net-log={log}", "--net-log-capture-mode=IncludeSensitive", f"http://{NAME}:{port}/first")
-    outside, seen = set(), 0
+    outside, seen, used = set(), 0, set()
     while time.time() - began < 45:
-        numbers = processes(profile)
-        if numbers:
-            seen += 1
-            for line in run("/usr/sbin/lsof", "-nP", "-a", "-i", "-p", ",".join(map(str, numbers)))[1].splitlines():
-                far = re.search(r"->(\S+)", line)
-                if far and not is_here(far[1]):
-                    outside.add(far[1])
-        time.sleep(0.5)
+        numbers = look(profile, outside)
+        used.update(numbers)
+        seen += bool(numbers)
+        time.sleep(0.25)
     for number in processes(profile):
         try:
             os.kill(number, signal.SIGTERM)
         except OSError:
             pass
     for _ in range(40):
-        if not processes(profile):
+        if not look(profile, outside):
             break
         time.sleep(0.25)
+    still = processes(profile)
+    time.sleep(2)
     run("/usr/bin/sudo", "-n", "/bin/kill", "-INT", str(watch.pid))
     run("/usr/bin/sudo", "-n", "/usr/bin/killall", "-INT", "tcpdump")
     watch.wait(20)
     lookups, sent, events = from_log(log)
     lines = wire.read_text(errors="replace").splitlines()
-    named = [line[:200] for line in lines if NAME in line]
+    named = [line[:260] for line in lines if NAME in line]
+    packets, programs = by_program(lines)
     page = [one for one in asked if one[0] >= began and one[1] == f"{NAME}:{port}"]
     note("START", name, "rule", rule, "| page reached this Mac's server:", len(page), "times | looks at its connections:", seen, "| log events:", events, "| lines on the wire:", len(lines))
     note("   names it really looked up:", lookups or "none")
     note("   sent bytes outside this Mac, by its own log:", sent or "none")
     note("   connections outside this Mac, by lsof:", sorted(outside) or "none")
+    note("   process numbers of this Chrome:", sorted(used), "| still running at the end:", still or "none")
+    note("   packets to or from outside, by Chrome or on its behalf:", len(packets), packets[:12])
+    note("   packets of every program:", json.dumps(programs))
+    note("   first lines on the wire:", lines[:6])
     note("   questions for the made-up name on the wire:", len(named), named[:3])
     others = sorted({one for line in lines for one in re.findall(r" (?:A|AAAA|HTTPS|Type65)\? (\S+)", line)})
     note("   every name asked for on the wire, by any program:", others[:40] or "none")
-    return {"page": len(page), "lookups": lookups, "sent": sent, "outside": sorted(outside), "named": len(named), "seen": seen, "events": events}
+    return {"page": len(page), "lookups": lookups, "sent": sent, "outside": sorted(outside), "named": len(named), "seen": seen, "events": events, "packets": len(packets), "still": still}
 
 
 def main():
@@ -121,10 +146,11 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
     ruled, free = one_start("ruled", port, True), one_start("free", port, False)
-    works = NAME in " ".join(free["lookups"]) and free["named"] > 0 and not free["page"]
-    quiet = ruled["page"] > 0 and not ruled["lookups"] and not ruled["sent"] and not ruled["outside"] and not ruled["named"] and ruled["seen"] > 30 and ruled["events"] > 100
-    note("COUNTER-CHECK, without the rule the question goes out and is seen:", "yes" if works else "NO, so this shows nothing")
-    note("RESULT:", "NO RESULT" if not works else "NOTHING WENT OUT" if quiet else "SOMETHING WENT OUT, or the page didn't open")
+    works = NAME in " ".join(free["lookups"]) and free["named"] > 0 and not free["page"] and free["packets"] > 0 and bool(free["outside"])
+    measured = ruled["page"] > 0 and ruled["seen"] > 30 and ruled["events"] > 100 and not ruled["still"]
+    quiet = not any(ruled[one] for one in ("lookups", "sent", "outside", "named", "packets"))
+    note("COUNTER-CHECK, without the rule the question, the packets and the connections are all seen:", "yes" if works else "NO, so this shows nothing")
+    note("RESULT:", "SOMETHING WENT OUT" if not quiet else "NOTHING WENT OUT" if works and measured else "NO RESULT")
 
 
 def seal():
