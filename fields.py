@@ -100,14 +100,14 @@ def whose(text, a, b):
     return "new" if f"n={b}" in text or f"Title {b}" in text or f"Heading {b}" in text else "old" if f"n={a}" in text or f"Title {a}" in text or f"Heading {a}" in text else f"other {text[:60]!r}"
 
 
-def one_round(look, hands, bundle, middle, name, number, way, wait):
+def one_round(look, hands, bundle, middle, name, number, way, wait, state):
     a, b = f"{bundle[-4:]}{number:02d}a", f"{bundle[-4:]}{number:02d}b"
     target = address(b, wait)
     hands("key 37 cmd")
     hands("type " + address(a, to=target if way in ("link", "letters") else ""))
     hands("key 36")
     if not wait_for("loaded", a, 20):
-        return note(f"ROUND {name} {number} {way} wait {wait} NOT PLAYED, the first page")
+        return note(f"ROUND {name} {state} {number} {way} wait {wait} NOT PLAYED, the first page")
     time.sleep(1.5)
     steps, reads, over = [], [], threading.Event()
 
@@ -152,12 +152,12 @@ def one_round(look, hands, bundle, middle, name, number, way, wait):
         hands("key 13 cmd")
         time.sleep(0.8)
     if not drawn:
-        return note(f"ROUND {name} {number} {way} wait {wait} NOT PLAYED, the second page")
+        return note(f"ROUND {name} {state} {number} {way} wait {wait} NOT PLAYED, the second page")
     kinds = ("title", "document", "area", "bar", "heading")
     start = steps[-1][0]
     news = {kind: next((round(at - drawn, 2) for at, read in reads if at >= start and whose(read.get(kind), a, b) == "new"), None) for kind in kinds}
     found = next((at_read for at_read, (at, read) in enumerate(reads) if at >= start and whose(read.get("title"), a, b) == "new"), None)
-    note(f"ROUND {name} {number} {way} wait {wait} | loaded {loaded - drawn if loaded else -1:.2f} after drawn | first new, seconds after drawn", json.dumps(news))
+    note(f"ROUND {name} {state} {number} {way} wait {wait} | loaded {loaded - drawn if loaded else -1:.2f} after drawn | first new, seconds after drawn", json.dumps(news))
     if found is not None:
         read = reads[found][1]
         gap = reads[found][0] - reads[found - 1][0] if found else -1
@@ -180,6 +180,7 @@ def about(look, bundle, tabs, name):
 
 
 def main():
+    note("ORDER every look asks title, window address, field, page address, heading, one after the other")
     note("ACCESS", run(work / "look", "access")[1], "MACOS", run("/usr/bin/sw_vers", "-productVersion")[1])
     look, hands = Helper("read"), Helper("hands")
     played = 0
@@ -195,24 +196,30 @@ def main():
         note("START", name, bool(wait_for("loaded", first, 90)), run("/usr/bin/defaults", "read", app + "/Contents/Info", "CFBundleShortVersionString")[1])
         time.sleep(3)
         try:
-            place = about(look, bundle, 1, name)
+            place = about(look, bundle, 1, name + " plain")
             middle = (place["x"], place["y"])
         except (ValueError, KeyError):
             note("NO WINDOW", name)
             continue
         ways = WAYS if folder else ("link", "typed")
-        plan = [(way, wait) for _ in range(2 if folder else 1) for way in ways for wait in WAITS]
-        random.Random(5).shuffle(plan)
-        for number, (way, wait) in enumerate(plan):
+        halves = [[(way, wait, half) for way in ways for wait in WAITS] for half in range(2 if folder else 1)]
+        for half in halves:
+            random.Random(5).shuffle(half)
+        enhanced = False
+        for number, (way, wait, half) in enumerate(one for part in halves for one in part):
             if time.time() - BEGAN > LIMIT - 200:
                 note("NO TIME", name, number)
                 break
-            played += one_round(look, hands, bundle, middle, name, number, way, wait) is True
+            if half and not enhanced and bundle == "com.google.Chrome":
+                enhanced = True
+                note("ENHANCED", name, look("enhance " + bundle))
+                time.sleep(3)
+            played += one_round(look, hands, bundle, middle, name, number, way, wait, "enhanced" if enhanced else "plain") is True
         if folder:
             show(name, folder, *[address(f"{bundle[-4:]}t{at:02d}a") for at in range(TABS - 1)])
             wait_for("loaded", f"{bundle[-4:]}t{TABS - 2:02d}a", 60)
             time.sleep(5)
-            about(look, bundle, TABS, name)
+            about(look, bundle, TABS, name + (" enhanced" if enhanced else " plain"))
         run("/usr/bin/killall", "-KILL", name)
         time.sleep(2)
     note("PLAYED", played)

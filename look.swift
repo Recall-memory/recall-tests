@@ -142,6 +142,27 @@ final class Reader {
         return answer
     }
 
+    func fields(in window: AXUIElement) -> [Int] {
+        var queue = [window]
+        var index = 0
+        var count = 0
+        let end = Date().addingTimeInterval(5)
+        while index < queue.count, index < 8000, Date() < end {
+            let node = queue[index]
+            index += 1
+            let role = value(node, "AXRole") as? String ?? ""
+            if role == "AXWebArea" { continue }
+            if role == "AXTextField" { count += 1 }
+            queue += children(node)
+        }
+        return [count, index, queue.count]
+    }
+
+    func enhance() -> [String: Any] {
+        let result = AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        return ["enhanced": Int(result.rawValue)]
+    }
+
     func about() -> [String: Any] {
         guard let window = (value(app, "AXWindows") as? [AXUIElement])?.first else { return ["error": "no window"] }
         find(in: window)
@@ -155,7 +176,7 @@ final class Reader {
         return [
             "label": label, "elements_before": before, "walk_us": walk, "questions": times.count,
             "question_middle_us": times.isEmpty ? -1 : times[times.count / 2],
-            "question_slowest_us": times.last ?? -1,
+            "question_slowest_us": times.last ?? -1, "text_fields_elements_known": fields(in: window),
             "x": Int(place.x + size.width / 2), "y": Int(place.y + size.height / 2),
         ]
     }
@@ -170,7 +191,11 @@ func serveReads() {
             continue
         }
         if reader?.0 != app.processIdentifier { reader = (app.processIdentifier, Reader(app.processIdentifier)) }
-        line(parts[0] == "about" ? reader!.1.about() : reader!.1.read())
+        switch parts[0] {
+        case "about": line(reader!.1.about())
+        case "enhance": line(reader!.1.enhance())
+        default: line(reader!.1.read())
+        }
     }
 }
 
