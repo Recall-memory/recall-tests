@@ -1,0 +1,29 @@
+name: Folder look
+
+on:
+  push:
+    branches: [test/folder-look]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: folder-look
+  cancel-in-progress: false
+
+jobs:
+  look:
+    if: github.repository == 'Recall-memory/recall-tests'
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: Tests/FolderLook
+      - name: Look into made-up folders
+        run: bash Tests/FolderLook/folder-look.sh
