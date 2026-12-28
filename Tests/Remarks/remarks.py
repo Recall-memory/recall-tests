@@ -683,7 +683,9 @@ def web_pages(memory, recall):
     found = []
     try:
         chrome = ["-na", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={kit.WORK}/chrome"]
-        for browser, how, opening in (("Safari", "as it is", ["-a", "Safari"]), ("Google Chrome", "as it is", ["-a", "Google Chrome"]), ("Google Chrome", "without its first questions", chrome)):
+        app = "/Applications/Google Chrome.app"
+        kit.say("  CHROME", kit.run("/usr/bin/sudo", "-n", "/usr/bin/xattr", "-dr", "com.apple.quarantine", app)[0], kit.run("/usr/bin/codesign", "--verify", "--deep", "--strict", app, limit=120)[0], kit.run("/usr/bin/defaults", "read", f"{app}/Contents/Info", "CFBundleShortVersionString")[1][:40])
+        for browser, how, opening in (("Safari", "as it is", ["-a", "Safari"]), ("Google Chrome", "without its first questions", chrome)):
             if not pathlib.Path(f"/Applications/{browser}.app").exists():
                 kit.say("  WEB", browser, "isn't on this Mac")
                 continue
