@@ -1,0 +1,58 @@
+name: A covered second display
+
+on:
+  push:
+    branches: [test/covered-monitor-27]
+
+concurrency:
+  group: covered-monitor-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  covered:
+    runs-on: xcode-27
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [ordinary, every]
+    env:
+      APP_COMMIT: cea044fd280720a3278322b077aced658f5b3e98
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 20
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: zip
+          run-id: 52141886736
+          github-token: ${{ github.token }}
+      - name: Build the reader
+        timeout-minutes: 30
+        run: |
+          test "$(git diff --name-only "$APP_COMMIT" HEAD -- Sources Package.swift Package.resolved)" = Sources/RecallStorage/CoverageReader.swift
+          git worktree add -q --detach "$RUNNER_TEMP/src" HEAD
+          cp Tests/BothDisplays/Colors.swift "$RUNNER_TEMP/src/Sources/RecallCLI/PictureColorsCommand.swift"
+          cd "$RUNNER_TEMP/src"
+          /usr/bin/python3 -I - <<'P'
+          def once(path, old, new):
+              text = open(path).read()
+              assert text.count(old) == 1, path
+              open(path, "w").write(text.replace(old, new))
+          line = "    public func readKey(named name: KeyName) throws -> Data? {\n"
+          once("Sources/RecallKeychain/KeychainKeyStore.swift", line, line + '        if service.hasPrefix("crashtest.") {\n            return Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &+ name.rawValue.count) })\n        }\n')
+          once("Sources/RecallCLI/DebugCommand.swift", "[SimulateCommand.self, RowsCommand.self]", "[SimulateCommand.self, RowsCommand.self, PictureColorsCommand.self]")
+          P
+          swift build --product recall
+          echo "KEPT_READER=$RUNNER_TEMP/src/.build/debug/recall" >> "$GITHUB_ENV"
+      - name: Cover the second display
+        timeout-minutes: 50
+        env:
+          MODE: ${{ matrix.mode }}
+        run: caffeinate -d -i /usr/bin/python3 -B Tests/BothDisplays/covered.py zip/Recall-test-only.zip "$MODE" full most part most-and-small dock

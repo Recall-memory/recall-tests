@@ -77,7 +77,7 @@ def prepare():
         sys.exit("This app is from another commit.")
     subprocess.run(["/usr/bin/xcrun", "clang", "-fobjc-arc", "-framework", "Cocoa", str(HERE / "display.m"), "-o", str(WORK / "second")], check=True)
     subprocess.run(["/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-O", str(HERE / "page.swift"), "-o", str(WORK / "page")], check=True)
-    for name in ("first", "second"):
+    for name in ("first", "second", "cover", "small"):
         folder = WORK / f"{name}-page.app/Contents"
         (folder / "MacOS").mkdir(parents=True)
         shutil.copy2(WORK / "page", folder / "MacOS/Page")
@@ -122,14 +122,14 @@ def show_page(name, display, how="window"):
 
 
 class Recall:
-    def __init__(self, name, pieces=30):
+    def __init__(self, name, pieces=30, left_out=()):
         self.data = WORK / name / "data"
         self.data.mkdir(parents=True, mode=0o700)
         self.env = dict(os.environ, RECALL_DATA_DIR=str(self.data), RECALL_MODELS_DIR=str(WORK / "models"), RECALL_KEYCHAIN_SERVICE=f"crashtest.displays.{name}", RECALL_TEST_HOOKS="1")
         if pieces:
             self.env["RECALL_VIDEO_SEGMENT_SECONDS"] = str(pieces)
         config = self.data / "config.json"
-        config.write_text(json.dumps({"visualRecord": {"maxFramesPerSecond": 1}, "server": {"port": PORT + 1}}))
+        config.write_text(json.dumps({"visualRecord": {"maxFramesPerSecond": 1}, "server": {"port": PORT + 1}, "excludedBundleIDs": list(left_out)}))
         config.chmod(0o600)
         self.log = WORK / name / "app.log"
         self.process = spawn(self.log, APP / "RecallApp", env=self.env)
@@ -538,21 +538,26 @@ CASE = {
     "full": lambda: two_displays("full", 1600, 1000, 5000, 0, "full", 80),
 }
 
-try:
-    prepare()
-    for case in CASES:
-        say("CASE", case)
-        mouse = WORK / f"mouse-{case}.log"
-        spawn(mouse, WORK / "page", "mouse")
-        try:
-            CASE[case]()
-        except Exception as error:
-            check(f"{case}: ran to its end", False, f"{type(error).__name__} {error}")
-        say(" ", mouse.read_text().strip().splitlines()[-1:])
+def main():
+    try:
+        prepare()
+        for case in CASES:
+            say("CASE", case)
+            mouse = WORK / f"mouse-{case}.log"
+            spawn(mouse, WORK / "page", "mouse")
+            try:
+                CASE[case]()
+            except Exception as error:
+                check(f"{case}: ran to its end", False, f"{type(error).__name__} {error}")
+            say(" ", mouse.read_text().strip().splitlines()[-1:])
+            for child in children:
+                end(child)
+    finally:
         for child in children:
             end(child)
-finally:
-    for child in children:
-        end(child)
-    say(f"CHECKS: {len(checks)} ran, {checks.count(False)} failed")
-sys.exit(0 if checks and all(checks) else 1)
+        say(f"CHECKS: {len(checks)} ran, {checks.count(False)} failed")
+    sys.exit(0 if checks and all(checks) else 1)
+
+
+if __name__ == "__main__":
+    main()

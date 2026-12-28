@@ -28,13 +28,26 @@ final class Holder: NSObject, NSApplicationDelegate {
     let display: UInt32
     let color: NSColor
     let isFull: Bool
+    let isStill: Bool
+    let place: String
+    let title: String
     var window: NSWindow?
     var signals: (any DispatchSourceSignal)?
 
-    init(display: UInt32, color: NSColor, isFull: Bool) {
+    init(
+        display: UInt32,
+        color: NSColor,
+        isFull: Bool,
+        isStill: Bool,
+        place: String,
+        title: String
+    ) {
         self.display = display
         self.color = color
         self.isFull = isFull
+        self.isStill = isStill
+        self.place = place
+        self.title = title
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) { place(tries: 50) }
@@ -53,14 +66,14 @@ final class Holder: NSObject, NSApplicationDelegate {
             return
         }
         let area = screen.visibleFrame
-        let frame = area.insetBy(dx: area.width * 0.1, dy: area.height * 0.1)
+        let frame = Self.frame(place, on: screen.frame, inside: area)
         let window = NSWindow(
             contentRect: frame,
             styleMask: [.titled, .resizable],
             backing: .buffered,
             defer: false
         )
-        window.title = "Pattern page"
+        window.title = title
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.fullScreenPrimary]
         let page = Page(color)
@@ -68,6 +81,12 @@ final class Holder: NSObject, NSApplicationDelegate {
         window.setFrame(frame, display: true)
         self.window = window
         toFront()
+        let share = window.frame.width * window.frame.height
+        print(
+            "UP",
+            Date().timeIntervalSince1970,
+            Int((share / (screen.frame.width * screen.frame.height) * 100).rounded())
+        )
         if isFull {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { window.toggleFullScreen(nil) }
         }
@@ -77,6 +96,7 @@ final class Holder: NSObject, NSApplicationDelegate {
         source.resume()
         signals = source
         Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+            guard !self.isStill else { return }
             page.step = Int(Date().timeIntervalSince1970 * 2)
             page.needsDisplay = true
         }
@@ -84,6 +104,31 @@ final class Holder: NSObject, NSApplicationDelegate {
             let number = (window.screen?.deviceDescription[key] as? NSNumber)?.uint32Value ?? 0
             let isFull = window.styleMask.contains(.fullScreen)
             print("PAGE on display \(number) wanted \(self.display) full screen \(isFull)")
+        }
+    }
+
+    static func frame(_ place: String, on whole: NSRect, inside area: NSRect) -> NSRect {
+        let parts = place.split(separator: ":")
+        let amount = parts.count == 2 ? Double(parts[1]) ?? 0 : 0
+        switch parts.first {
+        case "share":
+            return NSRect(
+                x: whole.minX,
+                y: whole.minY,
+                width: whole.width,
+                height: whole.height * amount / 100
+            )
+        case "dock":
+            return NSRect(
+                x: whole.minX,
+                y: whole.minY + amount,
+                width: whole.width,
+                height: area.maxY - whole.minY - amount
+            )
+        case "small":
+            return NSRect(x: whole.midX - 120, y: whole.midY - 100, width: 240, height: 200)
+        default:
+            return area.insetBy(dx: area.width * 0.1, dy: area.height * 0.1)
         }
     }
 
@@ -139,6 +184,60 @@ func look(at path: String) {
 
 if words.count == 3, words[1] == "look" {
     look(at: words[2])
+} else if words.count == 3, words[1] == "covered" {
+    guard
+        let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: words[2]) as CFURL, nil),
+        let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+        let space = CGColorSpace(name: CGColorSpace.sRGB)
+    else { exit(1) }
+    var pixel = [UInt8](repeating: 0, count: 4)
+    pixel.withUnsafeMutableBytes { buffer in
+        let context = CGContext(
+            data: buffer.baseAddress,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+        let (width, height) = (CGFloat(image.width), CGFloat(image.height))
+        context?.draw(
+            image,
+            in: CGRect(x: -width * 0.1, y: -height * 0.3, width: width, height: height)
+        )
+    }
+    print(pixel[1] > 150 && pixel[0] < 120 && pixel[2] < 120 ? "COVERED yes" : "COVERED no")
+} else if words.count == 2, words[1] == "dock" {
+    let screen = NSScreen.screens[0]
+    print("DOCK", Int(screen.visibleFrame.minY - screen.frame.minY))
+} else if words.count == 3, words[1] == "desktop" {
+    let side = 64
+    guard
+        let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: side,
+            pixelsHigh: side,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+    else { exit(1) }
+    for x in 0..<side {
+        for y in 0..<side {
+            bitmap.setColor(NSColor(deviceRed: 0.5, green: 0.5, blue: 0.5, alpha: 1), atX: x, y: y)
+        }
+    }
+    let file = URL(fileURLWithPath: words[2])
+    try bitmap.representation(using: .png, properties: [:])?.write(to: file)
+    for screen in NSScreen.screens {
+        try NSWorkspace.shared.setDesktopImageURL(file, for: screen, options: [:])
+    }
+    print("DESKTOP", NSScreen.screens.count)
 } else if words.count == 2, words[1] == "displays" {
     var all = [CGDirectDisplayID](repeating: 0, count: 16)
     var count: UInt32 = 0
@@ -178,11 +277,20 @@ if words.count == 3, words[1] == "look" {
     }
 } else if words.count == 5, words[1] == "page", let display = UInt32(words[2]) {
     let app = NSApplication.shared
-    let color =
-        words[3] == "red"
-        ? NSColor(srgbRed: 0.9, green: 0.1, blue: 0.1, alpha: 1)
-        : NSColor(srgbRed: 0.9, green: 0.1, blue: 0.9, alpha: 1)
-    let holder = Holder(display: display, color: color, isFull: words[4] == "full")
+    let colors = [
+        "red": NSColor(srgbRed: 0.9, green: 0.1, blue: 0.1, alpha: 1),
+        "green": NSColor(srgbRed: 0.1, green: 0.9, blue: 0.1, alpha: 1),
+        "blue": NSColor(srgbRed: 0.1, green: 0.1, blue: 0.9, alpha: 1),
+    ]
+    let color = colors[words[3]] ?? NSColor(srgbRed: 0.9, green: 0.1, blue: 0.9, alpha: 1)
+    let holder = Holder(
+        display: display,
+        color: color,
+        isFull: words[4] == "full",
+        isStill: words[4] == "still",
+        place: words[4],
+        title: words[3] == "green" ? "Quillbramble" : "Pattern page"
+    )
     app.delegate = holder
     app.setActivationPolicy(.regular)
     app.run()
