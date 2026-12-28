@@ -1,8 +1,8 @@
-name: Page fields
+name: Page quiet
 
 on:
   push:
-    branches: [test/page-fields]
+    branches: [test/page-quiet]
 
 permissions:
   contents: read
@@ -14,17 +14,17 @@ jobs:
       matrix:
         mac: [macos-26, xcode-27]
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 32
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - run: CLOUD_JOB=1 caffeinate -di ./fields.sh "$RUNNER_TEMP/sealed"
+      - run: CLOUD_JOB=1 caffeinate -di ./quiet.sh "$RUNNER_TEMP/sealed"
 
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: fields-${{ matrix.mac }}
+          name: quiet-${{ matrix.mac }}
           path: ${{ runner.temp }}/sealed
           retention-days: 3
