@@ -13,6 +13,55 @@ permissions:
   actions: read
 
 jobs:
+  opening-tests:
+    runs-on: xcode-27
+    timeout-minutes: 85
+    env:
+      APP_COMMIT: cea044fd280720a3278322b077aced658f5b3e98
+      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 20
+      - name: Build
+        timeout-minutes: 40
+        run: swift build --build-tests --disable-index-store -debug-info-format none
+      - name: Storage and screen tests
+        timeout-minutes: 15
+        run: |
+          set -o pipefail
+          eval "$(scripts/ci.sh groups)"
+          swift test --skip-build --filter '^RecallStorageTests\.|^RecallScreenTests\.' --skip "$probes|$legacy" 2>&1 | tee "$RUNNER_TEMP/around.txt"
+          for name in everyLocalPictureOpensHoweverItsStartIsRounded aLocalPictureFromAnotherMomentIsStillRefused aLocalOnlyMovieKeepsTheExactTimesOfItsPage aLocalOnlyPageFromAnotherTimeIsNotUsed; do
+            grep -E "Test $name\(.*passed" "$RUNNER_TEMP/around.txt"
+          done
+      - name: Exact picture tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: scripts/ci.sh legacy
+      - name: Replay tests for pictures kept only on this Mac
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          names=$(/usr/bin/python3 -I -c 'import re; print("|".join(re.findall(r"(?s)@Test.*?func (\w+)", open("Tests/RecallAppTests/LocalPlayTests.swift").read())))')
+          swift test --skip-build --no-parallel --filter "^RecallAppTests\.($names)\(" 2>&1 | tee "$RUNNER_TEMP/replay.txt"
+          grep -Eq 'Test run with [1-9][0-9]* tests? .*passed' "$RUNNER_TEMP/replay.txt"
+      - name: The new tests fail without the repair
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: |
+          git show "$APP_COMMIT:Sources/RecallStorage/CoverageReader.swift" > Sources/RecallStorage/CoverageReader.swift
+          git diff --stat
+          swift build --build-tests --disable-index-store -debug-info-format none
+          swift test --skip-build --filter 'everyLocalPictureOpensHoweverItsStartIsRounded|aLocalPictureFromAnotherMomentIsStillRefused|aLocalOnlyMovieKeepsTheExactTimesOfItsPage|aLocalOnlyPageFromAnotherTimeIsNotUsed' 2>&1 | tee "$RUNNER_TEMP/without.txt" || true
+          for name in everyLocalPictureOpensHoweverItsStartIsRounded aLocalOnlyMovieKeepsTheExactTimesOfItsPage; do
+            grep -E "Test $name\(.*failed" "$RUNNER_TEMP/without.txt"
+          done
+          for name in aLocalPictureFromAnotherMomentIsStillRefused aLocalOnlyPageFromAnotherTimeIsNotUsed; do
+            grep -E "Test $name\(.*passed" "$RUNNER_TEMP/without.txt"
+          done
   both-displays-open:
     runs-on: xcode-27
     timeout-minutes: 85
@@ -29,11 +78,11 @@ jobs:
           path: zip
           run-id: 52141886736
           github-token: ${{ github.token }}
-      - name: Build the reader from the same code
+      - name: Build the reader with the repair
         timeout-minutes: 30
         run: |
-          git diff --exit-code "$APP_COMMIT" HEAD -- Sources Package.swift Package.resolved
-          git worktree add -q --detach "$RUNNER_TEMP/src" "$APP_COMMIT"
+          test "$(git diff --name-only "$APP_COMMIT" HEAD -- Sources Package.swift Package.resolved)" = Sources/RecallStorage/CoverageReader.swift
+          git worktree add -q --detach "$RUNNER_TEMP/src" HEAD
           cp Tests/BothDisplays/Kept.swift "$RUNNER_TEMP/src/Sources/RecallCLI/KeptPicturesCommand.swift"
           cd "$RUNNER_TEMP/src"
           /usr/bin/python3 -I - <<'P'

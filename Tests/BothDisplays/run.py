@@ -399,7 +399,7 @@ def open_all(recall, name, since, until):
         for line in reading.stdout:
             out.write(line)
             kept += line.startswith("KEPT")
-            if line.startswith(("CLOSED", "    ", "GROUP", "WAY", "PIECES", "ORDINARY", "SO FAR", "ALL TRIED", "Error")):
+            if line.startswith(("CLOSED", "    ", "GROUP", "WAY", "PIECES", "ROUNDED", "ORDINARY", "SO FAR", "ALL TRIED", "Error")):
                 say("  ", line.rstrip()[:1400])
             if line.startswith("WAY"):
                 words = line.split()
@@ -532,7 +532,7 @@ CASE = {
     "short": lambda: count_all("short", 10, 30, 1, 150),
     "count": lambda: count_all("count", 30, 45, 2, 220),
     "normal": lambda: count_all("normal", None, 10, 1, 330),
-    "short-every": lambda: count_all("short-every", 10, 30, 1, 150, every=True),
+    "short-every": lambda: count_all("short-every", 10, 30, 1, 210, every=True),
     "count-every": lambda: count_all("count-every", 30, 45, 2, 220, every=True),
     "normal-every": lambda: count_all("normal-every", None, 10, 1, 330, every=True),
     "full": lambda: two_displays("full", 1600, 1000, 5000, 0, "full", 80),

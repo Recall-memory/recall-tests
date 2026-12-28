@@ -104,6 +104,10 @@ struct KeptPicturesCommand: ParsableCommand {
         let offsets = Dictionary(grouping: pictures, by: \.movie)
             .mapValues { $0.map(\.offset).sorted() }
         print("PIECES \(offsets.count)")
+        let starts = Dictionary(grouping: local, by: \.movie.file)
+            .compactMap { $0.value.first?.movie.startedAt }
+        let later = starts.filter { Date(timeIntervalSince1970: $0.timeIntervalSince1970) > $0 }
+        print("ROUNDED \(later.count) of \(starts.count) starts are later in the database")
         let reader = FrameReader(database: database, files: try files.store())
         var tallies: [OpeningWay: Tally] = [:]
         var held: (name: String, bytes: Data)?
