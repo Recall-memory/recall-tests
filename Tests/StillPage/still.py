@@ -10,13 +10,14 @@ import run as kit
 TURN = int(sys.argv[2])
 ROWS = "".join(f"<p>Row {number}: a made-up garden tool with number {number * 37}</p>" for number in range(1, 90))
 PAGE = f"<!doctype html><meta charset=utf-8><title>Garden Shop Checkout</title><h1>Garden Shop Checkout</h1><p>Two watering cans at 21 dollars</p><p>Total: 24 dollars</p>{ROWS}"
+OTHER = "<!doctype html><meta charset=utf-8><title>Watering tips</title><h1>Watering tips</h1><p>Water in the morning</p>"
 CHROME = "/Applications/Google Chrome.app"
 asked, tools = [], {}
 
 
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        body = PAGE.encode()
+        body = (PAGE if self.path == "/checkout" else OTHER).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -142,12 +143,16 @@ def main():
     busy(8)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    opened = time.time()
-    kit.run("/usr/bin/open", "-na", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={kit.WORK}/chrome", f"http://127.0.0.1:{server.server_port}/")
-    busy(30)
+    chrome = ["-na", "Google Chrome", "--args", "--no-first-run", "--no-default-browser-check", f"--user-data-dir={kit.WORK}/chrome"]
+    kit.run("/usr/bin/open", *chrome, f"http://127.0.0.1:{server.server_port}/tips")
+    busy(20)
     tools["memory"] = Memory(recall.env)
-    first = tools["memory"].saved(opened - 15, time.time())
-    kit.say("OPENED in front", front()[:80], "saved", [(title[:40], round(at - opened, 1), whole) for title, at, whole in first])
+    opened, first = time.time(), []
+    kit.run("/usr/bin/open", *chrome, f"http://127.0.0.1:{server.server_port}/checkout")
+    while time.time() - opened < 75 and not any("Garden Shop" in title and whole for title, _, whole in first):
+        busy(5)
+        first = tools["memory"].saved(opened, time.time())
+    kit.say(f"OPENED, whole page there after {time.time() - opened:.0f} s, in front", front()[:80], "saved", [(title[:40], round(at - opened, 1), whole) for title, at, whole in first])
     if not any("Garden Shop" in title and whole for title, _, whole in first):
         kit.say("SOURCES", recall.state().get("sources"))
         raise RuntimeError("the page was never saved, so nothing after it would count")
