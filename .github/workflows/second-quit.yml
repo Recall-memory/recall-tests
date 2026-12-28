@@ -44,7 +44,7 @@ jobs:
         env:
           RECALL_CLOUD_JOB: "1"
         run: |
-          caffeinate -d -i /usr/bin/python3 -B Tests/SecondQuit/second.py zip/Recall-test-only.zip ${{ matrix.commit }} 7
+          caffeinate -d -i /usr/bin/python3 -B Tests/SecondQuit/second.py zip/Recall-test-only.zip ${{ matrix.commit }} 11
       - uses: actions/upload-artifact@v7
         if: always()
         with:

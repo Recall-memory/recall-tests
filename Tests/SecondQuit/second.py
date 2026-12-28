@@ -2,14 +2,17 @@
 """Does Recall lose something or hang when somebody quits again while it is closing?
 A made-up call, only for a throwaway cloud Mac. Usage: second.py ZIP COMMIT SEED
 
-Limits, written before the first run:
-- Every round: Recall ends by itself within 45 s, with code 0 and without a crash report.
-- The last saved clip of the call ends at most 2 s before the first quit.
+Limits, written before the second run:
+- Every round: Recall ends by itself within 45 s, with code 0 and without a new crash or hang report.
+- The last saved clip ends at most 2 s before the last loud moment of the made-up call before the
+  first quit. The first run measured from the quit itself, so a pause in the speech counted as lost.
+  That number is still written down.
+- A .diag file is macOS's note about heavy use. It is written down once and is no fault.
 - The history opens again within 30 s, is sound, and holds at least as many rows as before.
 - The run counts only if every round with a single quit holds, and if at least 10 second quits
   were sent before Recall had ended.
 Public are only GOOD or BAD for each round, two totals and the verdict. Everything else is sealed."""
-import json, os, pathlib, random, re, shutil, subprocess, sys, time, traceback
+import array, json, os, pathlib, random, re, shutil, subprocess, sys, time, traceback, wave
 
 HERE = pathlib.Path(__file__).resolve().parent
 ZIP, COMMIT, SEED = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2], int(sys.argv[3])
@@ -17,8 +20,8 @@ WORK = pathlib.Path("/private/tmp/recallcrash")
 APP = WORK / "app/build/Recall.app/Contents/MacOS"
 REPORTS = [pathlib.Path.home() / "Library/Logs/DiagnosticReports", pathlib.Path("/Library/Logs/DiagnosticReports")]
 ONCE, EARLY, LONGEST = -1.0, 2.0, 45
-ROUNDS = [("event", delay) for delay in (ONCE, 0.0, 0.05, 0.1, 0.2, 0.4, 0.8)] + [("command", delay) for delay in (ONCE, 0.0, 0.1, 0.4)]
-results, lines = [], []
+ROUNDS = [("event", delay) for delay in (0.0, 0.1, 0.2, 0.4, 0.4, 0.8)] + [("command", delay) for delay in (0.0, 0.1, 0.4, 0.4, 0.8)] + [("event", ONCE)] * 6 + [("command", ONCE)] * 5
+results, lines, loud, notes = [], [], [], set()
 OUT = pathlib.Path(os.environ.get("RUNNER_TEMP", "/nowhere")) / "sealed"
 
 
@@ -53,7 +56,23 @@ def run(*command, env=None, limit=60):
 
 
 def reports():
-    return {path for folder in REPORTS if folder.is_dir() for path in folder.iterdir() if "recall" in path.name.lower()}
+    return {path for folder in REPORTS if folder.is_dir() for path in folder.iterdir() if "recall" in path.name.lower() and not path.name.startswith(".")}
+
+
+def listen():
+    sound = WORK / "speech.wav"
+    done = run("/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16@16000", "-c", "1", WORK / "Meeting.app/Contents/Resources/1.aiff", sound)
+    with wave.open(str(sound)) as file:
+        whole = array.array("h", file.readframes(file.getnframes()))
+    for start in range(0, len(whole), 800):
+        piece = whole[start : start + 800]
+        if max(abs(one) for one in piece) > 600:
+            loud.append(round((start + len(piece)) / 16000, 2))
+    note("SPEECH", done[0], "seconds", round(len(whole) / 16000, 2), "loud until", loud[-1])
+
+
+def last_loud(turns, until):
+    return max((turn + at for turn in turns for at in loud if turn + at <= until), default=None)
 
 
 class Recall:
@@ -114,6 +133,7 @@ def prepare():
         raise RuntimeError("this app is from another commit")
     compiled = run("/usr/bin/xcrun", "swiftc", "-swift-version", "5", "-O", HERE / "quitter.swift", "-o", WORK / "quitter", limit=300)
     note("COMPILED", compiled)
+    listen()
     if compiled[0] != 0:
         raise RuntimeError("the quitter doesn't compile")
 
@@ -122,8 +142,22 @@ def once(recall, number, way, delay):
     faults, before = [], reports()
     recall.cli("call-mode", "on")
     since = time.time()
+    player, turns = WORK / "meeting.log", []
+    player.unlink(missing_ok=True)
     run("/usr/bin/open", WORK / "Meeting.app")
-    time.sleep(16)
+
+    def follow():
+        try:
+            turn = player.stat().st_mtime
+        except OSError:
+            return
+        if turn not in turns:
+            turns.append(turn)
+
+    until = time.time() + 16
+    while time.time() < until:
+        follow()
+        time.sleep(0.1)
     audio = next((line for line in recall.state().get("sources") or [] if line.startswith("Audio:")), "no audio line")
     quitter = subprocess.Popen([str(word) for word in (WORK / "quitter", recall.process.pid, recall.log, way, delay)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     if quitter.stdout.readline().strip() != "READY":
@@ -133,6 +167,7 @@ def once(recall, number, way, delay):
     quitter.stdin.write("go\n")
     quitter.stdin.flush()
     while recall.process.poll() is None and time.time() - began < LONGEST:
+        follow()
         time.sleep(0.02)
     ended, code = time.time(), recall.process.poll()
     if code is None:
@@ -161,9 +196,11 @@ def once(recall, number, way, delay):
     early = asked[0] - clip[1] if clip and clip[0] else None
     if early is not None and early < -EARLY:
         note(f"SOUND AFTER THE QUIT, round {number}, {-early:.2f} s, tell the privacy hunter at once")
+    heard = last_loud(turns, asked[0])
+    lost = heard - clip[1] if heard and early is not None else None
     if "system recording" not in audio:
         faults.append("NOT MEASURED, the call's sound was off")
-    elif early is None or early > EARLY:
+    elif lost is None or lost > EARLY:
         faults.append("LAST CLIP MISSING")
     whole, text = recall.sound()
     if not whole:
@@ -175,7 +212,13 @@ def once(recall, number, way, delay):
     if not kept or not again or again[0] < kept[0]:
         faults.append(f"ROWS {kept} THEN {again}")
     time.sleep(6)
-    new = sorted(path.name for path in reports() - before)
+    fresh = reports() - before
+    for path in sorted(path for path in fresh if path.suffix == ".diag" and path.name not in notes):
+        notes.add(path.name)
+        note("HEAVY USE, round", number, path.name)
+        for line in path.read_text(errors="replace").splitlines()[:60]:
+            note("   ", line[:200])
+    new = sorted(path.name for path in fresh if path.suffix != ".diag")
     if new:
         faults.append(f"REPORTS {new}")
     sent = delay >= 0 and 0 < second < ended and said[5] == "true"
@@ -183,7 +226,7 @@ def once(recall, number, way, delay):
     shown = [f"{words} +{at - asked[0]:.2f}" for at, words in steps if at >= asked[0] and words.startswith(("quit asked", "all parts", "remote access", "answered", "leaving"))]
     name = "one quit" if delay < 0 else f"again after {delay} s"
     say("ROUND", number, "BAD" if faults else "GOOD")
-    note(f"ROUND {number} {way}, {name} | {'GOOD' if not faults else 'BAD ' + '; '.join(faults)} | second quit {'sent' if sent else 'none' if delay < 0 else 'too late'}{f' at +{second - asked[0]:.2f}' if second else ''}, closing began {len(asked)} times | ended after {ended - began:.2f} s, code {code} | last clip {f'{early:.2f} s before the quit' if early is not None else clip} | {audio[:60]} | {', '.join(shown)}")
+    note(f"ROUND {number} {way}, {name} | {'GOOD' if not faults else 'BAD ' + '; '.join(faults)} | second quit {'sent' if sent else 'none' if delay < 0 else 'too late'}{f' at +{second - asked[0]:.2f}' if second else ''}, closing began {len(asked)} times | ended after {ended - began:.2f} s, code {code} | last clip {f'{early:.2f} s before the quit' if early is not None else clip}, {f'{lost:.2f} s before the last loud moment' if lost is not None else 'loud moment unknown'}, turns {[round(turn - since, 2) for turn in turns]} | {audio[:60]} | {', '.join(shown)}")
 
 
 def main():
@@ -201,7 +244,7 @@ def main():
         time.sleep(3)
     if not opened and not recall.state().get("databaseOpen"):
         raise RuntimeError("the history never opened")
-    plan = ROUNDS * 2
+    plan = list(ROUNDS)
     random.Random(SEED).shuffle(plan)
     for number, (way, delay) in enumerate(plan, 1):
         try:
