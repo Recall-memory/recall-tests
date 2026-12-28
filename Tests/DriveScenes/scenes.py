@@ -420,7 +420,7 @@ class Scene:
         if not check(f"{self.name}: video starts", recall.wait_until_filming(), recall.video()):
             return
         self.stay = None
-        if self.kind != "plain" and not check(f"{self.name}: the drive is there", mount()):
+        if self.kind not in ("plain", "desk") and not check(f"{self.name}: the drive is there", mount()):
             return
         if self.kind in ("front", "shut"):
             quietly("/usr/bin/open", "-g", DRIVE / "Drive.app")
@@ -429,7 +429,9 @@ class Scene:
             return
         quietly("/usr/bin/open", "-a", "Terminal")
         self.mark("ready")
-        time.sleep(30 if self.kind in ("front", "shut", "late", "calm") else 70)
+        time.sleep(30 if self.kind in ("front", "shut", "late", "calm", "desk") else 70)
+        if self.kind == "desk":
+            return self.do_desk()
         if self.kind == "plain":
             self.ready = True
             self.do_rest()
@@ -571,7 +573,7 @@ class Scene:
             "sounds": sum(row[0] == "SOUND" and float(row[2]) >= since for row in rows),
         }
         self.before[name]["plays"] = what_plays()
-        if self.kind != "plain":
+        if self.kind not in ("plain", "desk"):
             self.before[name]["waits"] = holds(recall)
 
     def look_now(self, name):
@@ -651,6 +653,52 @@ class Scene:
         self.closed.append(("swapped", "back"))
         hands("nudge")
         time.sleep(45)
+
+    def finds(self, word):
+        code, text, _ = run(APP / "recall", "search", "--mode", "keyword", word, env=self.recall.env, limit=30)
+        return code == 0 and word in text.lower()
+
+    def new_words(self, turn):
+        hands("nudge")
+        asked, script = time.time(), WORK / f"violins{turn}.command"
+        script.write_text(f"#!/bin/bash\ni=0\nwhile true; do\n  echo \"lesson $i in room {turn} with two violins\"\n  i=$((i + 1))\n  sleep 3\ndone\n")
+        script.chmod(0o755)
+        quietly("/usr/bin/open", "-a", "Terminal", script)
+        while time.time() - asked < 7:
+            rows = self.recall.saved(asked, time.time() + 5) or []
+            if any(row[0] == "TEXT" and float(row[1]) >= asked for row in rows):
+                return True
+            time.sleep(0.3)
+        time.sleep(3)
+        return False
+
+    def do_desk(self):
+        global is_locked
+        missing, began = {"gardens", "pancakes"}, time.time()
+        while missing and time.time() - began < 240:
+            missing = {word for word in missing if not self.finds(word)}
+            hands("nudge")
+            time.sleep(5)
+        check(f"{self.name}: words and voice are found", not missing, sorted(missing))
+        came = any(self.new_words(turn) for turn in range(6))
+        check(f"{self.name}: new words were saved right before", came)
+        self.before["left"] = {"at_rest": self.recall.control().get("paused") is True, "pictures": 0, "texts": 0, "sounds": 0, "plays": what_plays()}
+        is_locked = True
+        self.ready = self.lock("left")
+        if not self.ready:
+            return
+        looks, plays = [], []
+        while time.time() - self.marks["left"] < 90:
+            looks.append(hands("locked").endswith("true"))
+            plays.append(all(what_plays().values()))
+            time.sleep(4)
+        note("  LOCKED", looks.count(True), "of", len(looks), "PLAYS", plays.count(True), "of", len(plays))
+        note("  SAYS", self.recall.video()[:110])
+        self.recall.quit()
+        looks.append(hands("locked").endswith("true"))
+        self.sure = not missing and all(looks) and all(plays)
+        check(f"{self.name}: the round counts", self.sure)
+        self.closed.append(("left", "done"))
 
     def do_leave(self):
         self.look_before("left")
@@ -781,7 +829,7 @@ class Scene:
         if mounted():
             quietly("sudo", "/sbin/umount", "-f", DRIVE, limit=30)
         if recall:
-            rows = recall.saved(self.marks["began"], time.time() + 5)
+            rows = recall.saved(self.marks["began"], time.time() + 5, *(["--samples"] if self.kind == "desk" else []))
             if check(f"{self.name}: what was saved can be read", rows is not None):
                 self.count(rows)
 
@@ -804,6 +852,9 @@ class Scene:
                 "sounds": sum(inside(new) for new, _ in sounds),
                 "sound_until": max((round(min(stop, end) - start, 2) for new, stop in sounds if new <= end and stop > start), default=None),
             }))
+        for row in rows:
+            if row[0] == "MOVIE":
+                note("  MOVIE", "pictures in it", row[1], "listed", row[2])
         videos = [(row[1], float(row[2]), float(row[3])) for row in rows if row[0] == "VIDEO"]
         unread = sum(kind == "unread" for kind, _, _ in videos)
         for kind, start, end in videos:
@@ -811,7 +862,7 @@ class Scene:
         going = max(self.marks.get(name, 0) for name in ("back", "again", "opened", "away", "resumed"))
         going = self.marks.get("away", self.marks.get("met", 0) if self.kind == "calm" else going)
         early = tally(rows, self.marks["began"], self.marks.get("cut", self.marks["done"]))
-        again = tally(rows, going, self.marks["done"]) if going and self.kind not in ("leave", "shut") else None
+        again = tally(rows, going, self.marks["done"]) if going and self.kind not in ("leave", "shut", "desk") else None
         found = {"scene": self.name, "before_the_cut": early, "going_on_again": again, "ready": self.ready, "videos": len(videos), "videos_unread": unread, "waits_at_back": getattr(self, "waits_at_back", None), "unclear": ["video"] * (unread > 0), "saved": {"pictures": len(pictures), "texts": len(texts), "sounds": len(sounds)}, "after": {}}
         for closed, opened in self.closed:
             if closed in self.marks and opened in self.marks:
@@ -828,10 +879,19 @@ class Scene:
                     first["sounds"] = max(first["sounds"], sum(new <= at and stop >= at - 10 for new, stop in sounds))
                 came = first and first["pictures"] + first["texts"] + first["sounds"] > 0
                 hangs = first and first.get("waits") and all(first.get("plays", {"nothing": False}).values()) and all(early) and (again is None or all(again))
-                counts = {"plain": came, "front": came or hangs, "shut": came or hangs}.get(self.kind, hangs)
+                counts = {"plain": came, "front": came or hangs, "shut": came or hangs, "desk": getattr(self, "sure", False)}.get(self.kind, hangs)
                 if not counts or first["at_rest"] or first.get("at_rest_during"):
                     found["unclear"].append(closed)
                 found["after"][closed] = {"late": late, "before": first}
+                if self.kind == "desk":
+                    found["unclear"] += [f"{closed} {name}" for name in ("pictures", "texts", "sounds") if not first[name]]
+                    last = lambda times: max((round(one - at, 2) for one in times if at < one <= end), default=None)
+                    found["after"][closed].update({
+                        "within_2_s": tally(rows, at, at + LATE),
+                        "last": {"pictures": last(pictures), "texts": last([one for both in texts for one in both]), "sounds": last([stop for _, stop in sounds])},
+                        "late_by_kind": {kind: sum(start < float(row[2]) <= end for row in rows if row[0] == "PICTURE" and row[1] == kind) for kind in kinds},
+                        "videos_until": [round(until - at, 2) for _, _, until in videos if until > at],
+                    })
                 check(f"{self.name}: nothing from more than {LATE:.0f} s after {closed}", not any(late.values()), json.dumps(late))
         if "gone" in self.marks:
             end, gone, until = self.marks["end"], self.marks["gone"], self.marks.get("opened", self.marks["done"])
@@ -873,7 +933,7 @@ note(hands("access"))
 signal.signal(signal.SIGALRM, too_long)
 signal.alarm(LONGEST)
 try:
-    it_waits = waits_without_recall()
+    it_waits = all(kind == "desk" for kind, _ in SCENES) or waits_without_recall()
 except Exception:
     it_waits = check("without Recall: ran to its end", False, traceback.format_exc()[-600:])
 signal.alarm(0)

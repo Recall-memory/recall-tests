@@ -172,15 +172,25 @@ case "eject" where args.count == 3 && args[2].hasPrefix("/private/tmp/recallcras
         print("EJECT \((error as NSError).code)")
     }
 case "leave":
-    key(12, [.maskCommand, .maskControl])
-    for _ in 0..<100 {
-        if isLocked() {
-            print("LEAVE \(Date().timeIntervalSince1970)")
-            exit(0)
+    for way in ["key", "call"] {
+        if way == "key" {
+            key(12, [.maskCommand, .maskControl])
+        } else if let login = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_LAZY),
+            let call = dlsym(login, "SACLockScreenImmediate")
+        {
+            _ = unsafeBitCast(call, to: (@convention(c) () -> Int32).self)()
         }
-        usleep(50_000)
+        for _ in 0..<100 {
+            if isLocked() {
+                print("LEAVE \(Date().timeIntervalSince1970) \(way)")
+                exit(0)
+            }
+            usleep(50_000)
+        }
     }
     print("LEAVE none")
+case "locked":
+    print("LOCKED \(isLocked())")
 case "nudge":
     for place in [CGPoint(x: 400, y: 300), CGPoint(x: 410, y: 305)] {
         CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: place, mouseButton: .left)?.post(tap: .cghidEventTap)

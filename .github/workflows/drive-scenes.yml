@@ -1,11 +1,11 @@
-name: Drive scenes
+name: Desk scenes
 
 on:
   push:
-    branches: [test/drive-scenes]
+    branches: [test/desk-scenes]
 
 concurrency:
-  group: drive-scenes
+  group: desk-scenes
   cancel-in-progress: false
 
 permissions:
@@ -19,14 +19,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { mac: macos-26, part: a, scenes: "calm:on still:on away:on rest:on end:on leave:on" }
-          - { mac: macos-26, part: b, scenes: "calm:off still:off plain:on swap:off away:on away:off rest:on end:on leave:on" }
-          - { mac: macos-26, part: c, scenes: "front:on front:off front:on front:off front:on front:off front:on front:off front:on front:off shut:on" }
-          - { mac: macos-26, part: d, scenes: "late:on late:off late:on late:off late:on late:off late:on late:off late:on late:off shut:off" }
-          - { mac: xcode-27, part: a, scenes: "calm:on still:on away:on rest:on end:on leave:on" }
-          - { mac: xcode-27, part: b, scenes: "calm:off still:off plain:on swap:off away:on away:off rest:on end:on leave:on" }
-          - { mac: xcode-27, part: c, scenes: "front:off front:on front:off front:on front:off front:on front:off front:on front:off front:on shut:on" }
-          - { mac: xcode-27, part: d, scenes: "late:off late:on late:off late:on late:off late:on late:off late:on late:off late:on shut:off" }
+          - { mac: macos-26, part: m, scenes: "desk:on" }
+          - { mac: xcode-27, part: m, scenes: "desk:on" }
+          - { mac: macos-26, part: n, scenes: "desk:off" }
+          - { mac: xcode-27, part: n, scenes: "desk:off" }
+          - { mac: macos-26, part: o, scenes: "desk:on" }
+          - { mac: xcode-27, part: o, scenes: "desk:on" }
+          - { mac: macos-26, part: p, scenes: "desk:off" }
+          - { mac: xcode-27, part: p, scenes: "desk:off" }
     uses: ./.github/workflows/drive-scenes-job.yml
     with:
       mac: ${{ matrix.mac }}
