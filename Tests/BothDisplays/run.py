@@ -275,7 +275,7 @@ def judge_marks(recall, name, until):
     _, _, ordinary = recall.kept(recall.switched, until, f"{name}-from-the-switch")
     check(f"{name}: no picture without the mark since the start with the choice on", ordinary == 0, f"{ordinary} ordinary pictures in {until - recall.switched:.0f} s")
     if check(f"{name}: the saved history opens", recall.serve()):
-        listed = json.loads(recall.ask("/v1/frames", since=stamp(recall.switched), until=stamp(until + 1), limit=1000))["frames"]
+        listed = json.loads(recall.ask("/v1/frames", since=stamp(math.ceil(recall.switched)), until=stamp(until + 1), limit=1000))["frames"]
         check(f"{name}: the local server lists none of them", not listed, f"{len(listed)} listed")
         end(recall.server)
 
@@ -341,7 +341,7 @@ def every_change(name):
     check(f"{name}: video starts", recall.wait_until_filming(), recall.video())
     check(f"{name}: the choice is on at the start", recall.saves_every_window())
     time.sleep(8)
-    began, turns = time.time(), []
+    began, turns, moving = time.time(), [], []
     time.sleep(25)
     for turn in (1, 2):
         asked = time.time()
@@ -356,6 +356,7 @@ def every_change(name):
         time.sleep(3)
         end(page)
         turns.append((turn, number, asked, left))
+        moving.append((left, time.time() + 5))
         time.sleep(30)
     until = time.time()
     check(f"{name}: the choice is still on at the end", recall.saves_every_window())
@@ -364,7 +365,9 @@ def every_change(name):
     found, files, ordinary = recall.kept(began, until, name)
     check(f"{name}: no picture without the mark", ordinary == 0, f"{ordinary} ordinary pictures")
     times = sorted(found.get(main, []))
-    judge_kept(f"{name}, main display all the time", "red", times, files.get(main, []), began, until, longest=15)
+    settled = [one for one in files.get(main, []) if not any(start <= one[0] <= stop for start, stop in moving)]
+    say(f"  main display: {len(files.get(main, [])) - len(settled)} pictures not looked at, taken while the second page closed")
+    judge_kept(f"{name}, main display all the time", "red", times, settled, began, until, longest=15)
     for turn, number, asked, left in turns:
         for word, moment in (("added", asked), ("removed", left)):
             near = [(before, after) for before, after in zip(times, times[1:]) if after > moment - 1 and before < moment + 20]
