@@ -2066,6 +2066,48 @@ struct AskToolTests {
         #expect(reply.note.contains("2 matches were deleted, changed or hidden during this call"))
     }
 
+    @Test func theCallDecidesBetweenScreenAndSpeechBeforeTheWords() async throws {
+        let day = try recentDay()
+        defer { day.remove() }
+        let say = "What did it say in the last 10 minutes?"
+        for scope: [String: JSONValue] in [["app": "Notes"], ["kind": "screen"]] {
+            let reply = try await day.ask(say, scope)
+            #expect(reply.times == ["2026-12-21T17:56:00Z"] && !reply.weak, "\(scope)")
+        }
+        let speech = try await day.ask(
+            "What was on my screen in the last 10 minutes?",
+            ["kind": "audio"]
+        )
+        #expect(speech.times == ["2026-12-21T17:58:00Z", "2026-12-21T17:52:00Z"])
+        #expect(speech.next.first?["tool"] == "get_transcript")
+    }
+
+    @Test func aSummaryIsSearchedUnlessItIsAskedFor() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-20T16:00:00Z", "Quarterly summary with the final numbers.")
+        for hour in 17..<23 {
+            try day.screen("2026-12-20T\(hour):00:00Z", "Page number \(hour).")
+        }
+        for text in [
+            "Where is the summary from yesterday?", "Did I get a summary yesterday?",
+            "Where did I see a summary yesterday?", "What was in my summary yesterday?",
+        ] {
+            let reply = try await day.ask(text)
+            #expect(reply.times.first == "2026-12-20T16:00:00Z" && !reply.weak, "\(text)")
+            #expect(reply.results.first?["match"] == "all words", "\(text)")
+        }
+        for text in [
+            "Give me a summary of yesterday.", "Can you give me a quick recap of yesterday?",
+            "Could I get a short summary of yesterday?", "Please summarize yesterday.",
+            "I need a summary of yesterday.", "What was I working on yesterday?",
+        ] {
+            let reply = try await day.ask(text)
+            #expect(reply.times.first == "2026-12-20T22:00:00Z", "\(text)")
+            #expect(reply.times.count == 5 && !reply.weak, "\(text)")
+        }
+    }
+
     @Test func aPageOpenSinceBeforeTheTimeIsStillAmongTheNewest() async throws {
         let day = try AskDay()
         defer { day.remove() }
@@ -2132,6 +2174,13 @@ struct AskToolTests {
             #expect(mine.times == ["2026-12-21T17:55:30Z"], "\(text)")
             #expect(mine.note.contains("only from the microphone"), "\(text)")
             #expect(mine.next.first?["arguments"]?.objectValue?["micOnly"] == .bool(true))
+        }
+        for text in [
+            "What did Anna and I say in the last 10 minutes?",
+            "What did they say after I mentioned it in the last 10 minutes?",
+        ] {
+            let question = AskQuestion(text, now: now, zone: chicago)
+            #expect(!question.asksOwnWords, "\(text)")
         }
         let heard = try await day.ask("What did I hear in the last 10 minutes?")
         #expect(heard.times.count == 5 && heard.times.allSatisfy { $0 > "2026-12-21T17:58" })
