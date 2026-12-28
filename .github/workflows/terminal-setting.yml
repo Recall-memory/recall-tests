@@ -1,0 +1,38 @@
+name: Terminal's title setting
+
+on:
+  push:
+    branches: [test/terminal-setting]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terminal-setting
+  cancel-in-progress: true
+
+jobs:
+  click:
+    if: github.repository == 'Recall-memory/recall-tests'
+    name: click it, ${{ matrix.mac }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-15, macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Click through Terminal's settings
+        run: |
+          mkdir -p "$RUNNER_TEMP/terminal"
+          xcrun swiftc -swift-version 5 Tests/TerminalSetting/main.swift -o "$RUNNER_TEMP/click"
+          RECALL_CLOUD_JOB=1 "$RUNNER_TEMP/click" "$RUNNER_TEMP/terminal"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures-${{ matrix.mac }}
+          path: ${{ runner.temp }}/terminal/*.png
+          retention-days: 3
