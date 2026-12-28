@@ -1895,6 +1895,72 @@ struct AskToolTests {
         #expect(open.next.first?["tool"] == "get_timeline")
     }
 
+    @Test func whatWasJustSaidIsFoundBehindManyOlderMentions() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        for index in 10..<50 {
+            try day.speech("2026-12-20T10:\(index):00Z", "Supabase item \(index).")
+            try day.screen("2026-12-20T11:\(index):00Z", "Supabase row \(index).")
+        }
+        try day.speech(
+            "2026-12-21T17:58:00Z",
+            "This Supabase function fails when the invite has no email address in it."
+        )
+        try day.screen(
+            "2026-12-21T17:57:00Z",
+            "Edge functions, send invite, last deployed, twelve calls, three errors, Supabase."
+        )
+        try day.screen(
+            "2026-12-21T17:59:00Z",
+            "Supabase vault keys and nothing else on this page today.",
+            app: "Vault",
+            bundle: "example.vault",
+            title: "Vault"
+        )
+        try day.configure(#"{"claudeHiddenBundleIDs":["example.vault"]}"#)
+        for question in [
+            "What did I just say about Supabase?", "What was on the Supabase page just now?",
+            "What did I say in the last 10 minutes about Supabase?",
+        ] {
+            let reply = try await day.ask(question)
+            #expect(
+                Set(reply.times.prefix(2)) == ["2026-12-21T17:58:00Z", "2026-12-21T17:57:00Z"],
+                "\(question)"
+            )
+            #expect(!reply.weak && !reply.text.lowercased().contains("vault"), "\(question)")
+        }
+        let earlier = try await day.ask(
+            "What did I just say about Supabase?",
+            ["until": "2026-12-21T12:00:00Z"]
+        )
+        #expect(earlier.results.count == 5)
+        #expect(earlier.times.allSatisfy { $0 < "2026-12-21" })
+    }
+
+    @Test func justNeverMakesAnOlderAnswerWeak() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.speech("2026-12-21T17:30:00Z", "The login button should be bigger.")
+        let just = try await day.ask("What did I just say about the login button?")
+        #expect(just.times == ["2026-12-21T17:30:00Z"] && !just.weak)
+        #expect(just.results.first?["inAskedTime"] == .bool(false))
+        let exact = try await day.ask(
+            "What did I say in the last 5 minutes about the login button?"
+        )
+        #expect(exact.times == ["2026-12-21T17:30:00Z"] && exact.weak)
+    }
+
+    @Test(arguments: [
+        ("What did I just say yesterday about the login button?", "2026-12-20T06:00:00Z"),
+        ("Can you just show me the login button?", nil), ("Just say login button.", nil),
+        ("What did you find just by the login button?", nil),
+    ])
+    func justIsNoTimeBesideAnotherOneOrInARequest(text: String, since: String?) {
+        let question = AskQuestion(text, now: now, zone: chicago)
+        #expect(question.time?.since == since.map(utc), "\(text)")
+        #expect(question.terms.map(\.shown) == ["login", "button"], "\(text)")
+    }
+
     @Test func aClockTimeKeepsAWeekScaleWindow() throws {
         let question = AskQuestion("What did we ship last week at 3pm?", now: now, zone: chicago)
         let time = try #require(question.time)

@@ -233,10 +233,16 @@ enum AskTool {
         let database = queries.database
         let per = max(limit * 6, 30)
         var asked = Set<String>()
-        func run(_ query: String, phrase: Bool, stage: Int, also other: String? = nil) throws {
-            guard searches < maxSearches, asked.insert("\(phrase) \(query)").inserted else {
-                return
-            }
+        func run(
+            _ query: String,
+            phrase: Bool,
+            stage: Int,
+            also other: String? = nil,
+            during time: AskQuestion.Time? = nil
+        ) throws {
+            guard searches < maxSearches,
+                asked.insert("\(phrase) \(time != nil) \(query)").inserted
+            else { return }
             searches += 1
             var records: [Record] = []
             for query in [query, other].compactMap({ $0 }) {
@@ -247,8 +253,8 @@ enum AskTool {
                         query,
                         limit: per,
                         app: scope.app,
-                        since: scope.since,
-                        until: scope.until,
+                        since: time?.since ?? scope.since,
+                        until: time?.until ?? scope.until,
                         mentioning: [],
                         phrase: phrase,
                         snippets: false
@@ -259,8 +265,8 @@ enum AskTool {
                     records += try database.transcripts.search(
                         query,
                         limit: per,
-                        since: scope.since,
-                        until: scope.until,
+                        since: time?.since ?? scope.since,
+                        until: time?.until ?? scope.until,
                         speaker: nil,
                         phrase: phrase,
                         snippets: false
@@ -309,6 +315,13 @@ enum AskTool {
         }
         if !words.isEmpty {
             try look(for: words, stage: 1)
+        }
+        if let time = question.time, scope.since == nil, scope.until == nil {
+            if !words.isEmpty {
+                try run(joined(words), phrase: false, stage: 1, during: time)
+            } else if let phrase = question.phrases.first {
+                try run(phrase.search, phrase: true, stage: 0, during: time)
+            }
         }
         if words.count >= 2, complete() < limit {
             for index in words.indices {
@@ -659,7 +672,8 @@ enum AskTool {
             let related = item.matched.isEmpty && item.phrases.isEmpty
             let meaning = item.meaningRank.map { related ? $0 == 0 : $0 < 3 } ?? false
             let outside =
-                question.time != nil && !inside(item.record, question.time) && !item.mentionsTime
+                question.time.map { !$0.isVague } == true && !inside(item.record, question.time)
+                && !item.mentionsTime
             item.weak =
                 item.missing > 0 || outside || (item.phrases.isEmpty && partial && !meaning)
             item.confirms = !item.weak && settles
