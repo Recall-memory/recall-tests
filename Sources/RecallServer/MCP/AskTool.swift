@@ -123,6 +123,7 @@ enum AskTool {
         var mentionsTime = false
         var confirms = false
         var support = 0.0
+        var rank = 0
         var repeats: [Date] = []
 
         init(_ record: Record, stage: Int, order: Int) {
@@ -224,11 +225,14 @@ enum AskTool {
 
     static func find(
         _ text: String,
-        _ question: AskQuestion,
+        _ given: AskQuestion,
         scope: Scope,
         limit: Int,
         queries: RecallQueries
     ) async throws -> Answer {
+        var question = given
+        if askedSpan(question, in: scope) == nil { question.isOpen = false }
+        if question.isOpen, question.needsBothSources { question.source = nil }
         var found: [String: Found] = [:]
         var order = 0
         var searches = 0
@@ -331,6 +335,10 @@ enum AskTool {
                 try run(phrase.search, phrase: true, stage: 0, during: time)
             }
         }
+        if question.isOpen, let range = askedSpan(question, in: scope) {
+            let time = AskQuestion.Time(said: "", since: range.since, until: range.until)
+            for word in words { try look(for: [word], stage: 2, during: time) }
+        }
         if words.count >= 2, complete() < limit {
             for index in words.indices {
                 var rest = words
@@ -359,7 +367,7 @@ enum AskTool {
                 try look(for: kept, stage: 2)
             }
         }
-        if question.asksOnlyTime, let range = askedSpan(question, in: scope) {
+        if question.asksForTime, let range = askedSpan(question, in: scope) {
             let source = scope.screen && scope.audio ? question.source : nil
             let pages = pageSpan(question, in: scope)
             let speech = speechSpan(question, in: scope)
@@ -469,6 +477,17 @@ enum AskTool {
                 guard trusted, !floored, found[record.key]?.meaningRank == nil else { continue }
                 found[record.key]?.meaningRank = rank
                 rank += 1
+            }
+        }
+        if question.isOpen {
+            let source = scope.screen && scope.audio ? question.source : nil
+            found = found.filter { item in
+                let record = item.value.record
+                if let source, record.source != source { return false }
+                if question.asksOwnWords, case .audio(let line) = record {
+                    return line.stream == .mic
+                }
+                return true
             }
         }
         return Answer(
@@ -660,6 +679,7 @@ enum AskTool {
         let cues = words.indices.filter {
             AskQuestion.decisionCues.contains(words[$0].shown.lowercased())
         }
+        let asksOnlyOutcome = words.allSatisfy { $0.weight < 1 }
         var scored: [Found] = items.map { item in
             var item = item
             item.matched = words.indices.filter {
@@ -737,12 +757,22 @@ enum AskTool {
             item.weak =
                 item.missing > 0 || outside
                 || (!question.asksOnlyTime && item.phrases.isEmpty && partial && !meaning)
-            item.confirms = !item.weak && settles
+            if question.isOpen {
+                let isInside = inside(item.record, question.time)
+                if isInside { item.weak = false }
+                let answers = !item.matched.isEmpty || (settles && asksOnlyOutcome)
+                item.rank = !isInside ? 2 : answers ? 0 : 1
+            }
+            let isAbout =
+                !question.isOpen || asksOnlyOutcome
+                || item.matched.contains { words[$0].weight >= 1 }
+            item.confirms = !item.weak && settles && isAbout
             return item
         }
         let latestFirst = !question.wording.isDisjoint(with: [.decision, .correction, .declined])
         scored.sort { left, right in
-            if question.asksOnlyTime {
+            if left.rank != right.rank { return left.rank < right.rank }
+            if question.asksOnlyTime || left.rank == 1 {
                 if let named = question.time?.named {
                     let away = (
                         distance(from: left.record, to: named),
@@ -792,7 +822,7 @@ enum AskTool {
     static func pageSpan(_ question: AskQuestion, in scope: Scope)
         -> (since: Date, until: Date, isCut: Bool)?
     {
-        guard question.asksOnlyTime, scope.screen, !scope.audio || question.source != .audio,
+        guard question.asksForTime, scope.screen, !scope.audio || question.source != .audio,
             let range = askedSpan(question, in: scope)
         else { return nil }
         var latest = range.until
@@ -808,7 +838,7 @@ enum AskTool {
     static func speechSpan(_ question: AskQuestion, in scope: Scope)
         -> (since: Date, until: Date, isCut: Bool)?
     {
-        guard question.asksOnlyTime, scope.audio, let range = askedSpan(question, in: scope)
+        guard question.asksForTime, scope.audio, let range = askedSpan(question, in: scope)
         else { return nil }
         guard question.asksOwnWords else { return (range.since, range.until, false) }
         let named = question.time?.named ?? range.until
@@ -855,6 +885,7 @@ enum AskTool {
                 }),
                 let best = group.map(\.rank).min()
             else { return nil }
+            item.rank = members.map(\.rank).min() ?? item.rank
             item.score = members.map(\.score).max() ?? item.score
             item.support = members.map(\.support).max() ?? item.support
             item.repeats = members.filter { $0.record.key != item.record.key }.map(\.record.time)
@@ -862,7 +893,8 @@ enum AskTool {
             return (item, best)
         }
         return kept.sorted { left, right in
-            if question.asksOnlyTime { return left.best < right.best }
+            if left.item.rank != right.item.rank { return left.item.rank < right.item.rank }
+            if question.asksOnlyTime || left.item.rank == 1 { return left.best < right.best }
             if left.item.confirms != right.item.confirms { return left.item.confirms }
             if left.item.confirms {
                 let support = (settled(left.item.support), settled(right.item.support))
@@ -885,7 +917,14 @@ enum AskTool {
     ) throws -> Answer {
         var answer = answer
         var verified: [Found] = []
-        for item in answer.candidates.prefix(max(checkBudget, limit * 4)) {
+        let isOpen = answer.question.isOpen
+        let asked = answer.words.count
+        func isWholeElsewhere(_ item: Found) -> Bool {
+            isOpen && item.rank == 2 && asked >= 2 && item.matched.count == asked
+        }
+        let budget = max(checkBudget, limit * 4)
+        let others = answer.candidates.dropFirst(budget).filter(isWholeElsewhere).prefix(4)
+        for item in answer.candidates.prefix(budget) + others {
             answer.checks += 1
             guard let current = try current(item.record, in: database),
                 current.body == item.record.body, scope.admits(current)
@@ -902,7 +941,13 @@ enum AskTool {
         verified.removeAll { !present.has($0.record.searchSource) }
         answer.dropped += count - verified.count
         let scored = score(verified, answer.question, words: answer.words)
-        answer.shown = Array(runs(scored, answer.question).prefix(limit))
+        let listed = runs(scored, answer.question)
+        answer.shown = Array(listed.prefix(limit))
+        if limit > 1, let other = listed.first(where: isWholeElsewhere),
+            !answer.shown.contains(where: isWholeElsewhere)
+        {
+            answer.shown[limit - 1] = other
+        }
         answer.short = answer.shown.count < limit
         let seen = Set(scored.flatMap(\.matched))
         let qualifiers = Set(
@@ -1046,7 +1091,7 @@ enum AskTool {
         let match: String
         let content = words.indices.filter { words[$0].weight >= 1 }
         let found = item.matched.filter(content.contains).count
-        if question.asksOnlyTime {
+        if question.asksOnlyTime || (question.isOpen && item.matched.isEmpty && item.rank < 2) {
             match = "asked time"
         } else if !item.phrases.isEmpty {
             match = "exact phrase"
@@ -1152,7 +1197,7 @@ enum AskTool {
                 lines.append(
                     "No close match. The question has no searchable words. Add a name, a quoted phrase or a time range."
                 )
-            } else if question.asksOnlyTime {
+            } else if question.asksForTime {
                 lines.append(
                     "Nothing found \(question.time?.isLast == true ? "in at most \(daysBack(question, scope)) days" : "from the asked time") in permitted history. Absence is not proof: it may be paused, hidden, deleted or not captured."
                 )
@@ -1204,10 +1249,20 @@ enum AskTool {
         if question.wording.contains(.decision), !answer.shown.isEmpty,
             !answer.shown.contains(where: \.confirms)
         {
+            let states = answer.shown.filter(\.statesOutcome)
+            let reason: String
+            if states.isEmpty {
+                reason =
+                    "None of these results states a decision, so they do not show what was chosen."
+            } else if states.allSatisfy(\.weak) {
+                reason =
+                    "Every result that states a decision is marked weak, so they do not confirm what was chosen."
+            } else {
+                reason =
+                    "The results that state a decision have none of the question's other words, or are marked weak, so they do not confirm what was chosen."
+            }
             lines.append(
-                (answer.shown.contains(where: \.statesOutcome)
-                    ? "Every result that states a decision is marked weak, so they do not confirm what was chosen."
-                    : "None of these results states a decision, so they do not show what was chosen.")
+                reason
                     + " Items worded proposal or undecided show what was suggested or still open."
             )
         }
@@ -1216,8 +1271,13 @@ enum AskTool {
                 "history lists those items oldest first. Identical captures in a row count as one item."
             )
         }
-        if question.asksOnlyTime {
-            if !answer.shown.isEmpty, question.time?.isLast == true {
+        if question.asksForTime {
+            if !answer.shown.isEmpty, question.isOpen {
+                let order = question.time?.named == nil ? "newest" : "closest"
+                lines.append(
+                    "The question names a time but no clear topic. Records of that time that have its other words come first, then the \(order) ones, which may not have them. Records from other times come last."
+                )
+            } else if !answer.shown.isEmpty, question.time?.isLast == true {
                 lines.append(
                     "The question asks for the last thing, so these are only the newest records, looked for in at most \(daysBack(question, scope)) days, not matches for words."
                 )
@@ -1284,7 +1344,7 @@ enum AskTool {
 
     static func follow(_ answer: Answer, scope: Scope, formats: Formats = Formats()) -> [JSONValue]
     {
-        if answer.question.asksOnlyTime {
+        if answer.question.asksForTime {
             guard let range = askedSpan(answer.question, in: scope),
                 var bounds = formats.span(range.since, range.until)
             else { return [] }

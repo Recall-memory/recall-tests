@@ -1909,6 +1909,201 @@ struct AskToolTests {
         #expect(long.results.first?["inAskedTime"] == .bool(true))
     }
 
+    @Test(arguments: [
+        ("What did I buy yesterday?", ["buy"]),
+        ("What was I editing this morning?", ["editing"]),
+        ("Ok, so what did I spend my time on yesterday?", ["spend", "time"]),
+        ("What was going on this morning?", ["going"]),
+        ("What's happening today?", ["happening"]),
+        ("What has been going on since Friday?", ["going"]),
+        ("What's she planning today?", ["planning"]),
+        ("What'd they cook yesterday?", ["cook"]),
+        ("What did I tell people today?", ["people"]),
+        ("What did we build in the last 3 days?", ["build"]),
+        ("What did he repair about 2 hours ago?", ["repair"]),
+        ("What did we buy on Friday?", ["buy"]),
+        ("What did we decide yesterday?", ["decide"]),
+        ("What did I spend money on so far today?", ["spend", "money"]),
+        ("What did I spend money on all day yesterday?", ["spend", "money"]),
+    ])
+    func anOpenQuestionAboutATimeOnlySortsByItsWords(text: String, terms: [String]) {
+        let question = AskQuestion(text, now: now, zone: chicago)
+        #expect(question.isOpen && !question.asksOnlyTime, "\(text)")
+        #expect(question.terms.map(\.shown) == terms, "\(text)")
+    }
+
+    @Test(arguments: [
+        "What did I buy for the museum yesterday?", "What did I send Anna yesterday?",
+        "What did I read in ABC-123 yesterday?", "What did I call \"blue kite\" yesterday?",
+        "What did I say about leaving yesterday?", "What did I get from the shop yesterday?",
+        "What was I on the phone with the bank about yesterday?", "What did I buy?",
+        "What did I just buy?", "What he bought yesterday", "Where did I eat yesterday?",
+        "What changed yesterday?", "What did the team build yesterday?",
+        "What time did I eat yesterday?", "What did I buy yesterday? It was red.",
+        "Which rope did I buy yesterday?", "What did I say yesterday?",
+        "What was the last thing I said?", "What did we decide about Friday's launch?",
+        "What did I say about yesterday's outage?",
+        "What did I say about the 3pm meeting yesterday?", "What did we plan for Friday's launch?",
+        "What did he say about how to paint yesterday?",
+        "What did they say about all of the lamps yesterday?",
+        "What did we decide about the website yesterday?", "What did I change on the page today?",
+        "What did we decide on Friday's launch?", "What we need and what's missing today",
+    ])
+    func everyOtherQuestionStaysAsItWas(text: String) {
+        #expect(!AskQuestion(text, now: now, zone: chicago).isOpen, "\(text)")
+    }
+
+    @Test func theWordsOfAnOpenQuestionSortTheRecordsOfItsTime() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-10T17:00:00Z", "Buy a lamp.")
+        try day.screen("2026-12-20T16:00:00Z", "Museum map.")
+        try day.speech("2026-12-20T17:00:00Z", "Then we buy rope.")
+        try day.screen("2026-12-20T18:00:00Z", "Garden plan.")
+        let reply = try await day.ask("What did I buy yesterday?")
+        #expect(
+            reply.times == [
+                "2026-12-20T17:00:00Z", "2026-12-20T18:00:00Z", "2026-12-20T16:00:00Z",
+                "2026-12-10T17:00:00Z",
+            ]
+        )
+        #expect(!reply.weak && reply.note.contains("no clear topic"))
+        let bare = reply.results.map { $0["match"] == "asked time" }
+        #expect(bare == [false, true, true, false])
+        let weak = reply.results.map { $0["weak"] == .bool(true) }
+        #expect(weak == [false, false, false, true])
+        #expect(reply.next.first?["tool"] == "get_timeline")
+        let two = try await day.ask("What did I buy yesterday?", ["limit": .integer(2)])
+        #expect(two.times == ["2026-12-20T17:00:00Z", "2026-12-20T18:00:00Z"])
+        let topic = try await day.ask("What did I buy for the garden yesterday?")
+        #expect(!topic.note.contains("no clear topic"))
+    }
+
+    @Test func aRecordFromAnotherTimeWithAllTheWordsKeepsTheLastPlace() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        let question = "What did I paint green yesterday?"
+        for minute in 10..<40 {
+            try day.screen("2026-12-20T17:\(minute):00Z", "Plan number \(minute).")
+        }
+        let newest = ["2026-12-20T17:39:00Z", "2026-12-20T17:38:00Z", "2026-12-20T17:37:00Z"]
+        try day.screen("2026-12-10T17:00:00Z", "Paint the wall.")
+        let part = try await day.ask(question, ["limit": .integer(3)])
+        #expect(part.times == newest)
+        try day.screen("2026-12-11T17:00:00Z", "Paint the kiosk green.")
+        let whole = try await day.ask(question, ["limit": .integer(3)])
+        #expect(whole.times == [newest[0], newest[1], "2026-12-11T17:00:00Z"])
+        let one = try await day.ask(question, ["limit": .integer(1)])
+        #expect(one.times == [newest[0]])
+        try day.screen("2026-12-20T09:00:00Z", "The green paint is dry.")
+        let inside = try await day.ask(question, ["limit": .integer(3)])
+        #expect(
+            inside.times == ["2026-12-20T09:00:00Z", newest[0], "2026-12-11T17:00:00Z"]
+        )
+    }
+
+    @Test func aWordThatIsSearchedNeverLeavesOutSpeechOrPages() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-20T16:00:00Z", "Kitten named Miso.")
+        try day.speech("2026-12-20T17:00:00Z", "Order the rope.")
+        try day.speech("2026-12-20T18:00:00Z", "Then the plumber wrote.")
+        let named = try await day.ask("What did they call the kitten yesterday?")
+        #expect(
+            named.times == [
+                "2026-12-20T16:00:00Z", "2026-12-20T18:00:00Z", "2026-12-20T17:00:00Z",
+            ]
+        )
+        let sent = try await day.ask("What did I email the plumber yesterday?")
+        #expect(
+            sent.times == [
+                "2026-12-20T18:00:00Z", "2026-12-20T17:00:00Z", "2026-12-20T16:00:00Z",
+            ]
+        )
+    }
+
+    @Test(arguments: [
+        "What did they say in the email yesterday?",
+        "What did I read out in the meeting yesterday?",
+        "What did we change the website to yesterday?",
+        "What did we decide to call the page yesterday?",
+    ])
+    func anOpenQuestionThatNamesAPageOrACallKeepsBoth(text: String) async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-20T16:00:00Z", "The plumber comes at 9.")
+        try day.speech("2026-12-20T17:00:00Z", "The header is green.")
+        let reply = try await day.ask(text)
+        #expect(Set(reply.times) == ["2026-12-20T16:00:00Z", "2026-12-20T17:00:00Z"], "\(text)")
+    }
+
+    @Test func aDecisionWithoutTheOtherWordsComesAfterRecordsThatHaveThem() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.speech("2026-12-20T16:00:00Z", "We pay the painter 300.")
+        try day.screen("2026-12-20T17:00:00Z", "The final score was 3 to 1.")
+        try day.screen("2026-12-20T18:00:00Z", "Garden plan.")
+        let paid = try await day.ask("What did we agree to pay the painter yesterday?")
+        #expect(
+            paid.times == [
+                "2026-12-20T16:00:00Z", "2026-12-20T18:00:00Z", "2026-12-20T17:00:00Z",
+            ]
+        )
+        #expect(paid.note.contains("have none of the question's other words"))
+        let decided = try await day.ask("What did we decide yesterday?")
+        #expect(decided.times.first == "2026-12-20T17:00:00Z")
+        #expect(decided.results.first?["match"] == "asked time")
+    }
+
+    @Test func aCallForAnotherTimeLeavesAnOpenQuestionAsItWas() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-21T16:00:00Z", "Buy a lamp.")
+        let reply = try await day.ask(
+            "What did I buy yesterday?",
+            ["since": "2026-12-21T06:00:00Z"]
+        )
+        #expect(reply.times == ["2026-12-21T16:00:00Z"])
+        #expect(!reply.note.contains("no clear topic"))
+    }
+
+    @Test func anOpenQuestionAboutMyWordsLeavesOutPagesAndTheSoundOfTheMac() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.speech("2026-12-20T16:00:00Z", "Hello people.")
+        try day.speech("2026-12-20T17:00:00Z", "Order the rope.")
+        try day.speech("2026-12-20T18:00:00Z", "People of the north.", stream: .system)
+        try day.speech("2026-12-10T18:00:00Z", "People of the south.", stream: .system)
+        try day.screen("2026-12-20T19:00:00Z", "People you may know.")
+        let reply = try await day.ask("What did I say to people yesterday?")
+        #expect(reply.times == ["2026-12-20T16:00:00Z", "2026-12-20T17:00:00Z"])
+        #expect(reply.note.contains("only from the microphone"))
+    }
+
+    @Test(arguments: [
+        ("since Friday", "2026-12-18T06:00:00Z"), ("since yesterday", "2026-12-20T06:00:00Z"),
+        ("since yesterday afternoon", "2026-12-20T18:00:00Z"),
+        ("since this morning", "2026-12-21T06:00:00Z"), ("since 9am", "2026-12-21T15:00:00Z"),
+        ("since 3pm", "2026-12-20T21:00:00Z"), ("since around 3pm", "2026-12-20T21:00:00Z"),
+        ("since Friday at 3pm", "2026-12-18T21:00:00Z"),
+        ("since December 15", "2026-12-15T06:00:00Z"),
+        ("since the day before yesterday", "2026-12-19T06:00:00Z"),
+        ("since 3 days ago", "2026-12-18T06:00:00Z"), ("since 2 hours ago", "2026-12-21T16:00:00Z"),
+    ])
+    func sinceRunsUntilNow(words: String, since: String) throws {
+        let question = AskQuestion("What did I do \(words)?", now: now, zone: chicago)
+        let time = try #require(question.time, "\(words)")
+        #expect(time.since == utc(since) && time.until == now, "\(words) \(time.since)")
+        #expect(time.named == nil && time.weekday == nil && time.day == nil && time.clock == nil)
+        #expect(question.asksOnlyTime, "\(words) \(question.terms.map(\.shown))")
+    }
+
+    @Test func sinceCountsOnlyRightBeforeTheTime() throws {
+        let question = AskQuestion("What changed since we met on Friday?", now: now, zone: chicago)
+        #expect(question.time?.since == utc("2026-12-18T06:00:00Z"))
+        #expect(question.time?.until == utc("2026-12-19T06:00:00Z"))
+    }
+
     @Test func whatISaidIsLookedForInSevenDaysOnly() async throws {
         let day = try AskDay()
         defer { day.remove() }

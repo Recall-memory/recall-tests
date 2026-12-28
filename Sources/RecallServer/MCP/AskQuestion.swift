@@ -93,6 +93,8 @@ struct AskQuestion: Equatable, Sendable {
     var wantsToSee = false
     var wantsSequence = false
     var mixedMedia = false
+    var isOpen = false
+    var needsBothSources = false
 
     static let maxPhrases = 3
     static let maxTerms = 8
@@ -133,6 +135,7 @@ struct AskQuestion: Equatable, Sendable {
         }
 
         var words: [(raw: String, key: String, first: Bool, parted: Bool)] = []
+        var shortIs = Set<Int>()
         var sentenceStart = true
         var ending: Character?
         let plain = String(rest).replacingOccurrences(of: "\u{2019}", with: "'")
@@ -143,9 +146,11 @@ struct AskQuestion: Equatable, Sendable {
             ending = chunk.last
             sentenceStart = chunk.last.map { ".?!:;".contains($0) } ?? false
             var raw = String(chunk).trimmingCharacters(in: Self.edges)
-            if raw.lowercased().hasSuffix("'s") { raw = String(raw.dropLast(2)) }
+            let isShort = raw.lowercased().hasSuffix("'s")
+            if isShort { raw = String(raw.dropLast(2)) }
             let key = Self.fold(raw).joined(separator: " ")
             guard !key.isEmpty else { continue }
+            if isShort { shortIs.insert(words.count) }
             words.append((raw, key, starts, parted))
         }
 
@@ -194,6 +199,7 @@ struct AskQuestion: Equatable, Sendable {
                 used.insert(position)
             }
         }
+        var small = Set<Int>()
         if time != nil {
             let parted = words.map(\.parted)
             let hinted = keys.indices.contains {
@@ -204,6 +210,7 @@ struct AskQuestion: Equatable, Sendable {
                 && Self.saysOnlyThatTimePassed(keys, parted, timed, at: position)
             {
                 used.insert(position)
+                if ["far", "day", "whole"].contains(keys[position]) { small.insert(position) }
                 if Self.looksAtTheScreen(keys, at: position) {
                     source = !hinted || source == .screen ? .screen : nil
                 }
@@ -292,6 +299,29 @@ struct AskQuestion: Equatable, Sendable {
         if time?.isUnsure == true, !isEmpty {
             self = AskQuestion(text, now: now, zone: zone, strict: true)
             return
+        }
+        if let time, !time.isVague, time.since < now, phrases.isEmpty,
+            found.allSatisfy({ $0.weight < 1.5 })
+        {
+            isOpen = Self.asksOpenly(
+                keys,
+                words.map(\.parted),
+                timed.union(small),
+                shortIs: shortIs
+            )
+            var hinted: [(index: Int, source: Source)] = []
+            for index in keys.indices where !timed.contains(index) {
+                if let kind = Self.sourceWords[keys[index]] {
+                    hinted.append((index, kind))
+                } else if Self.looksAtTheScreen(keys, at: index) {
+                    hinted.append((index, .screen))
+                }
+            }
+            let unsearched = hinted.filter { owner[$0.index] == nil }
+            let isSure =
+                Set(hinted.map(\.source)).count == 1 && !unsearched.isEmpty
+                && !unsearched.contains { Self.sourceNouns.contains(keys[$0.index]) }
+            needsBothSources = isOpen && !isSure
         }
         for (index, positions) in places.enumerated()
         where found[index].weight == 1 && found[index].pieces.count == 1 {
@@ -419,6 +449,46 @@ struct AskQuestion: Equatable, Sendable {
     var isEmpty: Bool { phrases.isEmpty && terms.isEmpty }
 
     var asksOnlyTime: Bool { isEmpty && time != nil }
+
+    var asksForTime: Bool { asksOnlyTime || isOpen }
+
+    private static func asksOpenly(
+        _ keys: [String],
+        _ parted: [Bool],
+        _ timed: Set<Int>,
+        shortIs: Set<Int>
+    ) -> Bool {
+        guard let first = keys.indices.first(where: { !overviewOpeners.contains(keys[$0]) }),
+            !keys.indices.contains(where: { $0 > first && parted[$0] })
+        else { return false }
+        func key(_ index: Int) -> String? { keys.indices.contains(index) ? keys[index] : nil }
+        let isJoined = ["what d", "what ve", "what re"].contains(keys[first])
+        guard keys[first] == "what" || isJoined else { return false }
+        var next = first + 1
+        var isHelped = isJoined || shortIs.contains(first)
+        while let helper = key(next), helpers.contains(helper) || helper == "is" {
+            isHelped = true
+            next += 1
+        }
+        let goesOn = key(next) == "happening" || (key(next) == "going" && key(next + 1) == "on")
+        let hasSubject = key(next).map { subjects.contains($0) } ?? false
+        guard isHelped, goesOn || hasSubject else { return false }
+        func isTopic(_ index: Int) -> Bool {
+            !timed.contains(index) && !stopwords.contains(keys[index])
+        }
+        let rest = keys.indices.dropFirst(next + (key(next) == "going" ? 2 : 1))
+        for index in rest where ["about", "with", "for", "on", "from"].contains(keys[index]) {
+            let after = keys.indices.dropFirst(index + 1)
+            if timed.contains(index) {
+                if let end = after.first(where: { !timed.contains($0) }), isTopic(end) {
+                    return false
+                }
+            } else if after.contains(where: isTopic) {
+                return false
+            }
+        }
+        return true
+    }
 
     private static func asksOwnWords(_ keys: [String]) -> Bool {
         let pieces = keys.flatMap { $0.split(separator: " ").map(String.init) }
@@ -1623,6 +1693,18 @@ struct AskQuestion: Equatable, Sendable {
             window = (said, moment.addingTimeInterval(-3_600), moment.addingTimeInterval(3_600))
             named = moment
         }
+        if let given = window, let first = given.said.min(), !isVague,
+            (named ?? given.since) < now
+        {
+            let lead = keys[..<first].lastIndex { !["the", "about", "around"].contains($0) }
+            if let lead, keys[lead] == "since", !parted[(lead + 1)...first].contains(true) {
+                window = (Array(lead..<first) + given.said, named ?? given.since, now)
+                named = nil
+                weekdayAsked = nil
+                dayAsked = nil
+                clockAsked = nil
+            }
+        }
         guard let window else { return nil }
         let words = window.said.sorted().map { keys[$0] }.joined(separator: " ")
         extra += wordsBeside(window.said + extra, keys, parted)
@@ -1722,6 +1804,11 @@ struct AskQuestion: Equatable, Sendable {
         "saw": .screen, "seen": .screen, "screen": .screen, "page": .screen, "window": .screen,
         "tab": .screen, "website": .screen, "site": .screen, "typed": .screen, "read": .screen,
         "email": .screen, "document": .screen, "doc": .screen, "slide": .screen,
+    ]
+
+    private static let sourceNouns: Set<String> = [
+        "screen", "page", "window", "tab", "website", "site", "voice", "speech", "audio",
+        "transcript",
     ]
 
     private static let sourceVerbs: Set<String> = [
