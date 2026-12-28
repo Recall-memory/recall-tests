@@ -1,0 +1,33 @@
+name: Ask everyday
+
+on:
+  push:
+    branches: [test/ask-everyday]
+
+permissions:
+  contents: read
+
+jobs:
+  ask-everyday:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build
+        timeout-minutes: 25
+        run: |
+          git rev-parse HEAD
+          git status --short
+          swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: Count everyday questions
+        timeout-minutes: 5
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter 'everydayQuestionsAboutATime' 2>&1 | tee "$RUNNER_TEMP/everyday.txt"
+          grep -q "^EVERYDAY COMPLETE 25" "$RUNNER_TEMP/everyday.txt" || { echo "NO RESULT"; exit 1; }
+          grep "^EVERYDAY" "$RUNNER_TEMP/everyday.txt"
