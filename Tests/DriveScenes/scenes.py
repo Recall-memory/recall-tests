@@ -288,11 +288,11 @@ class Recall:
                 note("  RECALL STAYS after the kill")
             return False
 
-    def save_every_window(self):
+    def save_every_window(self, wanted=True):
         file = self.data / "control.json"
         state = json.loads(file.read_text())
-        state["visualTrial"] = {**(state.get("visualTrial") or {}), "saveEveryWindow": True}
-        for target, content in ((self.data / "record-choice.json", {"choice": "everyWindow"}), (file, state)):
+        state["visualTrial"] = {**(state.get("visualTrial") or {}), "saveEveryWindow": wanted}
+        for target, content in ((self.data / "record-choice.json", {"choice": "everyWindow" if wanted else "privateWindowsLeftOut"}), (file, state)):
             part = target.with_suffix(".part")
             part.write_text(json.dumps(content))
             part.chmod(0o600)
@@ -645,6 +645,11 @@ class Scene:
             time.sleep(2)
             if recall.when("record-choice.json") > before:
                 break
+        self.by_file = recall.when("record-choice.json") <= before
+        if self.by_file:
+            recall.save_every_window(False)
+            time.sleep(2)
+        note("  THE OTHER CHOICE", "written into the files" if self.by_file else "clicked")
         changed = recall.when("record-choice.json")
         if not check(f"{self.name}: the other choice was received", changed > before and not recall.saves_every_window()):
             return
@@ -850,6 +855,8 @@ class Scene:
         if again:
             first_of = lambda times: min((round(at - going, 1) for at in times if at > going), default=None)
             found["first_again"] = [first_of(pictures), first_of([at for one in texts for at in one]), first_of([new for new, _ in sounds])]
+        if self.kind == "swap":
+            found["by_file"] = getattr(self, "by_file", None)
         if self.saved_by_then is not None:
             since, until = self.marks["met"], self.marks["back"]
             found["from_the_hanging_time"] = {"before_the_drive_was_back": tally(self.saved_by_then, since, until), "at_the_end": tally(rows, since, until)}
