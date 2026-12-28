@@ -1,0 +1,44 @@
+name: Still screen
+
+on:
+  push:
+    branches: ['test/still-versions']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  still:
+    if: github.repository == 'Recall-memory/recall-tests'
+    name: ${{ matrix.mac }}, ${{ matrix.order }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+        order: ['1.0.5,1.0.10,1.0.5', '1.0.10,1.0.5,1.0.10']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Measure both versions on a still screen
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/result"
+          RECALL_CLOUD_JOB=1 caffeinate -di /usr/bin/python3 -B Tests/StillRun/still.py "$RUNNER_TEMP/still" '${{ matrix.order }}' still 2>&1 | tee "$RUNNER_TEMP/result/output.txt"
+      - name: Gather the files
+        if: always()
+        run: |
+          cp "$RUNNER_TEMP"/still/*.png "$RUNNER_TEMP/result/" 2>/dev/null || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: still-${{ matrix.mac }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/result
+          if-no-files-found: warn
+          retention-days: 7
