@@ -96,7 +96,7 @@ func rename(_ from: URL, _ to: URL, swap: Bool = false) throws {
 }
 
 func test() throws -> [String] {
-    let work = URL(fileURLWithPath: arguments[2]).appendingPathComponent("swap")
+    let work = URL(fileURLWithPath: arguments[2]).appendingPathComponent("replaced-apps")
     try files.createDirectory(at: work, withIntermediateDirectories: false)
     let system = ProcessInfo.processInfo.operatingSystemVersion
     let name = "macOS \(system.majorVersion).\(system.minorVersion).\(system.patchVersion)"
@@ -142,25 +142,29 @@ func test() throws -> [String] {
     for number in cases.keys.sorted() {
         let (app, new) = (place(number), work.appendingPathComponent("New-\(number).app"))
         let old = work.appendingPathComponent("Old-\(number).app")
-        switch number {
-        case 1:
-            try rename(app, old)
-            try look(number, "moved aside, nothing in its place yet")
-            try rename(new, app)
-            try look(number, "new one there, old one not deleted yet")
-            try files.removeItem(at: old)
-        case 2:
-            try rename(new, app, swap: true)
-            try look(number, "swapped, old one not deleted yet")
-            try files.removeItem(at: new)
-        case 3:
-            try files.removeItem(at: app)
-            try look(number, "deleted, nothing in its place yet")
-            try files.copyItem(at: new, to: app)
-        case 4:
-            try files.removeItem(at: app)
-        default:
-            break
+        do {
+            switch number {
+            case 1:
+                try rename(app, old)
+                try look(number, "moved aside, nothing in its place yet")
+                try rename(new, app)
+                try look(number, "new one there, old one not deleted yet")
+                try files.removeItem(at: old)
+            case 2:
+                try rename(new, app, swap: true)
+                try look(number, "swapped, old one not deleted yet")
+                try files.removeItem(at: new)
+            case 3:
+                try files.removeItem(at: app)
+                try look(number, "deleted, nothing in its place yet")
+                try files.copyItem(at: new, to: app)
+            case 4:
+                try files.removeItem(at: app)
+            default:
+                break
+            }
+        } catch {
+            broken.append("\(number) couldn't be changed: \(error)")
         }
         changed[number] = Date()
         try look(number, "right after")
