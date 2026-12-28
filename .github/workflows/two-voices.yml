@@ -1,0 +1,54 @@
+name: A remark over a video's voice
+
+on:
+  push:
+    branches: [test/two-voices]
+
+concurrency:
+  group: two-voices-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compare:
+    name: ${{ matrix.order }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        order: ["new,old,new,old", "old,new,old,new"]
+    env:
+      APP_COMMIT: 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
+      REMARKS_VOICE: Samantha
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: new
+          run-id: 52181950038
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: app-use
+          path: old
+          run-id: 52043339462
+          github-token: ${{ github.token }}
+      - name: The same scene for both versions
+        run: |
+          set -o pipefail
+          caffeinate -d -i /usr/bin/python3 -B Tests/TwoVoices/voices.py new/Recall-test-only.zip old/Recall-test-only.zip "${{ matrix.order }}" 10 2>&1 | tee "$RUNNER_TEMP/two-voices.txt"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: two-voices-${{ strategy.job-index }}
+          path: |
+            ${{ runner.temp }}/two-voices.txt
+            ${{ runner.temp }}/two-voices
+          retention-days: 7
