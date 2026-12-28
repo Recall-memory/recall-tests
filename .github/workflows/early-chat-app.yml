@@ -12,8 +12,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  early:
+  app:
     if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 40
+    outputs:
+      sum: ${{ steps.pack.outputs.sum }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 -I stranger/test-key.py && RECALL_SIGN_IDENTITY=- scripts/build-app.sh
+      - id: pack
+        run: |
+          ditto -ck --keepParent build/Recall.app Recall.zip
+          echo "sum=$(shasum -a 256 Recall.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          shasum -a 256 Recall.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-key-in-a-file
+          path: Recall.zip
+          if-no-files-found: error
+          retention-days: 1
+
+  early:
+    needs: app
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 30
     strategy:
@@ -25,16 +48,22 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: stranger
-      - name: Get the released app
+      - uses: actions/download-artifact@v7
+        with:
+          name: app-key-in-a-file
+          path: ${{ runner.temp }}/app
+      - name: Check that it is the same app
+        env:
+          SUM: ${{ needs.app.outputs.sum }}
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/Recall.zip" https://github.com/Harsha0912/recall/releases/download/v1.0.10/Recall-1.0.10.zip
-          echo "c702063dd3c5c60572f0729340aa679c3b3f18ec4915ac9ed4ff36aa6dc6c217  $RUNNER_TEMP/Recall.zip" | shasum -a 256 -c -
+          [ "${#SUM}" = 64 ]
+          echo "$SUM  $RUNNER_TEMP/app/Recall.zip" | shasum -a 256 -c -
       - name: One chat from before the first start to the end
         timeout-minutes: 24
         env:
           WAYS: early
           MINUTES: 20
-        run: bash stranger/first.sh ways "$RUNNER_TEMP/Recall.zip" 1 "$RUNNER_TEMP/walk"
+        run: bash stranger/first.sh ways "$RUNNER_TEMP/app/Recall.zip" 1 "$RUNNER_TEMP/walk"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

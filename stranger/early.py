@@ -60,6 +60,11 @@ def main():
     chat = Chat("early")
     text = chat.call("search", q="garden shop invoices")
     keep("1 before the first start", text)
+    if "no history is there yet" not in text:
+        tell("NOTE", "wrong version: the first answer isn't the one this test is for, so nothing is tested")
+        chat.close()
+        server.kill()
+        sys.exit(5)
     judge(1, "ot recorded" in text or "No recordings" in text or "othing" in text and "record" in text, f"before Recall's first start the chat says: {text[:120]!r}")
     drive("way-ready", 420)
     os.environ["CHOICE_FILE"] = show("Walrus.txt", "The blue walrus ticket is number 5593.\n")
