@@ -400,6 +400,20 @@ def tally(rows, since, until):
     return [sum(since < at <= until for at in pictures), sum(any(since < at <= until for at in one) for one in texts), sum(new <= until and stop > since for new, stop in sounds)]
 
 
+def by_kind(rows, marks):
+    swapped, back, done = (marks.get(name) for name in ("swapped", "back", "done"))
+    if not (swapped and back and done):
+        return None
+    times = {kind: [float(row[2]) for row in rows if row[:2] == ["PICTURE", kind]] for kind in ("ordinary", "local")}
+    within = lambda since, until: {kind: sum(since < at <= until for at in each) for kind, each in times.items()}
+    found = {"swapped_to_back": within(swapped, back), "back_to_done": within(back, done)}
+    found["local_late_after_swapped"] = within(swapped + LATE, done)["local"]
+    found["local_late_after_back"] = within(back + LATE, done)["local"]
+    found["last_local_after_swapped"] = max((round(at - swapped, 2) for at in times["local"] if at > swapped), default=None)
+    found["took_the_choice"] = found["back_to_done"]["ordinary"] > 0 and found["local_late_after_back"] == 0
+    return found
+
+
 class Scene:
     def __init__(self, kind, mode, number):
         self.kind, self.mode, self.name, self.marks = kind, mode, f"{number}-{kind}-{mode}", {}
@@ -857,6 +871,7 @@ class Scene:
             found["first_again"] = [first_of(pictures), first_of([at for one in texts for at in one]), first_of([new for new, _ in sounds])]
         if self.kind == "swap":
             found["by_file"] = getattr(self, "by_file", None)
+            found["by_kind"] = by_kind(rows, self.marks)
         if self.saved_by_then is not None:
             since, until = self.marks["met"], self.marks["back"]
             found["from_the_hanging_time"] = {"before_the_drive_was_back": tally(self.saved_by_then, since, until), "at_the_end": tally(rows, since, until)}
