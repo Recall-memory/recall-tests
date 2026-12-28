@@ -30,6 +30,10 @@ struct AskQuestion: Equatable, Sendable {
             let half: Bool
         }
 
+        struct Ago: Equatable, Sendable {
+            let named: Date
+        }
+
         let said: String
         let since: Date
         let until: Date
@@ -37,6 +41,7 @@ struct AskQuestion: Equatable, Sendable {
         var day: Day?
         var clock: Clock?
         var isVague = false
+        var ago: Ago?
 
         func mentioned(in tokens: [String], text: String) -> Bool {
             if let weekday, tokens.contains(AskQuestion.weekdays[weekday]) { return true }
@@ -914,6 +919,7 @@ struct AskQuestion: Equatable, Sendable {
             : (since: hour(17, of: today), until: day(1))
         var coarse = false
         var weekdayAsked: Int?
+        var agoAsked: Time.Ago?
         var dayAsked: Time.Day?
         for (index, key) in keys.enumerated() where window == nil {
             let next = keys.indices.contains(index + 1) ? keys[index + 1] : nil
@@ -997,6 +1003,7 @@ struct AskQuestion: Equatable, Sendable {
                 window = (
                     said, middle.addingTimeInterval(-margin), middle.addingTimeInterval(margin)
                 )
+                agoAsked = Time.Ago(named: middle)
             } else if let date = isoDay(key, calendar) {
                 window = ([index], date, day(1, from: date))
                 dayLevel = true
@@ -1142,6 +1149,7 @@ struct AskQuestion: Equatable, Sendable {
             part.flatMap { beside(found, $0, goesBack: goesBack) }
         }) {
             window = near
+            agoAsked = nil
         } else if let clockAt {
             if window == nil {
                 clockAsked = Time.Clock(
@@ -1161,6 +1169,7 @@ struct AskQuestion: Equatable, Sendable {
             if !dayLevel, moment > now { moment = day(-1, from: moment) }
             let said = (dayLevel ? window?.said ?? [] : []) + clockAt.used
             window = (said, moment.addingTimeInterval(-3_600), moment.addingTimeInterval(3_600))
+            agoAsked = nil
         }
         guard let window else { return nil }
         let words = window.said.sorted().map { keys[$0] }.joined(separator: " ")
@@ -1175,7 +1184,8 @@ struct AskQuestion: Equatable, Sendable {
                 weekday: weekdayAsked,
                 day: dayAsked,
                 clock: clockAsked,
-                isVague: isVague
+                isVague: isVague,
+                ago: agoAsked
             ),
             used: Set(window.said + extra)
         )

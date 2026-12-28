@@ -354,27 +354,53 @@ enum AskTool {
             }
         }
         if question.asksOnlyTime, let range = askedSpan(question, in: scope) {
-            var newest: [Record] = []
             let source = scope.screen && scope.audio ? question.source : nil
-            if let pages = pageSpan(question, in: scope) {
-                lookups += 1
-                newest += try database.moments.latestMoments(
-                    from: pages.since,
-                    to: pages.until,
-                    app: scope.app,
-                    limit: per
-                ).map { .screen($0) }
+            let pages = pageSpan(question, in: scope)
+            let named = question.time?.ago?.named ?? range.until
+            let split = min(max(named, range.since), range.until)
+            var closest: [Record] = []
+            if range.since < split {
+                if let pages {
+                    lookups += 1
+                    closest += try database.moments.latestMoments(
+                        from: pages.since,
+                        to: split,
+                        app: scope.app,
+                        limit: per
+                    ).map { .screen($0) }
+                }
+                if scope.audio, source != .screen {
+                    lookups += 1
+                    closest += try database.transcripts.latestSegments(
+                        from: range.since,
+                        to: split,
+                        micOnly: question.asksOwnWords,
+                        limit: per
+                    ).map { .audio($0) }
+                }
             }
-            if scope.audio, source != .screen {
-                lookups += 1
-                newest += try database.transcripts.latestSegments(
-                    from: range.since,
-                    to: range.until,
-                    micOnly: question.asksOwnWords,
-                    limit: per
-                ).map { .audio($0) }
+            if split < range.until {
+                if let pages {
+                    lookups += 1
+                    closest += try database.moments.firstMoments(
+                        from: split,
+                        to: pages.until,
+                        app: scope.app,
+                        limit: per
+                    ).map { .screen($0) }
+                }
+                if scope.audio, source != .screen {
+                    lookups += 1
+                    closest += try database.transcripts.latestSegments(
+                        from: split,
+                        to: range.until,
+                        micOnly: question.asksOwnWords,
+                        newestFirst: false,
+                        limit: per
+                    ).map { .audio($0) }
+                }
             }
-            for record in newest where scope.admits(record) {
+            for record in closest where scope.admits(record) && found[record.key] == nil {
                 found[record.key] = Found(record, stage: 4, order: order)
                 order += 1
             }
@@ -711,6 +737,13 @@ enum AskTool {
         let latestFirst = !question.wording.isDisjoint(with: [.decision, .correction, .declined])
         scored.sort { left, right in
             if question.asksOnlyTime {
+                if let named = question.time?.ago?.named {
+                    let away = (
+                        distance(from: left.record, to: named),
+                        distance(from: right.record, to: named)
+                    )
+                    if away.0 != away.1 { return away.0 < away.1 }
+                }
                 let limit = question.time?.until ?? .distantFuture
                 let seen = (min(left.record.end, limit), min(right.record.end, limit))
                 if seen.0 != seen.1 { return seen.0 > seen.1 }
@@ -753,8 +786,18 @@ enum AskTool {
         guard question.asksOnlyTime, scope.screen, !scope.audio || question.source != .audio,
             let range = askedSpan(question, in: scope)
         else { return nil }
-        let earliest = range.until.addingTimeInterval(-lookBack)
-        return (max(range.since, earliest), range.until, range.since < earliest)
+        var latest = range.until
+        if let ago = question.time?.ago {
+            latest = min(max(ago.named, range.since).addingTimeInterval(lookBack / 2), latest)
+        }
+        let earliest = latest.addingTimeInterval(-lookBack)
+        return (
+            max(range.since, earliest), latest, range.since < earliest || latest < range.until
+        )
+    }
+
+    static func distance(from record: Record, to time: Date) -> TimeInterval {
+        max(record.time.timeIntervalSince(time), time.timeIntervalSince(record.end), 0)
     }
 
     static func inside(_ record: Record, _ time: AskQuestion.Time?) -> Bool {
@@ -1145,14 +1188,21 @@ enum AskTool {
         if question.asksOnlyTime {
             if !answer.shown.isEmpty {
                 lines.append(
-                    "The question names a time but no topic, so these are only its newest records, not matches for words."
+                    question.time?.ago == nil
+                        ? "The question names a time but no topic, so these are only its newest records, not matches for words."
+                        : "The question names a time but no topic, so these are only the records closest to it, not matches for words."
                 )
             }
             if let pages = pageSpan(question, in: scope), pages.isCut,
-                answer.short || answer.shown.contains(where: { $0.record.end < pages.since })
+                answer.short
+                    || answer.shown.contains(where: {
+                        $0.record.end < pages.since || $0.record.time >= pages.until
+                    })
             {
                 lines.append(
-                    "Screen pages were looked at only for the last 31 days of the asked time. A topic or an earlier until can find older ones."
+                    question.time?.ago == nil
+                        ? "Screen pages were looked at only for the last 31 days of the asked time. A topic or an earlier until can find older ones."
+                        : "Screen pages were looked at only for about 31 days around the asked time. A topic can find others."
                 )
             }
             if question.asksOwnWords, scope.audio {

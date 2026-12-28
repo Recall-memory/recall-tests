@@ -2180,6 +2180,98 @@ struct AskToolTests {
         #expect(more.results.count == 5 && more.note.contains(Self.cutNote))
     }
 
+    @Test(arguments: [
+        ("10 minutes", 600.0, 20.0, 60), ("30 minutes", 1_800, 60, 60),
+        ("2 hours", 7_200, 120, 120), ("2 weeks", 1_209_600, 7_200, 336),
+        ("10 weeks", 6_048_000, 43_200, 220),
+    ])
+    func aTimeAgoWithoutATopicGivesWhatWasAroundIt(
+        words: String,
+        length: Double,
+        gap: Double,
+        pages: Int
+    ) async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        for index in 1...pages {
+            let start = now.addingTimeInterval(-gap * Double(index))
+            try day.database.moments.insert(
+                Moment(
+                    timestamp: start,
+                    appName: "Notes",
+                    bundleID: "example.notes",
+                    windowTitle: "Notes",
+                    text: "Page number \(index).",
+                    source: .accessibility
+                )
+            )
+            try day.database.transcripts.insert(
+                TranscriptRecord(
+                    stream: .mic,
+                    startedAt: start.addingTimeInterval(4),
+                    endedAt: start.addingTimeInterval(8),
+                    text: "Remark number \(index)."
+                )
+            )
+        }
+        let named = now.addingTimeInterval(-length)
+        let near = max(length * 0.15, 120)
+        for question in [
+            "What was I doing \(words) ago?", "What was on my screen \(words) ago?",
+            "What did I say \(words) ago?",
+        ] {
+            let reply = try await day.ask(question)
+            let away = reply.times.map { abs(utc($0).timeIntervalSince(named)) }
+            #expect(away.count == 5 && away.allSatisfy { $0 <= near }, "\(question) \(away)")
+            #expect(away == away.sorted(), "\(question) \(away)")
+            #expect(reply.note.contains("only the records closest to it"), "\(question)")
+            #expect(!reply.note.contains("newest") && !reply.weak, "\(question)")
+        }
+    }
+
+    @Test func aTimeAgoWithLittleAroundItGivesTheNearestFirst() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        let question = "What was I doing 2 hours ago?"
+        try day.screen("2026-12-21T16:50:00Z", "Fifty minutes later.")
+        #expect(try await day.ask(question).times == ["2026-12-21T16:50:00Z"])
+        try day.screen("2026-12-21T15:20:00Z", "Forty minutes earlier.")
+        try day.speech("2026-12-21T16:25:00Z", "Twenty five minutes later.")
+        try day.screen("2026-12-21T17:30:00Z", "Much later.")
+        let sparse = try await day.ask(question)
+        #expect(
+            sparse.times == [
+                "2026-12-21T16:25:00Z", "2026-12-21T15:20:00Z", "2026-12-21T16:50:00Z",
+            ]
+        )
+        try day.screen(
+            "2026-12-21T15:05:00Z",
+            "Open the whole time.",
+            title: "Long",
+            until: "2026-12-21T16:40:00Z"
+        )
+        let open = try await day.ask(question)
+        #expect(open.times.first == "2026-12-21T15:05:00Z" && open.times.count == 4)
+        let before = try await day.ask(question, ["until": "2026-12-21T15:30:00Z"])
+        #expect(before.times == ["2026-12-21T15:05:00Z", "2026-12-21T15:20:00Z"])
+    }
+
+    @Test func weeksAgoLookAtTheDaysAroundTheNamedTime() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-10-12T18:00:00Z", "Ten weeks ago.")
+        try day.screen("2026-11-13T18:00:00Z", "Too far from it.")
+        let reply = try await day.ask("What was on my screen 10 weeks ago?")
+        #expect(reply.times == ["2026-10-12T18:00:00Z"])
+        #expect(reply.note.contains("only for about 31 days around the asked time"))
+        #expect(!reply.note.contains(Self.cutNote))
+        let far = try await day.ask(
+            "What was on my screen 10 weeks ago?",
+            ["until": "2026-09-14T18:00:00Z"]
+        )
+        #expect(far.results.isEmpty)
+    }
+
     @Test func speechFromALongTimeIsLookedAtAsAWhole() async throws {
         let day = try AskDay()
         defer { day.remove() }

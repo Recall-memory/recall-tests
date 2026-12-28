@@ -91,6 +91,7 @@ public final class TranscriptStore: @unchecked Sendable {
         from start: Date,
         to end: Date,
         micOnly: Bool,
+        newestFirst: Bool = true,
         limit: Int
     ) throws -> [TranscriptRecord] {
         try segments(
@@ -99,7 +100,7 @@ public final class TranscriptStore: @unchecked Sendable {
             end: end,
             speaker: nil,
             limit: limit,
-            newestFirst: true,
+            newestFirst: newestFirst,
             withTextOnly: true,
             micOnly: micOnly
         )

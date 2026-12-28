@@ -183,7 +183,50 @@ extension MomentStore {
         }.map(\.element)
     }
 
+    package func firstMoments(
+        from start: Date,
+        to end: Date,
+        app: String? = nil,
+        limit: Int,
+        rowsAtATime: Int = 2_000,
+        betweenReads: () throws -> Void = { usleep(500) }
+    ) throws -> [Moment] {
+        var found: [Moment] = []
+        var lower = start
+        while found.count < limit, lower < end {
+            if lower > start {
+                try Task.checkCancellation()
+                try betweenReads()
+            }
+            let upper = try boundary(ofRows: rowsAtATime, after: lower, notAfter: end)
+            found += try latestMoments(
+                beganFrom: lower,
+                to: upper,
+                seen: (start, end),
+                app: app,
+                order: "began, hit",
+                limit: limit - found.count
+            )
+            lower = upper
+        }
+        return found
+    }
+
     static let latestReach: TimeInterval = 86_400
+
+    private func boundary(ofRows count: Int, after lower: Date, notAfter end: Date) throws -> Date {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                SELECT timestamp FROM moments WHERE timestamp > ?1 AND timestamp < ?2
+                ORDER BY timestamp LIMIT 1 OFFSET ?3
+                """
+            )
+            try TimeRange.bind(lower, end, to: statement)
+            try statement.bind(max(count, 1) - 1, at: 3)
+            return try statement.step() ? statement.date(at: 0) : end
+        }
+    }
 
     private func boundary(ofRows count: Int, before upper: Date, notBefore earliest: Date) throws
         -> Date

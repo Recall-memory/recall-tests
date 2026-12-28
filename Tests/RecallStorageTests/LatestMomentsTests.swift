@@ -97,6 +97,29 @@ private func expected(
     }.prefix(limit).map(\.moment.id)
 }
 
+private func history(seed: UInt64) throws -> (Pages, [Page]) {
+    let store = try Pages()
+    var random = SeededGenerator(seed: seed)
+    var pages: [Page] = []
+    var time = -40 * day
+    while time < 0 {
+        let tied = Int.random(in: 0..<8, using: &random) == 0
+        let length = tied ? 0 : Double.random(in: 0...3_000, using: &random)
+        let kind = Int.random(in: 0..<10, using: &random)
+        let moment = try store.add(
+            from: time,
+            until: Bool.random(using: &random) && !tied ? time + length : nil,
+            app: kind < 3 ? "Vault" : kind == 3 ? OwnApp.name : "Notes",
+            bundle: kind < 3 ? "example.vault" : kind == 3 ? OwnApp.bundleID : "example.notes",
+            url: kind == 4 ? "https://bank.example/\(pages.count)" : nil,
+            text: kind == 5 ? "" : "plan \(pages.count)"
+        )
+        pages.append(Page(moment: moment, order: pages.count))
+        time += tied ? 0 : length + Double.random(in: 0...9_000, using: &random)
+    }
+    return (store, pages)
+}
+
 private let filters = [
     ShareFilter(), ShareFilter(bundleIDs: ["example.vault"]), ShareFilter(hosts: ["bank.example"]),
     ShareFilter(intervals: [
@@ -107,25 +130,7 @@ private let filters = [
 struct LatestMomentsTests {
     @Test(arguments: 1...6)
     func theNewestPagesAreTheSameAsFromTheWholeHistory(seed: UInt64) throws {
-        let store = try Pages()
-        var random = SeededGenerator(seed: seed)
-        var pages: [Page] = []
-        var time = -40 * day
-        while time < 0 {
-            let tied = Int.random(in: 0..<8, using: &random) == 0
-            let length = tied ? 0 : Double.random(in: 0...3_000, using: &random)
-            let kind = Int.random(in: 0..<10, using: &random)
-            let moment = try store.add(
-                from: time,
-                until: Bool.random(using: &random) && !tied ? time + length : nil,
-                app: kind < 3 ? "Vault" : kind == 3 ? OwnApp.name : "Notes",
-                bundle: kind < 3 ? "example.vault" : kind == 3 ? OwnApp.bundleID : "example.notes",
-                url: kind == 4 ? "https://bank.example/\(pages.count)" : nil,
-                text: kind == 5 ? "" : "plan \(pages.count)"
-            )
-            pages.append(Page(moment: moment, order: pages.count))
-            time += tied ? 0 : length + Double.random(in: 0...9_000, using: &random)
-        }
+        let (store, pages) = try history(seed: seed)
         let spans: [(since: TimeInterval, until: TimeInterval)] = [
             (-600, 0), (-6 * hour, 0), (-day, 0), (-2 * day, 0), (-30 * day, 0), (-400 * day, 0),
             (-2 * day, -day), (-20 * day, -10 * day), (-9 * day - 60, -9 * day),
@@ -158,6 +163,64 @@ struct LatestMomentsTests {
                 }
             }
         }
+    }
+
+    @Test(arguments: 1...3)
+    func theFirstPagesAfterATimeAreTheSameAsFromTheWholeHistory(seed: UInt64) throws {
+        let (store, pages) = try history(seed: seed)
+        let spans: [(since: TimeInterval, until: TimeInterval)] = [
+            (-600, 0), (-2 * day, 0), (-20 * day, -10 * day), (-400 * day, 0), (0, -day),
+        ]
+        for filter in filters {
+            for app in [nil, "Vault", "Notes", OwnApp.name] {
+                for span in spans {
+                    for (limit, rows) in [(1, 1), (5, 3), (30, 50), (5_000, 7)] {
+                        let (from, to) = (now + span.since, now + span.until)
+                        let found = try store.database.hiding(filter).moments.firstMoments(
+                            from: from,
+                            to: to,
+                            app: app,
+                            limit: limit,
+                            rowsAtATime: rows,
+                            betweenReads: {}
+                        ).map(\.id)
+                        let wanted = pages.filter { page in
+                            let moment = page.moment
+                            return moment.timestamp >= from && moment.timestamp < to
+                                && !moment.isEmptied
+                                && (app == nil
+                                    ? !OwnApp.isRecall(moment.bundleID) : moment.appName == app)
+                                && !filter.hides(
+                                    bundleID: moment.bundleID,
+                                    url: moment.url,
+                                    at: moment.timestamp,
+                                    through: moment.updatedAt ?? moment.timestamp
+                                )
+                        }.prefix(limit).map(\.moment.id)
+                        #expect(
+                            found == wanted,
+                            "seed \(seed), \(span), \(app ?? "any app"), limit \(limit), \(filter)"
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func manyPagesFromTheSameMomentAreAllReadOnce() throws {
+        let store = try Pages()
+        var ids: [UUID] = []
+        for index in 0..<12 {
+            ids.append(try store.add(from: index < 9 ? -hour : -hour + Double(index)).id)
+        }
+        let found = try store.database.moments.firstMoments(
+            from: now - hour,
+            to: now,
+            limit: 30,
+            rowsAtATime: 2,
+            betweenReads: {}
+        ).map(\.id)
+        #expect(found == ids)
     }
 
     @Test func aPageOpenedBeforeTheTimeIsFound() throws {
