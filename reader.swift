@@ -45,6 +45,7 @@ func pid(_ bundle: String) -> Int32 {
 func read(_ bundle: String) -> String {
     let app = AXUIElementCreateApplication(pid(bundle))
     AXUIElementSetMessagingTimeout(app, 0.25)
+    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     let began = Date()
     let windows = value(app, "AXWindows") as? [AXUIElement] ?? []
     guard let window = windows.first(where: { (value($0, "AXTitle") as? String ?? "").contains("Same page") }) else {
