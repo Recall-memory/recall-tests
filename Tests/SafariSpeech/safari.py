@@ -12,8 +12,8 @@ import speech
 OUT = pathlib.Path(os.environ["RUNNER_TEMP"]) / "safari-speech"
 APART = 6.0
 PLAN = [{"id": one["id"], "text": one["text"], "important": one["important"], "kind": "fast" if one["kind"] == "fast" else "plain", "rate": one.get("rate")} for one in json.loads((HERE.parent / "Remarks/remarks.json").read_text())["remarks"]]
-PARTS = [("Safari closed", False, False), ("Safari in front, Call Mode off", True, False), ("Safari in front, Call Mode on", True, True)]
-results = {}
+PARTS = [("Safari closed", False, False), ("Safari closed, Call Mode on", False, True), ("Safari in front, Call Mode off", True, False), ("Safari in front, Call Mode on", True, True)]
+results, fetched = {}, []
 
 
 def words(text):
@@ -55,8 +55,13 @@ def serve():
     folder = kit.WORK / "safari-page"
     folder.mkdir()
     (folder / "index.html").write_text("<!doctype html><title>Garden Shop</title><h1>Garden Shop</h1><p>Two watering cans and a basil plant.</p>")
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(folder))
-    handler.log_message = lambda *_: None
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *_):
+            if self.path.startswith("/index.html"):
+                fetched.append(time.time())
+
+    handler = functools.partial(Handler, directory=str(folder))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return f"http://127.0.0.1:{server.server_port}/index.html"
@@ -65,6 +70,19 @@ def serve():
 def close_safari():
     kit.run("/usr/bin/pkill", "-x", "Safari")
     time.sleep(2)
+
+
+def type_address(address):
+    """As a person does it: a new window, the address typed, Return."""
+    began = time.time()
+    kit.run("/usr/bin/open", "-a", "Safari")
+    time.sleep(6)
+    if "Safari" not in in_front():
+        return False
+    kit.run(kit.WORK / "helper", "type", address.removeprefix("http://"))
+    kit.run(kit.WORK / "helper", "keys", "return")
+    time.sleep(4)
+    return any(at > began for at in fetched) and "Safari" in in_front()
 
 
 def show_safari(address):
@@ -93,8 +111,11 @@ def hello(recall):
 
 def one_part(recall, name, with_safari, call, address):
     close_safari()
-    if with_safari and not show_safari(address):
-        raise RuntimeError("Safari didn't come to the front")
+    if with_safari:
+        typed = type_address(address)
+        kit.say("ADDRESS", "typed" if typed else "NOT typed, opened by a link instead")
+        if not typed and not show_safari(address):
+            raise RuntimeError("Safari didn't come to the front")
     kit.say(kit.run(kit.APP / "recall", "call-mode", "on" if call else "off", env=recall.env))
     time.sleep(12)
     kit.say("PART", name, "| in front", in_front(), "|", sound_line(recall))
@@ -165,10 +186,11 @@ def main():
     if len(results) < len(PARTS) or any(one["counted"] < 9 for one in results.values()):
         kit.say("NOT PROVEN, the test itself lost sentences or a part")
         return False
-    plain = results[PARTS[0][0]]
-    for name, _, _ in PARTS[1:]:
-        fewer = plain["arrived"] - results[name]["arrived"]
-        kit.say("COMPARED", name, "|", fewer, "fewer than with Safari closed |", "GOOD" if fewer <= 1 else "NOT GOOD")
+    for name, with_safari, call in PARTS:
+        if with_safari:
+            plain = results[next(one for one, open_too, same in PARTS if not open_too and same == call)]
+            fewer = plain["arrived"] - results[name]["arrived"]
+            kit.say("COMPARED", name, "|", fewer, "fewer than with Safari closed |", "GOOD" if fewer <= 1 else "NOT GOOD", "| lines of app sound", results[name]["app_sound_lines"], "against", plain["app_sound_lines"])
     return True
 
 
