@@ -93,10 +93,17 @@ def until(test, seconds):
 
 def opened(*parts):
     try:
-        subprocess.run(["/usr/bin/open", *parts], timeout=15)
-        return True
+        done = subprocess.run(["/usr/bin/open", *parts], timeout=15, capture_output=True, text=True)
+        if done.returncode:
+            print("  OPEN FAILED", done.returncode, done.stderr.strip().replace("\n", " ")[:200], flush=True)
+        return done.returncode == 0
     except subprocess.TimeoutExpired:
         return False
+
+
+def show(name, address):
+    options = BROWSERS[name][1]
+    return opened("-na", name, "--args", *options, address) if options else opened("-a", name, address)
 
 
 def said(answer, key):
@@ -107,7 +114,7 @@ def one(name, bundle, cover, page, delay, number):
     key = f"{bundle.rsplit('.', 1)[-1]}{cover}{page}{number}"
     go.clear()
     ask("hide")
-    if not opened("-a", name, f"{base}/one{key}"):
+    if not show(name, f"{base}/one{key}"):
         return {"state": "open stuck"}
     if not until(lambda: "one" + key in loaded, 15) or not until(lambda: said(ask("read " + bundle), key) == "old", 5):
         return {"state": "not started"}
@@ -145,17 +152,22 @@ for name, (bundle, options) in BROWSERS.items():
     if not pathlib.Path(f"/Applications/{name}.app").exists():
         print("MISSING", name, flush=True)
         continue
-    print("START", name, opened("-na", name, "--args", *options, base + "/start") if options else opened("-a", name, base + "/start"), flush=True)
+    print("START", name, show(name, base + "/start"), flush=True)
     time.sleep(8)
     slowest = None
-    for cover in ("none", "part", "full"):
+    misses = 0
+    for cover in ("full", "part", "none") if name == "Safari" else ("none", "part", "full"):
         rows = []
         for number in range(ROUNDS):
             began = time.time()
             if began - BEGAN > 1260:
                 print("NO TIME LEFT", name, cover, number, flush=True)
                 break
+            if misses == 2:
+                print("GIVEN UP", name, "after two failed starts in a row", flush=True)
+                break
             rows.append(one(name, bundle, cover, ("quick", "slow")[number // 4 % 2], DELAYS[number % 4], number))
+            misses = 0 if rows[-1]["state"] == "ok" else misses + 1
             print("  DID", name, cover, number, rows[-1]["state"], "in", round(time.time() - began, 1), "s, read", rows[-1].get("read_ms"), "ms", flush=True)
         good = [row for row in rows if row["state"] == "ok"]
         test = [row for row in good if row["before"] == "old"]
@@ -165,12 +177,12 @@ for name, (bundle, options) in BROWSERS.items():
         print("RESULT", json.dumps({
             "browser": name, "cover": cover, "rounds": len(good), "others": dict(collections.Counter(row["state"] for row in rows if row["state"] != "ok")),
             "address_old_when_covered": len(test), "longest_old_after_drawn_ms": longest, "slowest_without_cover_ms": slowest,
-            "later_than_without_cover": sum(row["old_ms"] > slowest for row in good), "over_500_ms": sum(row["old_ms"] > 500 for row in good),
+            "later_than_without_cover": None if slowest is None else sum(row["old_ms"] > slowest for row in good), "over_500_ms": sum(row["old_ms"] > 500 for row in good),
             "old_at_the_end": sum(row["end"] == "old" for row in good), "reads_without_answer": sum(row["none"] for row in good),
             "longest_read_ms": max((row["read_ms"] for row in good), default=-1),
         }), flush=True)
         for row in good:
-            print("  ROUND", row["before"], "covered", row["covered_ms"], "old until", row["old_ms"], "loaded", row["loaded_ms"], "end", row["end"], flush=True)
+            print("  ROUND", row["before"], "covered", row["covered_ms"], "old until", row["old_ms"], "loaded", row["loaded_ms"], "end", row["end"], "no answer", row["none"], flush=True)
     ask("hide")
     subprocess.run(["/usr/bin/killall", "-KILL", name])
     time.sleep(2)
