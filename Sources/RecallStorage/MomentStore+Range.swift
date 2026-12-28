@@ -141,62 +141,105 @@ extension MomentStore {
         from start: Date,
         to end: Date,
         app: String? = nil,
-        limit: Int
+        limit: Int,
+        rowsAtATime: Int = 2_000,
+        betweenReads: () throws -> Void = { usleep(500) }
     ) throws -> [Moment] {
-        try database.locked {
-            let version = try database.otherConnectionsVersion()
-            func read(startingAt earliest: Double) throws -> [Moment] {
-                try latestMoments(
-                    from: start,
-                    to: end,
-                    startingAt: earliest,
-                    app: app,
-                    limit: limit
-                )
-            }
-            let found = try read(
-                startingAt: database.earliestStart(ofMomentsReaching: start, version: version)
+        guard start < end, limit > 0 else { return [] }
+        let earliest = start.addingTimeInterval(-Self.latestReach)
+        var upper = end.addingTimeInterval(-Self.latestReach)
+        var found = try latestMoments(
+            beganFrom: upper,
+            to: end,
+            seen: (start, end),
+            app: app,
+            order: "seen DESC, began DESC, hit DESC",
+            limit: limit
+        )
+        while found.count < limit, upper > earliest {
+            try Task.checkCancellation()
+            try betweenReads()
+            let lower = try boundary(ofRows: rowsAtATime, before: upper, notBefore: earliest)
+            found += try latestMoments(
+                beganFrom: lower,
+                to: upper,
+                seen: (start, end),
+                app: app,
+                order: "began DESC, hit DESC",
+                limit: limit - found.count
             )
-            guard try database.otherConnectionsVersion() != version else { return found }
-            return try read(startingAt: -.greatestFiniteMagnitude)
+            upper = lower
+        }
+        func lastSeen(_ moment: Moment) -> Date {
+            min(max(moment.updatedAt ?? moment.timestamp, moment.timestamp), end)
+        }
+        return found.enumerated().sorted { left, right in
+            let seen = (lastSeen(left.element), lastSeen(right.element))
+            if seen.0 != seen.1 { return seen.0 > seen.1 }
+            if left.element.timestamp != right.element.timestamp {
+                return left.element.timestamp > right.element.timestamp
+            }
+            return left.offset < right.offset
+        }.map(\.element)
+    }
+
+    static let latestReach: TimeInterval = 86_400
+
+    private func boundary(ofRows count: Int, before upper: Date, notBefore earliest: Date) throws
+        -> Date
+    {
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                SELECT timestamp FROM moments WHERE timestamp >= ?1 AND timestamp < ?2
+                ORDER BY timestamp DESC LIMIT 1 OFFSET ?3
+                """
+            )
+            try TimeRange.bind(earliest, upper, to: statement)
+            try statement.bind(max(count, 1) - 1, at: 3)
+            return try statement.step() ? statement.date(at: 0) : earliest
         }
     }
 
     private func latestMoments(
-        from start: Date,
-        to end: Date,
-        startingAt earliest: Double,
+        beganFrom lower: Date,
+        to upper: Date,
+        seen: (from: Date, until: Date),
         app: String?,
+        order: String,
         limit: Int
     ) throws -> [Moment] {
-        let statement = try database.prepare(
-            """
-            WITH latest AS MATERIALIZED (
-                SELECT m.rowid AS hit, m.timestamp AS began,
-                       min(coalesce(m.updated_at, m.timestamp), ?2) AS seen
-                FROM moments AS m
-                WHERE m.timestamp < ?2 AND coalesce(m.updated_at, m.timestamp) >= ?1
-                  AND m.timestamp >= ?4
-                  AND (?5 IS NULL OR m.app_name = ?5 COLLATE NOCASE OR m.bundle_id = ?5)
-                  AND (?5 IS NOT NULL OR \(Self.originalSQL("m.")))
-                  AND NOT \(EmptiedPage.sql("m"))
-                  AND \(try shownSQL("m."))
-                ORDER BY seen DESC, began DESC, hit DESC LIMIT ?3
+        try database.locked {
+            let statement = try database.prepare(
+                """
+                WITH latest AS MATERIALIZED (
+                    SELECT m.rowid AS hit, m.timestamp AS began,
+                           min(max(coalesce(m.updated_at, m.timestamp), m.timestamp), ?2) AS seen
+                    FROM moments AS m
+                    WHERE m.timestamp >= ?4 AND m.timestamp < ?5
+                      AND (?6 IS NULL OR m.app_name = ?6 COLLATE NOCASE OR m.bundle_id = ?6)
+                      AND (?6 IS NOT NULL OR \(Self.originalSQL("m.")))
+                      AND (m.timestamp >= ?1 OR m.updated_at >= ?1)
+                      AND NOT \(EmptiedPage.sql("m"))
+                      AND \(try shownSQL("m."))
+                    ORDER BY \(order) LIMIT ?3
+                )
+                SELECT \(Self.columns)
+                FROM latest JOIN moments AS m ON m.rowid = latest.hit
+                ORDER BY \(order)
+                """
             )
-            SELECT \(Self.columns)
-            FROM latest JOIN moments AS m ON m.rowid = latest.hit
-            ORDER BY latest.seen DESC, latest.began DESC, latest.hit DESC
-            """
-        )
-        try TimeRange.bind(start, end, to: statement)
-        try statement.bind(limit, at: 3)
-        try statement.bind(earliest, at: 4)
-        try statement.bind(app, at: 5)
-        var moments: [Moment] = []
-        while try statement.step() {
-            moments.append(try Self.moment(from: statement))
+            try TimeRange.bind(seen.from, seen.until, to: statement)
+            try statement.bind(limit, at: 3)
+            try statement.bind(lower, at: 4)
+            try statement.bind(upper, at: 5)
+            try statement.bind(app, at: 6)
+            var moments: [Moment] = []
+            while try statement.step() {
+                moments.append(try Self.moment(from: statement))
+            }
+            return moments
         }
-        return moments
     }
 
     public func newestMoments(since start: Date, limit: Int) throws -> [Moment] {

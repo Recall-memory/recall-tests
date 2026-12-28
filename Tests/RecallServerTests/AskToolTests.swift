@@ -2095,6 +2095,55 @@ struct AskToolTests {
         #expect(reply.note.contains("2 matches were deleted, changed or hidden during this call"))
     }
 
+    @Test func theLastCheckLeavesOutPagesHiddenOrDeletedBetweenTwoParts() throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.configure(#"{"claudeHiddenBundleIDs":[]}"#)
+        func page(_ start: String, _ end: String, _ text: String, _ bundle: String) throws {
+            try day.screen(start, text, bundle: bundle, until: end)
+        }
+        try page("2026-12-21T17:50:00Z", "2026-12-21T17:51:00Z", "vault today", "example.vault")
+        try page("2026-12-21T17:40:00Z", "2026-12-21T17:41:00Z", "deleted page", "example.notes")
+        try page("2026-12-18T12:00:00Z", "2026-12-18T12:01:00Z", "vault before", "example.vault")
+        try page("2026-12-17T12:00:00Z", "2026-12-17T12:01:00Z", "kept page", "example.notes")
+        let queries = try day.queries.refreshingClaudeFilter()
+        var pauses = 0
+        let found = try queries.database.moments.latestMoments(
+            from: utc("2026-12-11T18:00:00Z"),
+            to: now,
+            limit: 30,
+            rowsAtATime: 1,
+            betweenReads: {
+                pauses += 1
+                guard pauses == 1 else { return }
+                try day.configure(#"{"claudeHiddenBundleIDs":["example.vault"]}"#)
+                try day.database.moments.delete(
+                    from: utc("2026-12-21T17:40:00Z"),
+                    to: utc("2026-12-21T17:41:01Z")
+                )
+            }
+        )
+        #expect(pauses >= 2)
+        #expect(found.map(\.text) == ["vault today", "deleted page", "vault before", "kept page"])
+        let answer = AskTool.Answer(
+            candidates: found.enumerated().map {
+                AskTool.Found(.screen($0.element), stage: 4, order: $0.offset)
+            },
+            question: AskQuestion("What did I see in the last 10 days?", now: now, zone: chicago),
+            words: []
+        )
+        let checked = try queries.refreshingClaudeFilter().underCurrentRules {
+            try AskTool.recheck(
+                answer,
+                limit: 5,
+                scope: AskTool.Scope(kind: .all, app: nil, since: nil, until: nil),
+                in: $0.database
+            )
+        }
+        #expect(checked.shown.map(\.record.body) == ["kept page"])
+        #expect(checked.dropped == 3)
+    }
+
     @Test func theCallDecidesBetweenScreenAndSpeechBeforeTheWords() async throws {
         let day = try recentDay()
         defer { day.remove() }
