@@ -125,7 +125,7 @@ func serve() {
             answer = "\(Int(place.x)) \(Int(place.y))"
         case "count": answer = "\(windows().count)"
         case "title":
-            let front = windows().first { $0["kCGWindowLayer"] as? Int == 0 }
+            let front = windows().first { $0["kCGWindowLayer"] as? Int == 0 && $0["kCGWindowOwnerName"] as? String == rest }
             answer = (front?["kCGWindowName"] as? String ?? "").replacingOccurrences(of: "\n", with: " ")
         default: answer = "unknown"
         }

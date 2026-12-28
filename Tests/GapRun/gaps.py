@@ -267,7 +267,7 @@ class Block:
         while self.left() > 0:
             if step % 20 == 0:
                 hands(f"move {400 + step // 20 % 2 * 10} 400")
-            self.titles[hands("title")] += 1
+            self.titles[hands("title Terminal")] += 1
             self.rest(0.25)
             step += 1
 
