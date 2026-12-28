@@ -1879,34 +1879,64 @@ struct AskToolTests {
         try day.speech("2026-11-10T17:00:00Z", "The last thing on the list is the lamp.")
         let none = try await day.ask(question)
         #expect(none.results.isEmpty)
-        #expect(none.note.contains("Nothing found in at most 31 days"))
-        try day.speech("2026-12-18T17:00:00Z", "Order the rope.")
+        #expect(none.note.contains("Nothing found in at most 7 days"))
+        try day.speech("2026-12-18T19:00:00Z", "Order the rope.")
         let older = try await day.ask(question)
-        #expect(older.times == ["2026-12-18T17:00:00Z"] && !older.weak)
-        #expect(older.note.contains("looked for in at most 31 days"))
+        #expect(older.times == ["2026-12-18T19:00:00Z"] && !older.weak)
+        #expect(older.note.contains("looked for in at most 7 days"))
         #expect(!older.note.contains("names a time"))
         let step = try #require(older.next.first)
         #expect(step["tool"] == "get_transcript")
         let since = try #require(step["arguments"]?.objectValue?["since"]?.stringValue)
-        #expect(since > "2026-12-18T16" && since < "2026-12-18T17:00:01Z")
+        #expect(since > "2026-12-18T18" && since < "2026-12-18T19:00:01Z")
         try day.speech("2026-12-21T15:00:00Z", "Paint the kiosk green.")
         try day.speech("2026-12-21T17:00:00Z", "Buy two tickets.")
         try day.speech("2026-12-21T17:30:00Z", "A video.", stream: .system)
         let reply = try await day.ask(question)
         #expect(
             reply.times == [
-                "2026-12-21T17:00:00Z", "2026-12-21T15:00:00Z", "2026-12-18T17:00:00Z",
+                "2026-12-21T17:00:00Z", "2026-12-21T15:00:00Z", "2026-12-18T19:00:00Z",
             ]
         )
         #expect(!reply.weak && reply.note.contains("only from the microphone"))
         let before = try await day.ask(question, ["until": "2026-12-20T00:00:00Z"])
-        #expect(before.times == ["2026-12-18T17:00:00Z"] && !before.weak)
+        #expect(before.times == ["2026-12-18T19:00:00Z"] && !before.weak)
         let long = try await day.ask(
             question,
-            ["since": "2026-11-01T00:00:00Z", "until": "2026-11-20T00:00:00Z"]
+            ["since": "2026-11-01T00:00:00Z", "until": "2026-11-12T00:00:00Z"]
         )
         #expect(long.times == ["2026-11-10T17:00:00Z"] && !long.weak)
         #expect(long.results.first?["inAskedTime"] == .bool(true))
+    }
+
+    @Test func whatISaidIsLookedForInSevenDaysOnly() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        let cut = "Microphone speech was looked for only"
+        try day.speech("2026-12-13T17:00:00Z", "Order the rope.")
+        let mine = try await day.ask("What did I say in the last 10 days?")
+        #expect(mine.results.isEmpty)
+        #expect(mine.note.contains(cut + " in the last 7 days"))
+        let step = try #require(mine.next.first)
+        #expect(step["arguments"]?.objectValue?["since"] == "2026-12-11T06:00:00Z")
+        let all = try await day.ask("What did we talk about in the last 10 days?")
+        #expect(all.times == ["2026-12-13T17:00:00Z"] && !all.note.contains(cut))
+        let week = try await day.ask("What did I say last week?")
+        #expect(week.results.isEmpty && !week.note.contains(cut))
+        try day.speech("2026-12-14T08:00:00Z", "Paint the kiosk.")
+        let monday = try await day.ask("What did I say last week?")
+        #expect(monday.times == ["2026-12-14T08:00:00Z"])
+        try day.speech("2026-11-07T18:00:00Z", "Nine days before.")
+        try day.speech("2026-11-11T18:00:00Z", "Five days before.")
+        try day.speech("2026-11-21T18:00:00Z", "Five days after.")
+        try day.speech("2026-11-25T18:00:00Z", "Nine days after.")
+        let around = try await day.ask("What did I say 5 weeks ago?")
+        #expect(Set(around.times) == ["2026-11-11T18:00:00Z", "2026-11-21T18:00:00Z"])
+        #expect(around.note.contains(cut + " up to 7 days before and after"))
+        let one = try await day.ask("What did I say 5 weeks ago?", ["limit": .integer(1)])
+        #expect(one.times.count == 1 && !one.note.contains(cut))
+        let yesterday = try await day.ask("What did I say yesterday?")
+        #expect(yesterday.results.isEmpty && !yesterday.note.contains(cut))
     }
 
     @Test func theLastThingISawNeverTellsOfAHiddenOne() async throws {
@@ -2669,7 +2699,7 @@ struct AskToolTests {
         defer { day.remove() }
         try day.speech("2026-11-11T18:00:00Z", "Make the header sticky.")
         try day.screen("2026-11-11T18:01:00Z", "Old drawing.")
-        let said = try await day.ask("What did I say in the last 1000 hours?")
+        let said = try await day.ask("What was said in the last 1000 hours?")
         #expect(said.times == ["2026-11-11T18:00:00Z"] && !said.note.contains(Self.cutNote))
         let both = try await day.ask("What happened in the last 1000 hours?")
         #expect(both.times == ["2026-11-11T18:00:00Z"] && both.note.contains(Self.cutNote))
