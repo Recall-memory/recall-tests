@@ -9,8 +9,9 @@ FILES = {
     "1.0.5": "cc9df18bfff75c31ac00ea5bb95e393105ee738d88ad7bb16e4ec5ab124bc04b",
     "1.0.10": "c702063dd3c5c60572f0729340aa679c3b3f18ec4915ac9ed4ff36aa6dc6c217",
 }
-RULE = {"replayd": (3.0, 1.5), "recall": (1.5, 1.3), "pictures": (0.03, 1.3)}
-NOISE = {"replayd": 0.3, "recall": 0.3, "pictures": 0.01}
+RULE = {"replayd": (3.0, 1.5), "recall": (1.5, 1.3), "pictures": (0.03, 1.3), "windowserver": (2.0, 1.3)}
+NOISE = {"replayd": 0.3, "recall": 0.3, "pictures": 0.01, "windowserver": 0.5}
+WITHOUT, PAUSED = 4, 5
 HANDS = str(work / "hands")
 invalid = []
 
@@ -92,14 +93,14 @@ def changed(one, other):
 
 
 class Recall:
-    def __init__(self, version, turn):
+    def __init__(self, version, turn, pictures=True):
         self.version, self.app, self.data = version, apps[version], work / f"data-{turn}"
         self.data.mkdir(mode=0o700)
         file = self.data / "config.json"
-        file.write_text(json.dumps({"server": {"enabled": True, "port": 48213}}))
+        file.write_text(json.dumps({"server": {"enabled": True, "port": 48213}, **({} if pictures else {"visualRecord": {"enabled": False}})}))
         file.chmod(0o600)
         run("/usr/bin/defaults", "delete", "io.github.harsha0912.recall")
-        env = dict(os.environ, RECALL_DATA_DIR=str(self.data), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=f"stilltest.{os.getpid()}.{turn}")
+        self.env = env = dict(os.environ, RECALL_DATA_DIR=str(self.data), RECALL_MODELS_DIR=str(work / "models"), RECALL_KEYCHAIN_SERVICE=f"stilltest.{os.getpid()}.{turn}")
         self.process = subprocess.Popen([str(self.app / "Contents/MacOS/RecallApp")], env=env, stdin=subprocess.DEVNULL, stdout=open(work / f"app-{turn}.log", "w"), stderr=subprocess.STDOUT)
         time.sleep(8)
         for title in ("Start recording", "Done"):
@@ -124,6 +125,14 @@ class Recall:
         pick = lambda words: int(found[1]) if (found := re.search(words, text)) else -1
         return {"received": pick(r"frames: (\d+) received"), "kept": pick(r"(\d+) frames kept"), "moments": pick(r"(\d+) moments")}
 
+    def pause(self):
+        try:
+            done = run(str(self.app / "Contents/MacOS/recall"), "pause", env=self.env, timeout=40)
+            say("  PAUSE", done.returncode, (done.stdout + done.stderr).strip()[:200])
+        except subprocess.TimeoutExpired:
+            say("  PAUSE took too long")
+        time.sleep(60)
+
     def quit(self):
         self.process.terminate()
         try:
@@ -133,7 +142,7 @@ class Recall:
             return f"killed {self.process.wait()}"
 
 
-def watch(name, minutes, recall=None):
+def watch(name, minutes, recall=None, wanted="recording"):
     rows = []
     for minute in range(minutes):
         before, count, began = times(), recall.counts() if recall else {}, time.time()
@@ -145,8 +154,8 @@ def watch(name, minutes, recall=None):
         used["kept"] = (now["kept"] - count["kept"]) / seconds if recall else 0.0
         rows.append(used)
         say(f"  {name} minute {minute + 1}", {k: round(v, 2) for k, v in used.items()}, "most", top)
-        if recall and (recall.process.poll() is not None or recall.state().get("state") != "recording"):
-            invalid.append(f"{name} wasn't recording in minute {minute + 1}")
+        if recall and (recall.process.poll() is not None or recall.state().get("state") != wanted):
+            invalid.append(f"{name} wasn't {wanted} in minute {minute + 1}")
             break
     return rows
 
@@ -169,8 +178,41 @@ def leftovers():
     return [pid for pid, (name, _) in times().items() if kind(name) == "recall"]
 
 
+def layers(when):
+    found = run(str(work / "layers")).stdout.split("\n")
+    top = [line for line in found if line.startswith("layer 2147483630 ")]
+    say(f"LAYERS {when}: 2147483630 {'YES ' + '; '.join(top) if top else 'no'} | others", "; ".join(line for line in found if line and line not in top)[:600])
+
+
+def only_text(number, version, without):
+    before = len(invalid)
+    recall = Recall(version, f"{number}-text", pictures=False)
+    run("/usr/bin/open", str(page))
+    watch(f"settling only text {version}", 2, recall)
+    rows = average(watch(f"only text {version}", 5, recall))
+    layers(f"only text {version}")
+    trouble = invalid[before:]
+    del invalid[before:]
+    say(f"ONLY TEXT turn {number} {version}", "NOT VALID " + "; ".join(trouble) if trouble else "VALID", f"windowserver without {without['windowserver']} only text {rows['windowserver']} replayd {rows['replayd']} recall {rows['recall']} others {rows['others']}")
+    for source in recall.state().get("sources") or []:
+        say("  SOURCE", source[:200])
+    stop(number, recall)
+
+
+def stop(number, recall):
+    say("  QUIT", recall.quit())
+    time.sleep(20)
+    for pid in leftovers():
+        say("  STILL THERE", pid)
+        invalid.append(f"turn {number} left a helper behind")
+        run("/bin/kill", "-KILL", str(pid))
+
+
 def turn(number, version):
+    fine = len(invalid)
     say(f"TURN {number} VERSION {version} BUNDLE {version_of(apps[version])}")
+    without = average(watch(f"turn {number} without Recall", WITHOUT))
+    layers(f"without Recall, turn {number}")
     recall = Recall(version, number)
     state = recall.state()
     say("  STATE", {k: state.get(k) for k in ("version", "state", "message", "accessibilityTrusted", "screenRecording", "microphone")})
@@ -185,6 +227,8 @@ def turn(number, version):
     result = average(rows)
     if not in_front():
         invalid.append(f"turn {number} the page wasn't in front at the end")
+    layers(f"recording {version}")
+    say(f"PICTURES turn {number} {version} a minute", [round(row["pictures"] * 60, 1) for row in rows])
     say(f"RESULT turn {number} {version} minutes {len(rows)} average {json.dumps(result)} middle {json.dumps(middle(rows))} lowest replayd {min(r['replayd'] for r in rows):.1f} highest {max(r['replayd'] for r in rows):.1f} screen rows changed {moved}")
     for source in recall.state().get("sources") or []:
         say("  SOURCE", source[:300])
@@ -192,18 +236,31 @@ def turn(number, version):
         invalid.append(f"turn {number} isn't {version} any more")
     if recall.counts()["received"] <= 0:
         invalid.append(f"turn {number} never got a picture")
+    if screen == "moving" and result["pictures"] < 0.1:
+        invalid.append(f"turn {number} the movement brought only {result['pictures']} pictures a second")
+    if screen == "moving" and result["kept"] < 0.05:
+        say(f"WARNING turn {number} {version} kept only {result['kept']} pictures a second, so reading and saving pictures is hardly tested")
     if len(rows) < CALM // 60:
         invalid.append(f"turn {number} is too short")
     if result["others"] > 60:
         invalid.append(f"turn {number} was disturbed, others {result['others']}")
-    if moved > 0 and screen == "still" or moved < 0:
-        invalid.append(f"turn {number} the screen wasn't still, {moved} rows")
-    say("  QUIT", recall.quit())
-    time.sleep(20)
-    for pid in leftovers():
-        say("  STILL THERE", pid)
-        invalid.append(f"turn {number} left a helper behind")
-        run("/bin/kill", "-KILL", str(pid))
+    if moved > (0 if screen == "still" else 60) or moved < 0:
+        invalid.append(f"turn {number} the screen changed in {moved} rows")
+    good = len(invalid)
+    recall.pause()
+    layers(f"paused {version}")
+    paused = average(watch(f"paused {version}", PAUSED, recall, "paused"))
+    server = [round(phase["windowserver"], 2) for phase in (without, paused, result)]
+    up = [value - server[0] for value in server]
+    answer = "NOT HIGHER WITH RECALL" if max(up) < 2 else "HIGHER WHEN PAUSED TOO" if up[1] >= 2 else "HIGHER ONLY WHILE RECORDING" if up[1] < 1 else "UNCLEAR"
+    marks = ["NOT VALID" if good > fine else "", "PAUSE FAILED" if len(invalid) > good else ""]
+    del invalid[good:]
+    marks += [f"{name} DISTURBED, others {phase['others']:.0f}" for name, phase in (("without", without), ("paused", paused)) if phase["others"] > 60]
+    say(*[mark for mark in marks if mark], f"WINDOWSERVER turn {number} {version} without {server[0]} paused {server[1]} recording {server[2]} -> {answer}")
+    say(f"PAUSED turn {number} {version} {json.dumps(paused)}")
+    stop(number, recall)
+    if number <= 2:
+        only_text(number, version, without)
     return result
 
 
@@ -230,6 +287,7 @@ work.mkdir(parents=True, exist_ok=True)
 (work / "models").mkdir(exist_ok=True)
 say("STILL RUN", "MACOS", run("/usr/bin/sw_vers", "-productVersion").stdout.strip(), "CPUS", os.cpu_count(), "ORDER", order, "SCREEN", screen, "RULE", RULE, "SETTLE", SETTLE, "CALM", CALM)
 subprocess.run(["/usr/bin/xcrun", "swiftc", "-O", "-swift-version", "5", str(here / "hands.swift"), "-o", HANDS], check=True)
+subprocess.run(["/usr/bin/xcrun", "swiftc", "-O", str(here / "layers.swift"), "-o", str(work / "layers")], check=True)
 page = work / "Garden.app"
 (page / "Contents/MacOS").mkdir(parents=True)
 subprocess.run(["/usr/bin/xcrun", "swiftc", "-O", "-swift-version", "5", str(here / "still.swift"), "-o", str(page / "Contents/MacOS/Garden")], check=True)
@@ -239,7 +297,6 @@ apps = {version: fetch(version) for version in sorted(set(order))}
 say(run(HANDS, "access").stdout.strip())
 run("/usr/bin/open", str(page))
 time.sleep(20)
-say("WITHOUT RECALL", middle(watch("without Recall", 3)))
 results = [(version, turn(number, version)) for number, version in enumerate(order, 1)]
 say("STILL END", "NOT VALID " + "; ".join(invalid) if invalid else "VALID")
 judge(results)

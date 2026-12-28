@@ -15,7 +15,9 @@ final class Page: NSView {
         for line in 0..<18 {
             "Line \(line) of a page about gardens, budgets and travel plans.".draw(at: NSPoint(x: 24, y: 30 + line * 24), withAttributes: style)
         }
-        if moves { "\(["|", "/", "-", "+"][step % 4]) working".draw(at: NSPoint(x: 24, y: 6), withAttributes: style) }
+        guard moves else { return }
+        NSColor.black.setFill()
+        NSRect(x: 24 + step % 5 * 110, y: 4, width: 100, height: 22).fill()
     }
 }
 
@@ -34,7 +36,7 @@ final class Shown: NSObject, NSApplicationDelegate {
         RunLoop.main.add(Timer(timeInterval: 0.5, repeats: true) { _ in
             MainActor.assumeIsolated {
                 page.step += 1
-                page.setNeedsDisplay(NSRect(x: 20, y: 0, width: 160, height: 28))
+                page.setNeedsDisplay(NSRect(x: 0, y: 0, width: 620, height: 28))
             }
         }, forMode: .common)
     }

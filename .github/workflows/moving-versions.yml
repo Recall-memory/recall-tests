@@ -1,8 +1,8 @@
-name: Still screen
+name: Something small moving
 
 on:
   push:
-    branches: ['test/still-versions']
+    branches: ['test/moving-versions']
 
 permissions:
   contents: read
@@ -12,11 +12,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  still:
+  moving:
     if: github.repository == 'Recall-memory/recall-tests'
     name: ${{ matrix.mac }}, ${{ matrix.order }}
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 110
+    timeout-minutes: 160
     strategy:
       fail-fast: false
       matrix:
@@ -26,11 +26,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Measure both versions on a still screen
+      - name: Measure both versions with something small moving
+        env:
+          STILL_SETTLE: '360'
+          STILL_CALM: '900'
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/result"
-          RECALL_CLOUD_JOB=1 caffeinate -di /usr/bin/python3 -B Tests/StillRun/still.py "$RUNNER_TEMP/still" '${{ matrix.order }}' still 2>&1 | tee "$RUNNER_TEMP/result/output.txt"
+          RECALL_CLOUD_JOB=1 caffeinate -di /usr/bin/python3 -B Tests/StillRun/still.py "$RUNNER_TEMP/still" '${{ matrix.order }}' moving 2>&1 | tee "$RUNNER_TEMP/result/output.txt"
       - name: Gather the files
         if: always()
         run: |
@@ -38,7 +41,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: still-${{ matrix.mac }}-${{ strategy.job-index }}
+          name: moving-${{ matrix.mac }}-${{ strategy.job-index }}
           path: ${{ runner.temp }}/result
           if-no-files-found: warn
           retention-days: 7
