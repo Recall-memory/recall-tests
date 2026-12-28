@@ -1,0 +1,50 @@
+name: Fresh pictures in the Timeline
+
+on:
+  push:
+    branches: [test/timeline-fresh-pictures]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: timeline-fresh-pictures
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: swift build --build-tests
+      - run: |
+          set -o pipefail
+          mine='bothWaysToATimelineAroundAResultAskForItsPictures|aFreshPageWaitsForItsPictureThoughALaterPageFollows|nothingIsAskedForOrAwaitedWhileRecallDoesNotRecord|aPauseOrADeleteBeforeTheSaveEndsTheAsk|openingThePageAgainOrClosingItEndsTheEarlierAsk'
+          near='requestsMadeWhileASaveRuns|anEarlierTimelinesRequests|aTimelineHiddenBefore|replayRetriesAnInterrupted|selectedTimelineRetries|repeatedRequestsShareOneSave|discardingWhileAnEarlySave|pausingWhileAnEarlySave|goingAwayWhileAnEarlySave|aBlockedWindowIsNeverSavedEarly|framesSavedEarlyAreRemoved'
+          swift test --skip-build --no-parallel --filter "$mine|$near" 2>&1 | tee tests.log
+          for name in ${mine//|/ }; do grep -q "Test $name() passed" tests.log || { echo "MISSING $name"; exit 1; }; done
+
+  app:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: RECALL_SIGN_IDENTITY=- scripts/build-app.sh
+      - run: ditto -ck --keepParent build/Recall.app Recall.zip
+      - name: Fresh pages in the real app
+        timeout-minutes: 45
+        run: bash stranger/first.sh show Recall.zip 1 "$RUNNER_TEMP/walk"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: show-repaired-macos-26
+          path: ${{ runner.temp }}/walk
+          if-no-files-found: warn
+          retention-days: 3
