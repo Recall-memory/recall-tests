@@ -33,4 +33,4 @@ jobs:
           for model in potion bge; do
             grep -q "^PAGEKIND COMPLETE $model" "$RUNNER_TEMP/page-kinds.txt" || { echo "NO RESULT: $model"; exit 1; }
           done
-          grep -E "^PAGEKIND (MODEL|TOTAL|COMPLETE)" "$RUNNER_TEMP/page-kinds.txt"
+          grep -E "^PAGEKIND (MODEL|PIECES|TOTAL|OWNTOTAL|COMPLETE)" "$RUNNER_TEMP/page-kinds.txt"

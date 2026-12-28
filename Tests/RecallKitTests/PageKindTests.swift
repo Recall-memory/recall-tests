@@ -155,15 +155,18 @@ func whereEachKindOfPageRanks(model: EmbeddingModel) async throws {
     var pages: [Kind: [[[Float]]]] = [:]
     for kind in Kind.allCases {
         var vectors: [[[Float]]] = []
+        var inTwo = 0
         for index in topics.indices {
             let chunks = pieces(index, kind, maxCharacters: engine.maxCharacters)
             if index == 0 {
                 print("PAGEKIND TEXT \(tag) \(kind.rawValue)", chunks)
             }
-            #expect(chunks.count == 1)
+            #expect(kind == .long ? (1...2).contains(chunks.count) : chunks.count == 1)
+            if chunks.count == 2 { inTwo += 1 }
             vectors.append(try await engine.embed(chunks, as: .document))
         }
         pages[kind] = vectors
+        print("PAGEKIND PIECES \(tag) \(kind.rawValue) in two pieces \(inTwo) of \(topics.count)")
     }
     let questions = try await engine.embed(topics.map(\.question), as: .query)
     #expect(questions.count == topics.count)
@@ -173,6 +176,8 @@ func whereEachKindOfPageRanks(model: EmbeddingModel) async throws {
 
     var firstFive: [Kind: Int] = [:]
     var firstTwenty: [Kind: Int] = [:]
+    var ownFive: [Kind: Int] = [:]
+    var ownTwenty: [Kind: Int] = [:]
     let long = try #require(pages[.long])
     for index in topics.indices {
         let question = questions[index]
@@ -181,6 +186,7 @@ func whereEachKindOfPageRanks(model: EmbeddingModel) async throws {
         }
         let crowd = topics.indices.filter { $0 != index }.map { best(long[$0]) }
         var row = "PAGEKIND PLACE \(tag) \(index)"
+        var ownRow = "PAGEKIND OWN \(tag) \(index)"
         for kind in Kind.allCases {
             let mine = try #require(pages[kind])
             let own = best(mine[index])
@@ -188,13 +194,26 @@ func whereEachKindOfPageRanks(model: EmbeddingModel) async throws {
             if place <= 5 { firstFive[kind, default: 0] += 1 }
             if place <= 20 { firstTwenty[kind, default: 0] += 1 }
             row += " \(kind.rawValue)=\(place)/\(String(format: "%.3f", own))"
+            let sameKind = topics.indices.filter { $0 != index }.map { best(mine[$0]) }
+            let ownPlace = 1 + sameKind.count { $0 >= own }
+            if ownPlace <= 5 { ownFive[kind, default: 0] += 1 }
+            if ownPlace <= 20 { ownTwenty[kind, default: 0] += 1 }
+            ownRow += " \(kind.rawValue)=\(ownPlace)"
         }
+        print(ownRow)
         print(row, "crowd best", String(format: "%.3f", crowd.max() ?? -1))
     }
     for kind in Kind.allCases {
         print(
             "PAGEKIND TOTAL \(tag) \(kind.rawValue) first five \(firstFive[kind, default: 0])",
             "first twenty \(firstTwenty[kind, default: 0]) of \(topics.count)",
+            "model \(label)"
+        )
+    }
+    for kind in Kind.allCases {
+        print(
+            "PAGEKIND OWNTOTAL \(tag) \(kind.rawValue) first five \(ownFive[kind, default: 0])",
+            "first twenty \(ownTwenty[kind, default: 0]) of \(topics.count)",
             "model \(label)"
         )
     }
