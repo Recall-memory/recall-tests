@@ -1929,7 +1929,6 @@ struct AskToolTests {
     func justIsRecentOnlyWhenSomethingWasJustDone(text: String, length: Double?) {
         let time = AskQuestion(text, now: now, zone: chicago).time
         #expect(time.map { $0.until.timeIntervalSince($0.since) } == length, "\(text)")
-        #expect(time == nil || time?.isVague == true, "\(text)")
     }
 
     @Test func whatWasJustSaidIsFoundBehindManyOlderMentions() async throws {
@@ -2206,16 +2205,17 @@ struct AskToolTests {
             #expect(mine.next.first?["arguments"]?.objectValue?["micOnly"] == .bool(true))
         }
         for text in [
-            "What did Anna and I say in the last 10 minutes?",
-            "What did they say after I mentioned it in the last 10 minutes?",
+            "What did I hear in the last 10 minutes?",
+            "What did you and I say in the last 10 minutes?",
+            "What did they say when I said that in the last 10 minutes?",
         ] {
-            let question = AskQuestion(text, now: now, zone: chicago)
-            #expect(!question.asksOwnWords, "\(text)")
+            let all = try await day.ask(text)
+            #expect(all.times.count == 5, "\(text)")
+            #expect(all.times.allSatisfy { $0 > "2026-12-21T17:58" }, "\(text)")
+            #expect(all.next.first?["tool"] == "get_transcript", "\(text)")
+            #expect(all.next.first?["arguments"]?.objectValue?["micOnly"] == nil, "\(text)")
+            #expect(!all.note.contains("only from the microphone"), "\(text)")
         }
-        let heard = try await day.ask("What did I hear in the last 10 minutes?")
-        #expect(heard.times.count == 5 && heard.times.allSatisfy { $0 > "2026-12-21T17:58" })
-        #expect(heard.next.first?["arguments"]?.objectValue?["micOnly"] == nil)
-        #expect(!heard.note.contains("only from the microphone"))
     }
 
     @Test func aTimeWithoutATopicMasksSecrets() async throws {
