@@ -69,6 +69,24 @@ def state(look, old, new):
     return "no page" if not found else found[0] if len(found) == 1 else "two pages"
 
 
+def windowed(look, old, new):
+    if "error" in look or look.get("cut"):
+        return "failed"
+    if not look.get("document"):
+        return "none"
+    if look["document"] != look.get("document again"):
+        return "moving"
+    where = mark(look["document"])
+    words = set().union(*(numbers(page["words"]) for page in look["pages"] if not page["inside"]))
+    if where not in (old, new):
+        return "no address"
+    if not words:
+        return "no words"
+    if words == {where}:
+        return "fits"
+    return WRONG[0] if where == new and old in words else WRONG[1] if where == old and new in words else WRONG[2]
+
+
 def titles(look, old, new):
     pages = [page for page in look.get("pages", []) if not page["inside"]]
     if len(pages) != 1 or pages[0]["address"] != pages[0]["again"]:
@@ -105,8 +123,12 @@ def judged_moves(moves):
         row["mixed up"] += sum(move["states"].get(name, 0) for name in WRONG[1:])
         row["looks far apart"] += move["gap"] > 350
         row["from memory"] += move["memory"]
+        row["repeated"] += move["again"]
         for name, count in move["states"].items():
             row["looks: " + name] += count
+        for name, count in move["window address"].items():
+            row["window address: " + name] += count
+        row["window address wrong"] += move["window wrong"] is not None
         for name in ("page", "window"):
             row[f"{name} title wrong"] += move["titles"].get(name) is not None
     for key, row in table.items():
@@ -115,8 +137,11 @@ def judged_moves(moves):
         row["longest late ms"] = max((move["late"][1] for move in mine if move["late"]), default=0)
         for name in ("page", "window"):
             row[f"longest {name} title ms"] = max((99_999 if move["titles"][name][1] is None else move["titles"][name][1] for move in mine if move["titles"].get(name)), default=0)
-        apart = row["late"] or row["mixed up"] if key.startswith(("inside", "held")) else row["wrong"]
-        whole = row["complete"] == row["moves"] >= TIMES and not row["looks far apart"] and not any(row["looks: " + name] for name in OPEN)
+        row["longest window address ms"] = max((99_999 if move["window wrong"][1] is None else move["window wrong"][1] for move in mine if move["window wrong"]), default=0)
+        given = any(set(move["window address"]) - {"none", "failed"} for move in mine)
+        row["window address"] = "given" if given else "never given"
+        apart = (row["late"] or row["mixed up"] if key.startswith(("inside", "held")) else row["wrong"]) or row["window address wrong"]
+        whole = row["complete"] == row["moves"] >= TIMES and not row["looks far apart"] and not any(row["looks: " + name] for name in OPEN) and not (given and row["window address: no address"])
         row["result"] = "differs" if apart else "together" if whole else "unclear"
     return {key: dict(row) for key, row in table.items()}
 
@@ -241,6 +266,27 @@ class Helper:
         return self.answer()
 
 
+def trusted(copy, first):
+    if copy["plain"][0] != 0:
+        return False
+    if copy["strict"][0] == 0:
+        return True
+    return first["plain"][0] == 0 and first["strict"][0] not in (0, None) and copy["strict"] == first["strict"]
+
+
+def signed(app, original, team):
+    told = {}
+    for name, one in (("copy", app), ("original", original)):
+        rule = f'-R=anchor apple generic and certificate leaf[subject.OU] = "{team}"'
+        told[name] = {}
+        for kind, how in (("strict", ["--strict"]), ("plain", [rule])):
+            code, words = run("/usr/bin/codesign", "--verify", "--deep", "--verbose=2", *how, one, limit=300)
+            told[name][kind] = [code, sorted(row.replace(str(one), "APP")[:300] for row in words.splitlines())[:12]]
+        if told["copy"]["strict"][0] == 0:
+            break
+    return trusted(told["copy"], told.get("original")), told
+
+
 class Browser:
     def __init__(self, name, work):
         self.name, self.work, self.number, self.port, self.hosts = name, work, 1000, 0, {}
@@ -262,12 +308,12 @@ class Browser:
             found = self.work / "open" / "Brave Browser.app"
         app = apps / found.name
         run("/usr/bin/ditto", found, app, limit=300)
-        code, words = run("/usr/bin/codesign", "--verify", "--deep", "--strict", app, limit=300)
+        good, told = signed(app, found, self.team)
         team = re.search(r"TeamIdentifier=(\S+)", run("/usr/bin/codesign", "-dv", "--verbose=2", app)[1])
         version = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
-        note("BROWSER", browser=self.name, version=version, signed=code, team=team and team[1])
+        note("BROWSER", browser=self.name, version=version, signed=good, team=team and team[1], told=told)
         print(self.name, version, "macOS", run("/usr/bin/sw_vers", "-productVersion")[1], flush=True)
-        if code or not team or team[1] != self.team:
+        if not good or not team or team[1] != self.team:
             raise RuntimeError("the browser isn't signed by its maker")
         return app
 
@@ -326,7 +372,7 @@ class Browser:
 
 
 def one_move(browser, way, wait, pause, old, new, act):
-    rows, kinds, odd, settled, began = [], collections.defaultdict(list), [], None, time.time()
+    rows, whole, kinds, odd, settled, began = [], [], collections.defaultdict(list), [], None, time.time()
     first, before = browser.look("look"), asked_for[new]
     ready = state(first, -1, old) == "new"
     doing = threading.Thread(target=act, args=(first,), daemon=True)
@@ -336,10 +382,11 @@ def one_move(browser, way, wait, pause, old, new, act):
         look = browser.look("look")
         now = state(look, old, new)
         rows.append((look.get("at", at), time.time(), now))
+        whole.append((*rows[-1][:2], windowed(look, old, new)))
         for name, found in titles(look, old, new).items():
             kinds[name].append((look["at"], time.time(), found))
-        if now in WRONG + OPEN and len(odd) < 8:
-            odd.append({"ms": round(1000 * (at - began)), "state": now, "unanswered": look.get("unanswered"), "pages": look.get("pages"), "title": look.get("title")})
+        if (now in WRONG + OPEN or whole[-1][2] in WRONG) and len(odd) < 8:
+            odd.append({"ms": round(1000 * (at - began)), "state": now, "window": [whole[-1][2], look.get("document")], "unanswered": look.get("unanswered"), "pages": look.get("pages"), "title": look.get("title")})
         settled = (settled or at) if now == "new" else None
         if settled and at - settled > 1.2:
             break
@@ -347,10 +394,12 @@ def one_move(browser, way, wait, pause, old, new, act):
     doing.join(5)
     moved, own = events.get(("moved", new)), way in ("inside", "held")
     late = [round(1000 * (row[0] - moved)) for row in rows if moved and row[2] == "new address, old words" and row[0] > moved]
+    judged = [row for row in whole if not own or row[2] in WRONG[1:] or (moved and row[0] > moved)]
     if own:
         kinds = {name: [row for row in found if moved and row[0] > moved] for name, found in kinds.items()}
-    return {"way": way, "wait": wait, "old": old, "new": new, "other": browser.hosts[old] != browser.hosts[new], "complete": bool(ready and settled and (moved or not own)),
-            "states": dict(collections.Counter(row[2] for row in rows)), "wrong": lasted(rows, WRONG), "late": [len(late), late[-1]] if late else None,
+    began_at_all = asked_for[new] > before or bool(moved) or set(collections.Counter(row[2] for row in rows)) - {"old"} != set()
+    return {"began": began_at_all, "way": way, "wait": wait, "old": old, "new": new, "other": browser.hosts[old] != browser.hosts[new], "complete": bool(ready and settled and (moved or not own)),
+            "states": dict(collections.Counter(row[2] for row in rows)), "wrong": lasted(rows, WRONG), "window address": dict(collections.Counter(row[2] for row in whole)), "window wrong": lasted(judged, WRONG), "late": [len(late), late[-1]] if late else None,
             "memory": way == "back" and asked_for[new] == before, "titles": {name: lasted(found, ("new address, old title", "old address, new title")) for name, found in kinds.items()},
             "gap": round(1000 * max([after[0] - one[0] for one, after in zip(rows, rows[1:])] or [9.999])), "odd": odd}
 
@@ -372,6 +421,8 @@ def order(browser, ways):
             browser.hands("key 36")
         return act
 
+    never = {}
+
     def go_to(number, wait=0):
         for _ in range(2):
             typed(browser.url(number, wait))(None)
@@ -381,8 +432,10 @@ def order(browser, ways):
 
     try:
         for way in ways:
-            for turn in range(3 if way == "held" else COUNT):
+            for turn, again in ((turn, again) for turn in range(3 if way == "held" else COUNT) for again in (False, True)):
                 for wait in {"back": (*WAITS, "kept"), "held": (0,)}.get(way, WAITS):
+                    if again and not never[way, wait]:
+                        continue
                     pause, other = 0 if wait == "kept" else wait, bool(turn % 2)
                     if way == "link":
                         new = browser.new(other=other)
@@ -400,7 +453,12 @@ def order(browser, ways):
                         old = browser.new(inside=new, wait=pause, held=1000 if way == "held" else 0)
                         act = lambda look: browser.hands(centre(look))
                     go_to(old)
-                    moves.append(one_move(browser, way, wait, pause, old, new, act))
+                    move = {**one_move(browser, way, wait, pause, old, new, act), "again": again}
+                    never[way, wait] = not again and not move["began"]
+                    if not never[way, wait]:
+                        moves.append(move)
+                    else:
+                        note("NEVER BEGAN", way=way, wait=wait, states=move["states"])
     finally:
         held = [move for move in moves if move["way"] == "held"]
         note("RESULT", part="order", table=judged_moves(moves), held="found" if len(held) == 3 and all(move["late"] and move["late"][1] >= 700 for move in held) else "not used" if not held else "NOT FOUND")
@@ -563,22 +621,31 @@ def check():
                          (seen(new, cut=True), "failed"), ({"error": "no window"}, "failed"), (seen(new, bad), "new address, old words"), (seen(new, old), "two pages"),
                          (seen(), "no page"), (seen(unanswered=2), "unanswered"), (seen(new, unanswered=2), "new"), (seen({**old, "address": None, "again": None}), "no address")):
         same(state(look, 1001, 1002), wanted)
+    there, before = (f"http://localhost:1/p/{n}/00" for n in (1002, 1001))
+    for look, wanted in ((seen(new), "none"), (seen(new, document=there, **{"document again": there}), "fits"), (seen(old, document=there, **{"document again": there}), "new address, old words"),
+                         (seen(new, document=before, **{"document again": before}), "old address, new words"), (seen(old, document=before, **{"document again": there}), "moving"),
+                         (seen(new, document="x", **{"document again": "x"}), "no address"), (seen(document=there, **{"document again": there}), "no words"), ({"error": "no window"}, "failed")):
+        same(windowed(look, 1001, 1002), wanted)
     same(titles(seen(new), 1001, 1002), {"page": "new address, old title", "window": "new address, old title"})
     same(titles(seen(old), 1001, 1002), {"page": "fits", "window": "fits"})
     same(titles({**seen(old), "title again": "x"}, 1001, 1002), {})
     same(lasted([(0, 0.01, "old"), (0.1, 0.11, "x"), (0.2, 0.21, "x"), (0.3, 0.31, "new")], ("x",)), [100, 310])
     same(lasted([(0, 0.01, "old")], ("x",)), None)
 
-    move = {"way": "link", "wait": 0, "other": True, "complete": True, "wrong": None, "late": None, "gap": 120, "memory": False, "states": {"new": 9}, "titles": {}}
+    move = {"way": "link", "wait": 0, "other": True, "complete": True, "wrong": None, "late": None, "gap": 120, "memory": False, "again": False, "states": {"new": 9}, "titles": {}, "window address": {"fits": 9}, "window wrong": None}
 
     def moves(last, count=30, **all_of_them):
         return next(iter(judged_moves([{**move, **all_of_them}] * (count - 1) + [{**move, **all_of_them, **last}]).values()))["result"]
 
-    for last, more, wanted in (({}, {}, "together"), ({}, {"count": 29}, "unclear"), ({"complete": False}, {}, "unclear"), ({"wrong": [0, 200]}, {}, "differs"), ({"gap": 900}, {}, "unclear"),
+    for last, more, wanted in (({}, {}, "together"), ({}, {"count": 29}, "unclear"), ({"complete": False}, {}, "unclear"), ({"wrong": [0, 200]}, {}, "differs"), ({"gap": 900}, {}, "unclear"), ({"window wrong": [0, 90]}, {}, "differs"), ({"window wrong": [0, 90]}, {"way": "inside"}, "differs"), ({"window address": {"no address": 1}}, {}, "unclear"),
                                ({"states": {"two pages": 1}}, {}, "unclear"), ({"states": {"no address": 1}}, {}, "unclear"), ({"states": {"unanswered": 1}}, {}, "unclear"),
                                ({"wrong": [0, 500]}, {"way": "inside"}, "together"), ({"late": [1, 90]}, {"way": "inside"}, "differs"), ({"states": {"old address, new words": 1}}, {"way": "inside"}, "differs")):
         same(moves(last, **more), wanted)
 
+    same(judged_moves([{**move, "window address": {"none": 9}}] * 30)["link 0"]["window address"], "never given")
+    fine, odd, bad = [0, []], [1, ["APP: x"]], [1, ["APP: y"]]
+    for copy, first, wanted in (((fine, fine), None, True), ((odd, fine), (odd, fine), True), ((odd, fine), (fine, fine), False), ((odd, fine), (bad, fine), False), ((odd, bad), (odd, bad), False), ((fine, bad), None, False)):
+        same(trusted(dict(zip(("strict", "plain"), copy)), first and dict(zip(("strict", "plain"), first))), wanted)
     place = {"setup": "frame", "ready": True, "told": None, "missing": 0, "unmarked": 0, "longest": 0, "unanswered": 0}
     for last, count, wanted in (({}, 30, "listed"), ({}, 29, "unclear"), ({"ready": False}, 30, "unclear"), ({"missing": 2, "unmarked": 1}, 30, "not listed"), ({"missing": 2}, 30, "shown as missing")):
         same(judged_places([place] * (count - 1) + [{**place, **last}])["frame"]["result"], wanted)

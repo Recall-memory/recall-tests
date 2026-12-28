@@ -23,8 +23,9 @@ jobs:
 
       - run: |
           for part in order-1 order-2 order-3 places kinds-1; do
-            CLOUD_JOB=1 COUNT=3 LIMIT=390 caffeinate -di ./run.sh "${{ matrix.browser }}" "$part" "$RUNNER_TEMP/result/$part" || true
+            CLOUD_JOB=1 COUNT=3 LIMIT=390 caffeinate -di ./run.sh "${{ matrix.browser }}" "$part" "$RUNNER_TEMP/result/$part" || broken=1
           done
+          exit "${broken:-0}"
 
       - uses: actions/upload-artifact@v7
         if: always()

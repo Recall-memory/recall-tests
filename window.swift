@@ -92,6 +92,7 @@ final class Reader {
         guard let window = front else { return ["error": "no window", "at": began.timeIntervalSince1970] }
         var answer: [String: Any] = ["at": began.timeIntervalSince1970, "place": place(window)]
         answer["title"] = said(window, "AXTitle")
+        answer["document"] = said(window, "AXDocument")
         var (queue, index, pages) = ([window], 0, [[String: Any]]())
         let end = began.addingTimeInterval(1.5)
         while index < queue.count, index < 4000, Date() < end {
@@ -105,6 +106,7 @@ final class Reader {
         }
         answer["pages"] = pages
         answer["title again"] = said(window, "AXTitle")
+        answer["document again"] = said(window, "AXDocument")
         answer["cut"] = index < queue.count
         answer["unanswered"] = unanswered
         answer["ms"] = Int(Date().timeIntervalSince(began) * 1000)
