@@ -1,0 +1,85 @@
+name: Early chat
+
+on:
+  push:
+    branches: [test/early-chat]
+
+permissions:
+  contents: read
+
+jobs:
+  early-chat:
+    if: github.repository == 'Recall-memory/recall-tests'
+    name: ${{ matrix.repair }}
+    runs-on: macos-26
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        repair: [with, without]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Answer as before
+        if: matrix.repair == 'without'
+        run: |
+          python3 - <<'PY'
+          changes = [
+              ("Sources/RecallServer/ServiceSearch.swift", "engine: setup.engine(quietLimit: quietLimit)", "engine: setup.installedEngine(quietLimit: quietLimit)"),
+              ("Sources/RecallServer/MCP/MCPStdio.swift", "            if server.lacksHistory(for: message), let found = reopen() { server = found }\n", ""),
+              ("Sources/RecallServer/MCP/MCPStdio.swift", "        var server = server\n", ""),
+          ]
+          for path, new, old in changes:
+              text = open(path).read()
+              assert text.count(new) == 1, path
+              open(path, "w").write(text.replace(new, old))
+          PY
+          git diff --stat
+
+      - name: Build
+        timeout-minutes: 25
+        run: swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: New tests
+        timeout-minutes: 5
+        run: |
+          swift test --skip-build --filter 'aChatOpenedBeforeTheFolderExistsIsListedAndCloses|aChatThatCannotBeListedReadsNothing|aChatIsListedAgainInAFolderMadeAnew|aRefusedKeyIsAskedForOnlyOnce|aChatOpenedBeforeRecallRecordsReadsTheHistoryOnceItIsThere|onlyAQuestionLooksForTheHistoryAgain|aHistoryInDoubtIsNotRead|aHistoryFileWithoutContentGetsNoKey|aHistoryFromAnOlderRecallIsLeftAsItIs|aSearchModelThatArrivesLaterIsUsed|aSearchModelThatWasRemovedIsNotUsed' 2>&1 | tee "$RUNNER_TEMP/new.txt" || true
+
+      - name: Compare with what is expected
+        env:
+          REPAIR: ${{ matrix.repair }}
+        run: |
+          python3 - "$RUNNER_TEMP/new.txt" <<'PY'
+          import os, re, sys
+          text = open(sys.argv[1]).read()
+          needs = {
+              "aChatOpenedBeforeTheFolderExistsIsListedAndCloses",
+              "aChatOpenedBeforeRecallRecordsReadsTheHistoryOnceItIsThere",
+              "onlyAQuestionLooksForTheHistoryAgain",
+              "aSearchModelThatArrivesLaterIsUsed",
+          }
+          others = {
+              "aChatThatCannotBeListedReadsNothing",
+              "aChatIsListedAgainInAFolderMadeAnew",
+              "aRefusedKeyIsAskedForOnlyOnce",
+              "aHistoryInDoubtIsNotRead",
+              "aHistoryFileWithoutContentGetsNoKey",
+              "aHistoryFromAnOlderRecallIsLeftAsItIs",
+              "aSearchModelThatWasRemovedIsNotUsed",
+          }
+          failed = {n for n in needs | others if re.search(rf"Test {n}\(.*\).* failed after", text)}
+          passed = {n for n in needs | others if re.search(rf"Test {n}\(.*\).* passed after", text)}
+          expected = needs if os.environ["REPAIR"] == "without" else set()
+          print("passed:", *sorted(passed), sep="\n  ")
+          print("failed:", *sorted(failed), sep="\n  ")
+          right = failed == expected and passed == (needs | others) - expected
+          print("EARLY CHAT COMPLETE", os.environ["REPAIR"], "as expected" if right else "NOT AS EXPECTED")
+          sys.exit(0 if right else 1)
+          PY
+
+      - name: Main tests
+        if: always() && matrix.repair == 'with'
+        timeout-minutes: 14
+        run: scripts/ci.sh main
