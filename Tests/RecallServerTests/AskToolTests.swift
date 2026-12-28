@@ -2394,12 +2394,42 @@ struct AskToolTests {
         #expect(far.results.isEmpty)
     }
 
+    @Test func whatISaidIsLookedForInSevenDaysOnly() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        let cut = "Microphone speech was looked for only"
+        try day.speech("2026-12-13T17:00:00Z", "Order the rope.")
+        let mine = try await day.ask("What did I say in the last 240 hours?")
+        #expect(mine.results.isEmpty)
+        #expect(mine.note.contains(cut + " in the last 7 days"))
+        let step = try #require(mine.next.first)
+        #expect(step["arguments"]?.objectValue?["since"] == "2026-12-11T18:00:00Z")
+        let all = try await day.ask("What was said in the last 240 hours?")
+        #expect(all.times == ["2026-12-13T17:00:00Z"] && !all.note.contains(cut))
+        let week = try await day.ask("What did I say last week?")
+        #expect(week.results.isEmpty && !week.note.contains(cut))
+        try day.speech("2026-12-14T08:00:00Z", "Paint the kiosk.")
+        let monday = try await day.ask("What did I say last week?")
+        #expect(monday.times == ["2026-12-14T08:00:00Z"])
+        try day.speech("2026-11-07T18:00:00Z", "Nine days before.")
+        try day.speech("2026-11-11T18:00:00Z", "Five days before.")
+        try day.speech("2026-11-21T18:00:00Z", "Five days after.")
+        try day.speech("2026-11-25T18:00:00Z", "Nine days after.")
+        let around = try await day.ask("What did I say 5 weeks ago?")
+        #expect(Set(around.times) == ["2026-11-11T18:00:00Z", "2026-11-21T18:00:00Z"])
+        #expect(around.note.contains(cut + " up to 7 days before and after"))
+        let one = try await day.ask("What did I say 5 weeks ago?", ["limit": .integer(1)])
+        #expect(one.times.count == 1 && !one.note.contains(cut))
+        let yesterday = try await day.ask("What did I say yesterday?")
+        #expect(yesterday.results.isEmpty && !yesterday.note.contains(cut))
+    }
+
     @Test func speechFromALongTimeIsLookedAtAsAWhole() async throws {
         let day = try AskDay()
         defer { day.remove() }
         try day.speech("2026-11-11T18:00:00Z", "Make the header sticky.")
         try day.screen("2026-11-11T18:01:00Z", "Old drawing.")
-        let said = try await day.ask("What did I say in the last 1000 hours?")
+        let said = try await day.ask("What was said in the last 1000 hours?")
         #expect(said.times == ["2026-11-11T18:00:00Z"] && !said.note.contains(Self.cutNote))
         let both = try await day.ask("What happened in the last 1000 hours?")
         #expect(both.times == ["2026-11-11T18:00:00Z"] && both.note.contains(Self.cutNote))

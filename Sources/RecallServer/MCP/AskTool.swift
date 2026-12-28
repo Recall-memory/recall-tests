@@ -16,6 +16,7 @@ enum AskTool {
     static let checkBudget = 20
     static let context: TimeInterval = 60
     static let lookBack: TimeInterval = 31 * 86_400
+    static let ownLookBack: TimeInterval = 7 * 86_400
 
     enum Evidence: String, CaseIterable {
         case auto, text
@@ -361,6 +362,7 @@ enum AskTool {
         if question.asksOnlyTime, let range = askedSpan(question, in: scope) {
             let source = scope.screen && scope.audio ? question.source : nil
             let pages = pageSpan(question, in: scope)
+            let speech = speechSpan(question, in: scope)
             let named = question.time?.named ?? range.until
             let split = min(max(named, range.since), range.until)
             var closest: [Record] = []
@@ -374,10 +376,10 @@ enum AskTool {
                         limit: per
                     ).map { .screen($0) }
                 }
-                if scope.audio, source != .screen {
+                if let speech, source != .screen {
                     lookups += 1
                     closest += try database.transcripts.latestSegments(
-                        from: range.since,
+                        from: speech.since,
                         to: split,
                         micOnly: question.asksOwnWords,
                         limit: per
@@ -394,11 +396,11 @@ enum AskTool {
                         limit: per
                     ).map { .screen($0) }
                 }
-                if scope.audio, source != .screen {
+                if let speech, source != .screen {
                     lookups += 1
                     closest += try database.transcripts.firstSegments(
                         from: split,
-                        to: range.until,
+                        to: speech.until,
                         micOnly: question.asksOwnWords,
                         limit: per
                     ).map { .audio($0) }
@@ -798,6 +800,19 @@ enum AskTool {
         return (
             max(range.since, earliest), latest, range.since < earliest || latest < range.until
         )
+    }
+
+    static func speechSpan(_ question: AskQuestion, in scope: Scope)
+        -> (since: Date, until: Date, isCut: Bool)?
+    {
+        guard question.asksOnlyTime, scope.audio, let range = askedSpan(question, in: scope)
+        else { return nil }
+        guard question.asksOwnWords else { return (range.since, range.until, false) }
+        let named = question.time?.named ?? range.until
+        let split = min(max(named, range.since), range.until)
+        let since = max(range.since, split.addingTimeInterval(-ownLookBack))
+        let until = min(range.until, split.addingTimeInterval(ownLookBack))
+        return (since, until, range.since < since || until < range.until)
     }
 
     static func distance(from record: Record, to time: Date) -> TimeInterval {
@@ -1211,6 +1226,13 @@ enum AskTool {
                     question.time?.named == nil
                         ? "Screen pages were looked at only for the last 31 days of the asked time. A topic or an earlier until can find older ones."
                         : "Screen pages were looked at only in the part of the asked time closest to the named time, at most 31 days. A topic can find others."
+                )
+            }
+            if answer.short, speechSpan(question, in: scope)?.isCut == true {
+                lines.append(
+                    question.time?.named == nil
+                        ? "Microphone speech was looked for only in the last 7 days of the asked time. next, an earlier until or a topic can find older speech."
+                        : "Microphone speech was looked for only up to 7 days before and after the named time. next or a topic can find more."
                 )
             }
             if question.asksOwnWords, scope.audio {
