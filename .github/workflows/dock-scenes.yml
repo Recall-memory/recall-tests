@@ -98,7 +98,7 @@ jobs:
           path: zip
       - name: Play
         timeout-minutes: 50
-        run: caffeinate -d -i /usr/bin/python3 -B Tests/DockScenes/play.py zip/Recall-test-only.zip
+        run: caffeinate -d -i /usr/bin/python3 -B Tests/DockScenes/play.py record zip/Recall-test-only.zip
       - uses: actions/upload-artifact@v7
         if: always()
         with:

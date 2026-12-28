@@ -221,19 +221,22 @@ func word(_ element: AXUIElement, _ name: String) -> String {
     return value as? String ?? ""
 }
 
-func serve(_ delegate: any NSApplicationDelegate, _ policy: NSApplication.ActivationPolicy) -> Never {
+let watch = MainActor.assumeIsolated { Watch() }
+let clock = MainActor.assumeIsolated { Clock() }
+
+func serve(_ delegate: any NSApplicationDelegate) -> Never {
     let app = NSApplication.shared
     app.delegate = delegate
-    app.setActivationPolicy(policy)
-    withExtendedLifetime(delegate) { app.run() }
+    app.setActivationPolicy(.accessory)
+    app.run()
     exit(0)
 }
 
-if ["test.example.clock", "test.example.other"].contains(bundle) { MainActor.assumeIsolated { serve(Clock(), .accessory) } }
+if ["test.example.clock", "test.example.other"].contains(bundle) { MainActor.assumeIsolated { serve(clock) } }
 
 switch args.count > 1 ? args[1] : "" {
 case "watch":
-    MainActor.assumeIsolated { serve(Watch(), .accessory) }
+    MainActor.assumeIsolated { serve(watch) }
 case "streams" where args.count == 4:
     _ = NSApplication.shared
     Task {

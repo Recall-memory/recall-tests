@@ -1,0 +1,78 @@
+name: Dock counts
+
+on:
+  push:
+    branches: [test/dock-counts]
+
+concurrency:
+  group: dock-counts
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  docks:
+    if: github.repository == 'Recall-memory/recall-tests'
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Play
+        timeout-minutes: 24
+        run: caffeinate -d -i /usr/bin/python3 -B Tests/DockScenes/play.py docks
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: dock-counts-${{ matrix.mac }}-docks
+          path: ${{ runner.temp }}/sealed
+          retention-days: 7
+
+  displays:
+    if: github.repository == 'Recall-memory/recall-tests'
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+        part: [back, extra]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Play the first part
+        timeout-minutes: 14
+        run: caffeinate -d -i /usr/bin/python3 -B Tests/DockScenes/play.py ${{ matrix.part }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: dock-counts-${{ matrix.mac }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/sealed
+          retention-days: 7
+      - name: Play the second part
+        if: always() && matrix.part == 'extra'
+        timeout-minutes: 6
+        run: rm -rf "$RUNNER_TEMP/sealed" && caffeinate -d -i /usr/bin/python3 -B Tests/DockScenes/play.py blink
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.part == 'extra'
+        with:
+          name: dock-counts-${{ matrix.mac }}-blink
+          path: ${{ runner.temp }}/sealed
+          retention-days: 7
+      - name: Play the last part
+        if: always() && matrix.part == 'extra'
+        timeout-minutes: 6
+        run: rm -rf "$RUNNER_TEMP/sealed" && caffeinate -d -i /usr/bin/python3 -B Tests/DockScenes/play.py size
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.part == 'extra'
+        with:
+          name: dock-counts-${{ matrix.mac }}-size
+          path: ${{ runner.temp }}/sealed
+          retention-days: 7

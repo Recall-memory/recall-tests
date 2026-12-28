@@ -17,11 +17,12 @@ HERE = pathlib.Path(__file__).resolve().parent
 WORK = pathlib.Path("/private/tmp/dockscenes")
 OUT = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sealed"
 TOOL, DISPLAY = WORK / "notices", WORK / "display"
-ZIP = pathlib.Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
+PART = sys.argv[1]
+ZIP = pathlib.Path(sys.argv[2]).resolve() if PART == "record" else None
 APP = WORK / "app/Recall.app/Contents/MacOS"
 APPS = {"TextEdit": "com.apple.TextEdit", "Calculator": "com.apple.calculator", "Dictionary": "com.apple.Dictionary", "Chess": "com.apple.Chess"}
 OTHERS = ["Font Book", "Stickies", "Reminders", "Contacts", "Calendar", "Notes", "Maps", "Photos", "Books", "Clock", "Weather", "Freeform", "Preview", "Home", "News", "Stocks"]
-lines = []
+lines, played = [], 0
 
 
 def note(what, **more):
@@ -78,6 +79,7 @@ DOCKS = {
 
 
 def cycles(name, count, rest):
+    print("DOCK", list(DOCKS).index(name) + 1, flush=True)
     note("dock", name=name, items=DOCKS[name]() if DOCKS[name] else None)
     time.sleep(3)
     for number in range(count):
@@ -107,21 +109,45 @@ def with_log(name, *command, wait=True):
     return process
 
 
-def displays():
-    for _ in range(3):
-        note("scene", name="another size")
-        with_log("steps", DISPLAY, "mode")
-    for wait in (0, 20, 100, 300, 1000):
-        for _ in range(4):
-            note("scene", name="comes and goes", wait=wait)
-            with_log("steps", DISPLAY, "blink", wait)
+def scene(name, **more):
+    global played
+    played += 1
+    print("SCENE", played, flush=True)
+    note("scene", name=name, **more)
+
+
+def docks():
+    note("calm begins")
+    time.sleep(60)
+    note("calm ends")
+    for name in DOCKS:
+        cycles(name, 6, 5)
+
+
+def extra():
     for _ in range(2):
-        note("scene", name="second display")
+        scene("second display")
         with_log("steps", DISPLAY, "extra")
+
+
+def blink():
+    for wait in (1000, 300, 100, 20, 0):
+        for _ in range(4):
+            scene("comes and goes", wait=wait)
+            with_log("steps", DISPLAY, "blink", wait)
+
+
+def other_size():
+    for _ in range(3):
+        scene("another size")
+        with_log("steps", DISPLAY, "mode")
+
+
+def back():
     quietly("/usr/bin/open", "-g", WORK / "Other.app")
-    for wait in (0, 50, 200, 1000):
+    for wait in (1000, 200, 50, 0):
         for _ in range(3):
-            note("scene", name="goes and comes back", wait=wait)
+            scene("goes and comes back", wait=wait)
             steps = with_log("steps", DISPLAY, "back", wait, wait=False)
             time.sleep(5)
             with_log("streams", TOOL, "streams", 22, 16)
@@ -253,15 +279,7 @@ watch = with_log("watch", TOOL, "watch", wait=False)
 done = False
 try:
     time.sleep(5)
-    if ZIP:
-        record()
-    else:
-        note("calm begins")
-        time.sleep(60)
-        note("calm ends")
-        for name in DOCKS:
-            cycles(name, 6, 5)
-        displays()
+    {"record": record, "docks": docks, "extra": extra, "blink": blink, "back": back, "size": other_size}[PART]()
     done = True
 except Exception as error:
     note("failed", kind=type(error).__name__, line=error.__traceback__.tb_lineno)
