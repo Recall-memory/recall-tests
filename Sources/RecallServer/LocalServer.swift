@@ -43,7 +43,8 @@ public actor LocalServer: CaptureSource {
             searcher: searcher ?? ServiceSearch(database: context.database, engine: nil),
             control: control,
             dataDirectory: context.dataDirectory,
-            mediaFiles: context.mediaFiles
+            mediaFiles: context.mediaFiles,
+            exclusions: context.exclusions
         )
         server = HTTPServer(
             queries: queries,

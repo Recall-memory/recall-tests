@@ -59,19 +59,29 @@ public struct FrameReader: Sendable {
         return image
     }
 
-    public static func writePNG(_ image: CGImage, to url: URL) throws {
+    package static func png(_ image: CGImage) throws -> Data {
+        let data = NSMutableData()
         guard
-            let destination = CGImageDestinationCreateWithURL(
-                url as CFURL,
+            let destination = CGImageDestinationCreateWithData(
+                data as CFMutableData,
                 UTType.png.identifier as CFString,
                 1,
                 nil
             )
         else {
-            throw FrameReaderError.couldNotWrite(url.path)
+            throw FrameReaderError.couldNotEncode
         }
         CGImageDestinationAddImage(destination, image, nil)
         guard CGImageDestinationFinalize(destination) else {
+            throw FrameReaderError.couldNotEncode
+        }
+        return data as Data
+    }
+
+    package static func write(_ png: Data, to url: URL) throws {
+        do {
+            try png.write(to: url, options: .atomic)
+        } catch {
             throw FrameReaderError.couldNotWrite(url.path)
         }
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
@@ -82,6 +92,7 @@ public enum FrameReaderError: Error, Equatable, CustomStringConvertible {
     case segmentMissing(Int64)
     case displayMismatch
     case unverifiedFrame
+    case couldNotEncode
     case couldNotWrite(String)
 
     public var description: String {
@@ -89,6 +100,7 @@ public enum FrameReaderError: Error, Equatable, CustomStringConvertible {
         case .segmentMissing(let id): "video segment \(id) is missing"
         case .displayMismatch: "frame and video segment belong to different displays"
         case .unverifiedFrame: "could not verify the exact video frame"
+        case .couldNotEncode: "could not make the PNG"
         case .couldNotWrite(let path): "could not write \(path)"
         }
     }

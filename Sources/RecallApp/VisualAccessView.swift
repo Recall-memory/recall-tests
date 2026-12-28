@@ -10,9 +10,6 @@ struct VisualAccessSection: View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Screen images").font(.headline)
-                Text(ScreenImagesNotice.person)
-                    .font(.callout.bold())
-                    .fixedSize(horizontal: false, vertical: true)
                 Text("Each app is separate. Text access, set above, doesn’t change here.")
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
@@ -152,6 +149,8 @@ private struct VisualClientRow: View {
                             "Allow full image access for \(kind.displayName) started by \(sole.label)"
                         )
                 }
+            case .range:
+                EmptyView()
             case .automatic:
                 Button("Ask Before Sharing") { model.stopFullAccess(kind) }
                     .accessibilityLabel("Ask before sharing images with \(kind.displayName)")

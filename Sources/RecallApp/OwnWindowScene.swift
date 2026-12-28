@@ -202,7 +202,13 @@ final class OwnWindowScene {
                 "\(FrontApp.name(of: $0.bundleID)): \($0.expiryLabel)"
             }
         }
-        return view(windowID: windowID, title: "Settings: \(section.rawValue)", lines: lines)
+        var view = view(
+            windowID: windowID,
+            title: "Settings: \(section.rawValue)",
+            lines: lines
+        )
+        view.needsMore = !records(section, more: false)
+        return view
     }
 
     private static func view(of timeline: TimelineSession, windowID: UInt32) -> OwnWindowView? {
@@ -307,7 +313,7 @@ extension OwnWindowRecording {
     static let settingsNote =
         "Saves Quick Search, opened memories, the Timeline and most Settings pages as pictures and text while one is in front. Deleting anything also deletes every recording of a Recall window made since then."
     static let settingsDetails =
-        "Recall leaves a window out when it shows text or an app you excluded or hid from AI apps, or a picture with no saved list of its apps. Search results, opened memories and timelines with pictures need Steady Video Sampling to have been on when they were recorded. Menus, dialogs, approvals, Never Recorded, Cloud AI Apps, Remote MCP and Replay are never recorded. Record More of Recall’s Windows adds some of what is left out."
+        "Recall leaves a window out when it shows text or an app you excluded or hid from AI apps, an older picture that may show a private window or a site you excluded since, or a picture with no saved list of its apps. Search results, opened memories and timelines with pictures need Steady Video Sampling to have been on when they were recorded. Menus, dialogs, approvals, Never Recorded, Cloud AI Apps, Remote MCP and Replay are never recorded. Record More of Recall’s Windows adds some of what is left out."
 
     var title: String {
         switch self {

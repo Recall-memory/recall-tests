@@ -116,12 +116,13 @@ private final class Desk: @unchecked Sendable {
     }
 }
 
-private func makeFlow(_ desk: Desk) -> FrameFlow {
+private func makeFlow(_ desk: Desk, presence: AppPresence? = nil) -> FrameFlow {
     FrameFlow(
         maxFramesPerSecond: 1,
         displays: 1,
         exclusions: exclusions(),
         ledger: FrameLedger(now: { desk.now }, write: { _ in }),
+        presence: presence,
         listWindows: { desk.windows },
         now: { desk.now }
     )
@@ -201,13 +202,21 @@ private func picture(at seconds: Double) -> ScreenFrame {
     #expect(empty.visibility.isLocalOnly)
 }
 
-private func lossesWhileBrowsersComeAndGo(policy: UnreadAddressPolicy) async -> (
-    released: Int, received: Int, unmarked: Int
-) {
+private func lossesWhileBrowsersComeAndGo(
+    policy: UnreadAddressPolicy,
+    checksApps: Bool = false
+) async -> (released: Int, received: Int, unmarked: Int, frames: [ScreenFrame]) {
     let desk = Desk()
+    let presence = AppPresence(
+        exclusions: exclusions(),
+        ownProcessID: 1,
+        ownBundleID: "com.example.Recall",
+        read: { $0(AppPresence.Reading(apps: [])) },
+        now: { desk.now }
+    )
     let base = [window(1, "List", of: notes)]
     desk.windows = base.map(listed)
-    let flow = makeFlow(desk)
+    let flow = makeFlow(desk, presence: checksApps ? presence : nil)
     await flow.started(plan: planned([notes], base, policy: policy), displays: [1])
     var released: [ScreenFrame] = []
     var received = 0
@@ -241,7 +250,18 @@ private func lossesWhileBrowsersComeAndGo(policy: UnreadAddressPolicy) async -> 
     let last = planned([notes], base, policy: policy)
     released += await flow.surveyed(startedAt: at(61), plan: last, displays: [1]) { _ in true }
         .released
-    return (released.count, received, released.filter { !$0.visibility.isLocalOnly }.count)
+    let unmarked = released.filter { !$0.visibility.isLocalOnly }.count
+    return (released.count, received, unmarked, released)
+}
+
+@Test func theCheckForAIAppsCostsNoPictureWhenEveryWindowIsSaved() async {
+    let without = await lossesWhileBrowsersComeAndGo(policy: .saveEveryWindow)
+    let with = await lossesWhileBrowsersComeAndGo(policy: .saveEveryWindow, checksApps: true)
+    #expect(with.released == with.received && with.unmarked == 0)
+    #expect(with.frames.map(\.heldAt) == without.frames.map(\.heldAt))
+    #expect(with.frames.map(\.visibility) == without.frames.map(\.visibility))
+    #expect(with.frames.map(\.apps) == without.frames.map(\.apps))
+    #expect(with.frames.allSatisfy { $0.shareApps == nil })
 }
 
 @Test func hiddenBrowsersCostNoPictureWhenEveryWindowIsSaved() async {

@@ -69,7 +69,8 @@ package struct CoverageWriter: Sendable {
                 sha256: CoverageStore.hex(sealed.sha256)
             ),
             slots: evidence.slots,
-            attribution: evidence.attribution
+            attribution: evidence.attribution,
+            rules: evidence.rules
         )
         guard !page.isLocalOnly else { throw CoverageProblem.evidenceMismatch }
         try store.write(page)

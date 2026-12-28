@@ -2,8 +2,49 @@ import CoreGraphics
 import Foundation
 import RecallCore
 import RecallStorage
+import os
 
 @testable import RecallScreen
+
+final class VideoTurns: Sendable {
+    static let shared = VideoTurns(limit: 4)
+
+    private struct State {
+        var free: Int
+        var waiting: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
+
+    init(limit: Int) {
+        state = OSAllocatedUnfairLock(initialState: State(free: limit))
+    }
+
+    func begin() async {
+        await withCheckedContinuation { turn in
+            let isFree = state.withLock { state in
+                guard state.free > 0 else {
+                    state.waiting.append(turn)
+                    return false
+                }
+                state.free -= 1
+                return true
+            }
+            if isFree { turn.resume() }
+        }
+    }
+
+    func end() {
+        let next = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            guard !state.waiting.isEmpty else {
+                state.free += 1
+                return nil
+            }
+            return state.waiting.removeFirst()
+        }
+        next?.resume()
+    }
+}
 
 enum SyntheticVideo {
     @discardableResult
@@ -18,6 +59,8 @@ enum SyntheticVideo {
         width: Int = 320,
         height: Int = 192
     ) async -> [Date] {
+        await VideoTurns.shared.begin()
+        defer { VideoTurns.shared.end() }
         let context = CaptureContext(
             config: RecallConfig(dataDirectory: dataDirectory),
             hardware: .heavy,

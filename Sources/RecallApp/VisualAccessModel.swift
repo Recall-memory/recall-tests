@@ -23,7 +23,7 @@ struct VisualSession: Equatable, Identifiable {
 }
 
 enum VisualSessionState: Equatable {
-    case incompatible, unchecked, unproven, review, ready, denied
+    case incompatible, unchecked, unproven, review, ready, denied, range
 }
 
 enum VisualSaved: Equatable {
@@ -37,7 +37,7 @@ struct VisualStatus: Equatable {
 }
 
 enum VisualChoice: Equatable {
-    case off, unknown, ask, automatic
+    case off, unknown, ask, automatic, range
 
     var label: String {
         switch self {
@@ -45,6 +45,7 @@ enum VisualChoice: Equatable {
         case .unknown: "Can’t check"
         case .ask: "Ask before sharing images"
         case .automatic: "Share images automatically"
+        case .range: "Only what you share"
         }
     }
 }
@@ -76,6 +77,8 @@ final class VisualAccessModel {
     private let registrations: VisualRegistrations
     private let recall: URL
     private let endSession: (UUID) -> Void
+    let sharesOpenRange: Bool
+    private let closeRange: (VisualClientKind) -> Void
     private(set) var sessions: [VisualSession] = []
     private(set) var outdated: [VisualSession] = []
     private(set) var imageHints: [UUID: String] = [:]
@@ -99,8 +102,12 @@ final class VisualAccessModel {
         lookupIssues: @escaping () -> [UUID: VisualLookupIssue] = { [:] },
         outcomes: @escaping () -> [UUID: VisualOutcome] = { [:] },
         checks: @escaping () -> [UUID: VisualCheckResult] = { [:] },
-        pending: @escaping () -> Set<UUID> = { [] }
+        pending: @escaping () -> Set<UUID> = { [] },
+        sharesOpenRange: Bool = false,
+        closeRange: @escaping (VisualClientKind) -> Void = { _ in }
     ) {
+        self.sharesOpenRange = sharesOpenRange
+        self.closeRange = closeRange
         self.connections = connections
         self.lookupIssues = lookupIssues
         self.outcomeSource = outcomes
@@ -151,7 +158,9 @@ final class VisualAccessModel {
         let active = Set(sessions.map(\.id))
         imageHints = lookupIssues().filter { active.contains($0.key) }.mapValues(Self.hint)
         outcomes = outcomeSource().filter { active.contains($0.key) }
-        let ready = Set(sessions.filter { state(of: $0) == .ready }.map(\.id))
+        let ready = Set(
+            sessions.filter { [.ready, .range].contains(state(of: $0)) }.map(\.id)
+        )
         checks = checkSource().filter { ready.contains($0.key) }
         pending = pendingSource().intersection(active)
         if let notice, noticeBasis != basis(notice.kind) {
@@ -176,6 +185,7 @@ final class VisualAccessModel {
         guard !unreadable.contains(session.kind) else { return .unchecked }
         guard sessions.contains(session) else { return .incompatible }
         guard session.hostLabel != nil else { return .unproven }
+        guard !sharesOpenRange else { return .range }
         guard let grant = registered[session.kind]?.fullAccess else { return .review }
         return Self.matches(grant, session.launcher) ? .ready : .denied
     }
@@ -183,6 +193,7 @@ final class VisualAccessModel {
     func choice(_ kind: VisualClientKind) -> VisualChoice {
         guard !unreadable.contains(kind) else { return .unknown }
         guard let entry = registered[kind] else { return .off }
+        guard !sharesOpenRange else { return .range }
         return entry.fullAccess == nil ? .ask : .automatic
     }
 
@@ -240,7 +251,7 @@ final class VisualAccessModel {
                 next: "To share screen images, choose Set Up."
             )
         }
-        let owner = entry.fullAccess.flatMap(Self.label)
+        let owner = sharesOpenRange ? nil : entry.fullAccess.flatMap(Self.label)
         let all = groups(for: kind)
         let start =
             kind == .t3
@@ -268,6 +279,13 @@ final class VisualAccessModel {
                 }
                     ?? "No \(name) session is connected.",
                 next: start
+            )
+        }
+        if sharesOpenRange {
+            return VisualStatus(
+                title:
+                    "Connected. It gets pictures only after you share the last 10 minutes with it in Recall’s menu.",
+                next: nil
             )
         }
         if all.contains(where: { $0.state == .ready }) {
@@ -352,6 +370,8 @@ final class VisualAccessModel {
             "Asks before sharing images."
         case .ready:
             "Full access. Images are sent without asking."
+        case .range:
+            "Gets pictures only from a range you share."
         case .denied:
             "Access denied. This launcher doesn’t have full access."
         }
@@ -383,8 +403,7 @@ final class VisualAccessModel {
         case .issued:
             "Test card sent when the app asked. It contains no recording. Not confirmed yet."
         case .confirmed:
-            "Test card confirmed. The app read a generated card. Whether it gets a real image still depends on what was recorded. "
-                + ScreenImagesNotice.brief
+            "Test card confirmed. The app read a generated card. Whether it gets a real image still depends on what was recorded."
         case .mismatched:
             "Test card not confirmed. The app’s answer didn’t match. It can ask for a new card."
         case .expired:
@@ -404,7 +423,7 @@ final class VisualAccessModel {
         switch choice {
         case .automatic:
             "Ask Before Sharing keeps this setup. Turn Off Images removes it, so using images again needs a new setup."
-        case .ask, .unknown:
+        case .ask, .unknown, .range:
             "Turn Off Images removes this setup, so using images again needs a new setup."
         case .off:
             nil
@@ -419,12 +438,16 @@ final class VisualAccessModel {
 
     nonisolated private static func hint(_ issue: VisualLookupIssue) -> String {
         switch issue {
-        case .noMatch, .unverified, .withheld:
-            ScreenImagesNotice.brief
+        case .noMatch:
+            "No picture then. The range you shared has none near that time."
+        case .unverified:
+            "Unverified recording. Recall couldn’t verify these saved frames for sharing. Check Hidden from AI. For new recordings, turn on Save Screen Video and Steady Video Sampling."
         case .foreground:
             "Unverified recording. Recall couldn’t confirm which app was in front. Try an interval when you stayed in one app."
-        case .otherDisplay:
-            "Multiple displays. Another display was recorded within an hour of this time, so Recall can’t verify the active display."
+        case .severalDisplays:
+            "Several displays. The app didn’t say which display it wanted, so Recall listed them and shared nothing. It can ask again for one display."
+        case .withheld:
+            "No eligible image. No image passed all the recording and privacy checks. Try a different time."
         }
     }
 
@@ -592,6 +615,7 @@ final class VisualAccessModel {
         } catch {
             changed = false
         }
+        closeRange(kind)
         let ending = connections().filter { $0.client.kind == kind.rawValue }.map(\.session)
         ending.forEach(endSession)
         refresh()
@@ -635,7 +659,7 @@ final class VisualAccessModel {
         grant.team == launcher.team && grant.identifier == launcher.identifier
     }
 
-    static func label(_ grant: VisualImageGrant) -> String? {
+    nonisolated static func label(_ grant: VisualImageGrant) -> String? {
         ShareRecipient.signed("\(grant.identifier) (\(grant.team))")
     }
 
@@ -655,7 +679,7 @@ final class VisualAccessModel {
             "Codex setup. Run this once in Terminal. It checks Codex’s MCP settings, then adds "
                 + "\(VisualLaunch.serverName) for your Codex user across projects. "
                 + VisualLaunch.codexTextAccess
-                + " You can allow full image access when the first session connects."
+                + " It gets pictures only after you share the last 10 minutes with it in Recall’s menu."
         }
     }
 

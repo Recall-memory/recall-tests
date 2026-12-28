@@ -9,12 +9,16 @@ extension VideoStore {
             hidden: hidden,
             coverage: coverage,
             provesApp: true,
-            leavesOutEmptied: leavesOutEmptied
+            leavesOutEmptied: leavesOutEmptied,
+            exclusions: exclusions,
+            needsPage: needsPage,
+            shownCopies: shownCopies
         )
     }
 
     func shownSQL() throws -> String {
-        let shown = try allowedSQL()
+        var shown = try allowedSQL()
+        if let exclusions { shown = try "(\(shown)) AND \(excludedSQL(exclusions))" }
         return leavesOutEmptied ? "(\(shown)) AND \(EmptiedPage.pictureIsClearSQL())" : shown
     }
 
@@ -152,8 +156,12 @@ enum HiddenFunction {
     }
 
     private static func copiesSQL(_ filter: ShareFilter, table: String) -> String {
-        guard let copies = filter.windowCopies, !filter.hidesRecallItself else { return "" }
-        return " OR (\(table)bundle_id = '\(OwnApp.bundleID)'"
+        copyIsShownSQL(filter, table: table).map { " OR \($0)" } ?? ""
+    }
+
+    static func copyIsShownSQL(_ filter: ShareFilter, table: String) -> String? {
+        guard let copies = filter.windowCopies, !filter.hidesRecallItself else { return nil }
+        return "(\(table)bundle_id = '\(OwnApp.bundleID)'"
             + " AND \(table)rowid > \(copies.after) AND \(table)rowid <= \(copies.through)"
             + " AND EXISTS (SELECT 1 FROM moments AS newest_copy"
             + " WHERE newest_copy.rowid = \(copies.through)"

@@ -10,12 +10,15 @@ private func steadyRecorder(
     source: FakeFrameSource,
     frontWindow: FakeFrontWindow = FakeFrontWindow()
 ) -> FrameRecorder {
-    FrameRecorder(
+    let started = ContinuousClock.now
+    return FrameRecorder(
         context: test.context,
         source: source,
         frontWindow: frontWindow,
         segmentDuration: 300,
-        now: { moment(100) }
+        now: { moment(100) },
+        makeEncoder: nil,
+        ledger: FrameLedger(now: { started }, write: { _ in })
     )
 }
 

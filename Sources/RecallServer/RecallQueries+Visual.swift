@@ -17,7 +17,6 @@ package enum VisualWithheld: Error, Equatable, Sendable {
     case protected
     case hidden
     case away
-    case otherDisplay
     case stale
     case future
     case visualRecordOff
@@ -27,16 +26,19 @@ package enum VisualWithheld: Error, Equatable, Sendable {
 }
 
 package enum VisualLookupIssue: Equatable, Sendable {
-    case noMatch, unverified, foreground, otherDisplay, withheld
+    case noMatch, unverified, foreground, severalDisplays, withheld
 
     init(_ error: Error) {
         switch error as? VisualWithheld {
         case .unprovenOrigin: self = .unverified
         case .sourceMissing, .unprovenApp: self = .foreground
-        case .otherDisplay: self = .otherDisplay
         default: self = .withheld
         }
     }
+}
+
+struct VisualSeveralDisplays: Error, Equatable {
+    let displays: [UInt32]
 }
 
 package struct VisualStill: Equatable, Sendable {
@@ -73,13 +75,15 @@ struct VisualPolicy: Sendable {
     let exclusions: ExclusionList
     let hidden: ShareFilter
     let visualRecordOff: Bool
+    let pictures: PictureRules
 
-    init(config: RecallConfig) {
-        var protected = config.exclusions
+    init(config: RecallConfig, exclusions known: ExclusionList) {
+        var protected = known
         protected.recordsPrivateWindows = false
         exclusions = protected
         hidden = config.claudeHidden
         visualRecordOff = config.visualRecord.enabled == false
+        pictures = PictureRules(protected, config: config)
     }
 }
 
@@ -95,6 +99,7 @@ struct VisualEvidence: Sendable {
     let raw: RecallDatabase
     let shared: RecallDatabase
     let policy: VisualPolicy
+    let pictures: PictureSharing
     let origin: any VisualOrigin
     let files: LazyMediaFiles?
 
@@ -111,12 +116,12 @@ struct VisualEvidence: Sendable {
         let through = asked ?? captured
         guard through <= now else { throw VisualWithheld.future }
         let surface = try origin.surface(of: frame, database: shared, files: files)
-        guard case .witnessed(let apps, let browserWindows) = surface, !apps.isEmpty,
+        guard case .witnessed(let apps, let browserWindows, let rules) = surface, !apps.isEmpty,
             browserWindows >= 0
         else { throw VisualWithheld.unprovenOrigin }
         for app in apps {
             guard !app.isEmpty else { throw VisualWithheld.unprovenOrigin }
-            if policy.exclusions.exclusionReason(bundleID: app, windowTitle: "", url: nil) != nil {
+            if policy.exclusions.leavesOutOfVideo(bundleID: app) {
                 throw VisualWithheld.protected
             }
             if OwnApp.isRecall(app) {
@@ -132,6 +137,13 @@ struct VisualEvidence: Sendable {
         let browsing =
             browserWindows > 0 || apps.contains { BrowserURLReader.isBrowser(bundleID: $0) }
         if browsing, !policy.hidden.hosts.isEmpty { throw VisualWithheld.hidden }
+        guard
+            policy.pictures.leftOutEverything(
+                beside: apps,
+                browserWindows: browserWindows,
+                by: rules
+            )
+        else { throw VisualWithheld.protected }
         guard let segment = try raw.video.segment(id: frame.videoSegmentID) else {
             throw VisualWithheld.deleted
         }
@@ -146,16 +158,9 @@ struct VisualEvidence: Sendable {
         guard segment.bytes > 0, segment.bytes <= RecallQueries.visualSegmentByteLimit else {
             throw VisualWithheld.tooLarge
         }
-        let quiet = RecallQueries.visualOtherDisplayQuiet
-        let recorded = try raw.video.segments(from: captured - quiet, to: through + quiet)
-        guard recorded.allSatisfy({ $0.displayID == frame.displayID }) else {
-            throw VisualWithheld.otherDisplay
-        }
         let allowance = PendingMediaRows.momentLinkAllowance
         let frames = try raw.video.frames(from: captured - allowance, to: through + allowance)
-        guard frames.allSatisfy({ $0.displayID == frame.displayID }) else {
-            throw VisualWithheld.otherDisplay
-        }
+            .filter { $0.displayID == frame.displayID }
         guard frames.filter({ $0.capturedAt == captured }).count == 1 else {
             throw VisualWithheld.sourceAmbiguous
         }
@@ -218,6 +223,7 @@ struct VisualEvidence: Sendable {
             window.contains(where: { $0.timestamp <= captured }),
             window.contains(where: { seenUntil($0) >= captured })
         else { throw VisualWithheld.unprovenApp }
+        guard try pictures.mayLeave(frame) else { throw VisualWithheld.protected }
         return VisualSource(
             frame: frame,
             segment: segment,
@@ -231,7 +237,6 @@ struct VisualEvidence: Sendable {
 extension RecallQueries {
     static let visualStaleLimit: TimeInterval = 5
     static let visualTimeGrain: TimeInterval = 0.001
-    static let visualOtherDisplayQuiet: TimeInterval = 3_600
     static let visualSegmentByteLimit = 268_435_456
     static let visualStillLimit = 3
     static let visualLongestInterval: TimeInterval = 60
@@ -243,7 +248,8 @@ extension RecallQueries {
             return VisualEvidence(
                 raw: database.hiding(ShareFilter()),
                 shared: current.database,
-                policy: VisualPolicy(config: config),
+                policy: VisualPolicy(config: config, exclusions: try current.currentExclusions()),
+                pictures: try current.pictureSharing(forImageTool: true),
                 origin: origin,
                 files: mediaFiles
             )
@@ -330,30 +336,56 @@ extension RecallQueries {
                 from: at - Self.visualStaleLimit,
                 to: at + Self.visualTimeGrain
             )
-            guard
-                let newest = recent.last(where: {
-                    $0.capturedAt <= at && (display == nil || $0.displayID == display)
-                }),
-                let id = newest.id, eligible(newest, through: at)
-            else { return [] }
-            return [id]
+            var newest: [UInt32: FrameRecord] = [:]
+            for frame in recent
+            where frame.capturedAt <= at && (display == nil || frame.displayID == display) {
+                newest[frame.displayID] = frame
+            }
+            let shown = newest.values.filter { eligible($0, through: at) }
+            try Self.requireOneDisplay(shown)
+            return shown.compactMap(\.id)
         case .interval(let since, let until):
             let frames = try evidence.shared.video.frames(from: since, to: until).filter {
                 (display == nil || $0.displayID == display) && eligible($0, through: nil)
             }
-            guard let first = frames.first else { return [] }
-            let shown = frames.filter { $0.displayID == first.displayID }
-            guard shown.count > Self.visualStillLimit, let last = shown.last else {
-                return shown.compactMap(\.id)
-            }
+            try Self.requireOneDisplay(frames)
+            guard frames.count > Self.visualStillLimit, let first = frames.first,
+                let last = frames.last
+            else { return frames.compactMap(\.id) }
             func longestGap(_ frame: FrameRecord) -> TimeInterval {
                 max(
                     frame.capturedAt.timeIntervalSince(first.capturedAt),
                     last.capturedAt.timeIntervalSince(frame.capturedAt)
                 )
             }
-            let middle = shown.dropFirst().dropLast().min { longestGap($0) < longestGap($1) }
+            let middle = frames.dropFirst().dropLast().min { longestGap($0) < longestGap($1) }
             return [first.id, middle?.id, last.id].compactMap { $0 }
+        }
+    }
+
+    private static func requireOneDisplay(_ frames: [FrameRecord]) throws {
+        let displays = Set(frames.map(\.displayID))
+        guard displays.count <= 1 else {
+            throw VisualSeveralDisplays(displays: displays.sorted())
+        }
+    }
+
+    package func visualPicturesPass(
+        _ stills: [VisualApprovedStill],
+        origin: any VisualOrigin
+    ) -> Bool {
+        guard let evidence = try? visualEvidence(origin: origin) else { return false }
+        return stills.allSatisfy { still in
+            guard
+                let source = try? evidence.source(
+                    frameID: still.frameID,
+                    through: nil,
+                    now: Date()
+                )
+            else { return false }
+            return source.frame.displayID == still.displayID
+                && abs(source.frame.capturedAt.timeIntervalSince(still.capturedAt))
+                    < Self.visualTimeGrain
         }
     }
 

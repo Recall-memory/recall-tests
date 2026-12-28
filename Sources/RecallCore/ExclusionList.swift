@@ -62,6 +62,11 @@ public struct ExclusionList: Equatable, Codable, Sendable {
         return nil
     }
 
+    package var hasOwnEntries: Bool {
+        let builtIn = Self.defaults
+        return !bundleIDs.isSubset(of: builtIn.bundleIDs) || !Set(hosts).isSubset(of: builtIn.hosts)
+    }
+
     static let systemPasswordPrompts: Set<String> = ["com.apple.SecurityAgent"]
 
     public var effectiveBundleIDs: Set<String> {
@@ -86,6 +91,14 @@ public struct ExclusionList: Equatable, Codable, Sendable {
     private static let builtInBundleIDs = Set(
         defaultBundleIDs.union(systemPasswordPrompts).map { $0.lowercased() }
     )
+
+    package func leavesOutOfVideo(bundleID: String) -> Bool {
+        let wanted = bundleID.lowercased()
+        return effectiveBundleIDs.contains {
+            let excluded = $0.lowercased()
+            return wanted == excluded || wanted.hasPrefix(excluded + ".")
+        }
+    }
 
     public func isPrivateWindow(title: String) -> Bool {
         guard !recordsPrivateWindows else { return false }

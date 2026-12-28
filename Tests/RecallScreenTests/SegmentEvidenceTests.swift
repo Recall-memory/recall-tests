@@ -126,6 +126,29 @@ private struct EvidenceRig {
         #expect(MediaLossLog(dataDirectory: rig.folder).entries().isEmpty)
     }
 
+    @Test func onlyTheModeForEveryWindowCountsAsIt() throws {
+        for (windows, isFound) in [([UInt32(0)], true), ([0, 5], true), ([5], false), ([], false)] {
+            let rig = try EvidenceRig()
+            var evidence = rig.evidence(.localOnly(.addressUnknown))
+            for index in evidence.slots.indices
+            where evidence.slots[index].restriction.isLocalOnly {
+                evidence.slots[index].affectedWindows = windows
+            }
+            _ = try rig.saver.save(rig.segment, evidence: evidence)
+            func found(_ from: Double, _ to: Double) throws -> Bool {
+                try rig.reader.savedEveryWindow(
+                    from: rig.start.addingTimeInterval(from),
+                    to: rig.start.addingTimeInterval(to)
+                )
+            }
+            #expect(try found(0, 60) == isFound)
+            #expect(try found(12, 60) == isFound)
+            #expect(try !found(0, 5))
+            #expect(try !found(301, 400))
+            #expect(try !found(60, 0))
+        }
+    }
+
     @Test func evidenceThatDisagreesWithTheKeptFramesSavesNothing() throws {
         let rig = try EvidenceRig()
         var evidence = rig.evidence(.localOnly(.addressUnknown))

@@ -5,6 +5,7 @@ import RecallServer
 struct VisualRegisteredTrust: VisualTrust {
     let relay: VisualCodeIdentity?
     let registrations: VisualRegistrations
+    var ignoresGrants = false
 
     func owner(of registration: UUID) -> String? {
         registrations.owner(of: registration)?.rawValue
@@ -15,7 +16,7 @@ struct VisualRegisteredTrust: VisualTrust {
             let saved = try? registrations.registration(for: kind),
             saved.id == recipient.registration
         else { return nil }
-        guard let grant = saved.fullAccess else { return .review }
+        guard !ignoresGrants, let grant = saved.fullAccess else { return .review }
         let host = recipient.client.launcher
         guard grant.team == host.team, grant.identifier == host.identifier else { return nil }
         return .full(grant.id)
