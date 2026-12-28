@@ -54,7 +54,8 @@ private struct AskDay: Sendable {
         app: String = "Notes",
         bundle: String = "example.notes",
         title: String = "Notes",
-        url: String? = nil
+        url: String? = nil,
+        until: String? = nil
     ) throws {
         try database.moments.insert(
             Moment(
@@ -64,16 +65,22 @@ private struct AskDay: Sendable {
                 windowTitle: title,
                 url: url,
                 text: text,
-                source: .accessibility
+                source: .accessibility,
+                updatedAt: until.map(utc)
             )
         )
     }
 
-    func speech(_ time: String, _ text: String, speaker: String? = "Speaker 2") throws {
+    func speech(
+        _ time: String,
+        _ text: String,
+        speaker: String? = "Speaker 2",
+        stream: AudioStream = .mic
+    ) throws {
         let start = utc(time)
         try database.transcripts.insert(
             TranscriptRecord(
-                stream: .mic,
+                stream: stream,
                 startedAt: start,
                 endedAt: start.addingTimeInterval(4),
                 speaker: speaker,
@@ -2057,6 +2064,79 @@ struct AskToolTests {
         #expect(reply.times == ["2026-12-21T17:52:00Z"])
         #expect(!reply.text.contains("sticky") && !reply.text.contains("Acme"))
         #expect(reply.note.contains("2 matches were deleted, changed or hidden during this call"))
+    }
+
+    @Test func aPageOpenSinceBeforeTheTimeIsStillAmongTheNewest() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen(
+            "2026-12-21T17:30:00Z",
+            "Draft of the launch letter.",
+            app: "Safari",
+            bundle: "example.safari",
+            title: "Letter",
+            until: "2026-12-21T17:59:58Z"
+        )
+        for minute in 52..<58 {
+            try day.speech("2026-12-21T17:\(minute):00Z", "Remark \(minute).")
+        }
+        let question = "What happened in the last 10 minutes?"
+        let all = try await day.ask(question)
+        #expect(all.times.count == 5 && all.times.first == "2026-12-21T17:30:00Z")
+        #expect(all.times.dropFirst().first == "2026-12-21T17:57:00Z")
+        for app in ["Safari", "example.safari"] {
+            let one = try await day.ask(question, ["app": .string(app)])
+            #expect(one.times == ["2026-12-21T17:30:00Z"] && !one.weak)
+        }
+    }
+
+    @Test func recallsOwnAndHiddenPagesNeverPushOutOthers() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-21T17:51:00Z", "Draft of the launch letter.")
+        for second in 10..<50 {
+            try day.screen(
+                "2026-12-21T17:58:\(second)Z",
+                "Search window \(second)",
+                app: OwnApp.name,
+                bundle: OwnApp.bundleID,
+                title: "Search"
+            )
+            try day.screen(
+                "2026-12-21T17:57:\(second)Z",
+                "Secret balance \(second)",
+                app: "Safari",
+                bundle: "example.safari",
+                title: "Bank",
+                url: "https://bank.example/\(second)"
+            )
+        }
+        try day.configure(#"{"claudeHiddenHosts":["bank.example"]}"#)
+        let reply = try await day.ask("What happened in the last 10 minutes?")
+        #expect(reply.times == ["2026-12-21T17:51:00Z"])
+        #expect(!reply.text.contains("balance") && !reply.text.contains("bank.example"))
+    }
+
+    @Test func whatISaidLeavesOutTheSoundOfTheMac() async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.speech("2026-12-21T17:55:30Z", "Make the header sticky.")
+        for second in 10..<50 {
+            try day.speech("2026-12-21T17:58:\(second)Z", "Video \(second).", stream: .system)
+        }
+        for text in [
+            "What did I say in the last 10 minutes?", "What did I just say?",
+            "What have I said in the last 10 minutes?",
+        ] {
+            let mine = try await day.ask(text)
+            #expect(mine.times == ["2026-12-21T17:55:30Z"], "\(text)")
+            #expect(mine.note.contains("only from the microphone"), "\(text)")
+            #expect(mine.next.first?["arguments"]?.objectValue?["micOnly"] == .bool(true))
+        }
+        let heard = try await day.ask("What did I hear in the last 10 minutes?")
+        #expect(heard.times.count == 5 && heard.times.allSatisfy { $0 > "2026-12-21T17:58" })
+        #expect(heard.next.first?["arguments"]?.objectValue?["micOnly"] == nil)
+        #expect(!heard.note.contains("only from the microphone"))
     }
 
     @Test func aTimeWithoutATopicMasksSecrets() async throws {

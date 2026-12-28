@@ -137,6 +137,68 @@ extension MomentStore {
         }
     }
 
+    package func latestMoments(
+        from start: Date,
+        to end: Date,
+        app: String? = nil,
+        limit: Int
+    ) throws -> [Moment] {
+        try database.locked {
+            let version = try database.otherConnectionsVersion()
+            func read(startingAt earliest: Double) throws -> [Moment] {
+                try latestMoments(
+                    from: start,
+                    to: end,
+                    startingAt: earliest,
+                    app: app,
+                    limit: limit
+                )
+            }
+            let found = try read(
+                startingAt: database.earliestStart(ofMomentsReaching: start, version: version)
+            )
+            guard try database.otherConnectionsVersion() != version else { return found }
+            return try read(startingAt: -.greatestFiniteMagnitude)
+        }
+    }
+
+    private func latestMoments(
+        from start: Date,
+        to end: Date,
+        startingAt earliest: Double,
+        app: String?,
+        limit: Int
+    ) throws -> [Moment] {
+        let statement = try database.prepare(
+            """
+            WITH latest AS MATERIALIZED (
+                SELECT m.rowid AS hit, m.timestamp AS began,
+                       min(coalesce(m.updated_at, m.timestamp), ?2) AS seen
+                FROM moments AS m
+                WHERE m.timestamp < ?2 AND coalesce(m.updated_at, m.timestamp) >= ?1
+                  AND m.timestamp >= ?4
+                  AND (?5 IS NULL OR m.app_name = ?5 COLLATE NOCASE OR m.bundle_id = ?5)
+                  AND (?5 IS NOT NULL OR \(Self.originalSQL("m.")))
+                  AND NOT \(EmptiedPage.sql("m"))
+                  AND \(try shownSQL("m."))
+                ORDER BY seen DESC, began DESC, hit DESC LIMIT ?3
+            )
+            SELECT \(Self.columns)
+            FROM latest JOIN moments AS m ON m.rowid = latest.hit
+            ORDER BY latest.seen DESC, latest.began DESC, latest.hit DESC
+            """
+        )
+        try TimeRange.bind(start, end, to: statement)
+        try statement.bind(limit, at: 3)
+        try statement.bind(earliest, at: 4)
+        try statement.bind(app, at: 5)
+        var moments: [Moment] = []
+        while try statement.step() {
+            moments.append(try Self.moment(from: statement))
+        }
+        return moments
+    }
+
     public func newestMoments(since start: Date, limit: Int) throws -> [Moment] {
         try database.locked {
             let shown = try shownSQL("")

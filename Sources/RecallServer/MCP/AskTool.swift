@@ -355,32 +355,20 @@ enum AskTool {
             var newest: [Record] = []
             if scope.screen, question.source != .audio {
                 lookups += 1
-                let moments =
-                    if let app = scope.app {
-                        try database.moments.recentMoments(
-                            from: range.since,
-                            to: range.until,
-                            app: app,
-                            limit: per
-                        )
-                    } else {
-                        try database.moments.moments(
-                            from: range.since,
-                            to: range.until,
-                            limit: per,
-                            newestFirst: true
-                        ).filter { $0.bundleID != OwnApp.bundleID }
-                    }
-                newest += moments.filter { !$0.isEmptied }.map { .screen($0) }
+                newest += try database.moments.latestMoments(
+                    from: range.since,
+                    to: range.until,
+                    app: scope.app,
+                    limit: per
+                ).map { .screen($0) }
             }
             if scope.audio, question.source != .screen {
                 lookups += 1
-                newest += try database.transcripts.segments(
+                newest += try database.transcripts.latestSegments(
                     from: range.since,
                     to: range.until,
-                    limit: per,
-                    newestFirst: true,
-                    withTextOnly: true
+                    micOnly: question.asksOwnWords,
+                    limit: per
                 ).map { .audio($0) }
             }
             for record in newest where scope.admits(record) {
@@ -719,8 +707,13 @@ enum AskTool {
         }
         let latestFirst = !question.wording.isDisjoint(with: [.decision, .correction, .declined])
         scored.sort { left, right in
-            if question.asksOnlyTime, left.record.time != right.record.time {
-                return left.record.time > right.record.time
+            if question.asksOnlyTime {
+                let limit = question.time?.until ?? .distantFuture
+                let seen = (min(left.record.end, limit), min(right.record.end, limit))
+                if seen.0 != seen.1 { return seen.0 > seen.1 }
+                if left.record.time != right.record.time {
+                    return left.record.time > right.record.time
+                }
             }
             if left.confirms != right.confirms { return left.confirms }
             if left.confirms {
@@ -1141,6 +1134,11 @@ enum AskTool {
                     "The question names a time but no topic, so these are only its newest records, not matches for words."
                 )
             }
+            if question.asksOwnWords, scope.audio {
+                lines.append(
+                    "Speech is only from the microphone, because the question asks what the user said. It can still include other people."
+                )
+            }
         } else if question.time != nil, scope.since == nil, scope.until == nil {
             lines.append(
                 "Time words in the question rank results captured inside read.time, or naming that time, first. They do not filter them."
@@ -1178,7 +1176,16 @@ enum AskTool {
                 var bounds = formats.span(range.since, range.until)
             else { return [] }
             if scope.audio, answer.question.source == .audio || scope.kind == .audio {
-                return [call("get_transcript", bounds, "All speech from the asked time.")]
+                return [
+                    call(
+                        "get_transcript",
+                        bounds,
+                        answer.question.asksOwnWords
+                            ? "All microphone speech from the asked time."
+                            : "All speech from the asked time.",
+                        micOnly: answer.question.asksOwnWords
+                    )
+                ]
             }
             guard scope.app == nil, scope.kind == .all else { return [] }
             bounds["limit"] = "20"
@@ -1242,8 +1249,13 @@ enum AskTool {
         return .object(["intent": .array(intent), "moments": .array(moments)])
     }
 
-    static func call(_ tool: String, _ arguments: [String: String], _ why: String) -> JSONValue {
-        var values: [String: JSONValue] = [:]
+    static func call(
+        _ tool: String,
+        _ arguments: [String: String],
+        _ why: String,
+        micOnly: Bool = false
+    ) -> JSONValue {
+        var values: [String: JSONValue] = micOnly ? ["micOnly": .bool(true)] : [:]
         for (key, value) in arguments {
             values[key] = Int(value).map(JSONValue.integer) ?? .string(value)
         }
