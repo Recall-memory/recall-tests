@@ -1,0 +1,77 @@
+name: Ask rereads
+
+on:
+  push:
+    branches: [test/ask-rereads]
+
+permissions:
+  contents: read
+
+env:
+  BASE: 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
+  WAIT: aWholeQuestionInALongHistoryIsTimed
+  SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: 8
+
+jobs:
+  ask-rereads:
+    if: github.repository == 'Recall-memory/recall-tests'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+
+      - name: Build with the change
+        timeout-minutes: 25
+        run: swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: Ask tests with the change
+        timeout-minutes: 5
+        run: swift test --skip-build --filter 'AskToolTests|AskRereadTests'
+
+      - name: The other server tests with the change
+        timeout-minutes: 10
+        run: |
+          eval "$(scripts/ci.sh groups)"
+          swift test --skip-build --filter 'RecallServerTests\.' --skip "$probes|AskToolTests|AskRereadTests|$WAIT"
+
+      - name: Time whole questions in long made-up histories
+        if: always()
+        timeout-minutes: 16
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter "$WAIT" 2>&1 | tee "$RUNNER_TEMP/wait.txt"
+          test "$(grep -c "^ASKWAIT COMPLETE" "$RUNNER_TEMP/wait.txt")" = 3
+          grep "^ASKWAIT" "$RUNNER_TEMP/wait.txt"
+
+      - name: Build without the change
+        if: always()
+        timeout-minutes: 15
+        run: |
+          git checkout "$BASE" -- Sources
+          git diff --quiet "$BASE" -- Sources Package.swift
+          swift build --build-tests --disable-index-store -debug-info-format none
+
+      - name: The new tests fail without the change, the guard passes
+        if: always()
+        timeout-minutes: 5
+        run: |
+          swift test --skip-build --filter 'AskToolTests|AskRereadTests' > "$RUNNER_TEMP/old.txt" 2>&1 || true
+          grep "Test run with" "$RUNNER_TEMP/old.txt"
+          grep -oE '✘ Test [A-Za-z]+\(.*failed after' "$RUNNER_TEMP/old.txt" | sed -E 's/✘ Test ([A-Za-z]+)\(.*/\1/' | sort -u > "$RUNNER_TEMP/failed.txt"
+          printf '%s\n' everyKindOfPageIsReadAgainAsItself readingAPageAgainDoesNotWalkThroughTheHistory > "$RUNNER_TEMP/expected.txt"
+          diff "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/failed.txt"
+
+      - name: Three questions at once without the change
+        if: always()
+        timeout-minutes: 10
+        env:
+          ASK_WAIT: three
+        run: |
+          set -o pipefail
+          swift test --skip-build --no-parallel --filter "$WAIT" 2>&1 | tee "$RUNNER_TEMP/three.txt"
+          test "$(grep -c "^ASKWAIT COMPLETE" "$RUNNER_TEMP/three.txt")" = 2
+          grep "^ASKWAIT" "$RUNNER_TEMP/three.txt"
+          echo "ASK REREADS COMPLETE"
