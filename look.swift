@@ -158,6 +158,25 @@ final class Reader {
         return [count, index, queue.count]
     }
 
+    func fieldNames(in window: AXUIElement) -> [String] {
+        var queue = [window]
+        var index = 0
+        var names: [String] = []
+        let end = Date().addingTimeInterval(5)
+        while index < queue.count, index < 8000, Date() < end {
+            let node = queue[index]
+            index += 1
+            let role = value(node, "AXRole") as? String ?? ""
+            if role == "AXWebArea" { continue }
+            if role == "AXTextField" || role == "AXComboBox" || role == "AXSearchField" {
+                let above = value(node, "AXParent").map { text(value($0 as! AXUIElement, "AXRole")) } ?? "none"
+                names.append([role, text(value(node, "AXDescription")), text(value(node, "AXTitle")), text(value(node, "AXValue")), "in " + above].joined(separator: " | "))
+            }
+            queue += children(node)
+        }
+        return names
+    }
+
     func enhance() -> [String: Any] {
         let result = AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
         return ["enhanced": Int(result.rawValue)]
@@ -176,7 +195,7 @@ final class Reader {
         return [
             "label": label, "elements_before": before, "walk_us": walk, "questions": times.count,
             "question_middle_us": times.isEmpty ? -1 : times[times.count / 2],
-            "question_slowest_us": times.last ?? -1, "text_fields_elements_known": fields(in: window),
+            "question_slowest_us": times.last ?? -1, "text_fields_elements_known": fields(in: window), "names": fieldNames(in: window),
             "x": Int(place.x + size.width / 2), "y": Int(place.y + size.height / 2),
         ]
     }
