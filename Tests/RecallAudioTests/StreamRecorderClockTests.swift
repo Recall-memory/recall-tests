@@ -83,6 +83,7 @@ private func retryDelays(steadyTimeBetweenReads step: Duration) async throws -> 
     let clock = SteppingClock(step: step)
     let waits = RetryWaits()
     var timing = RetryTiming(afterInterruption: 1, afterFailure: 5, longest: 60)
+    timing.quickRestarts = 0
     timing.wait = { await waits.wait($0) }
     let rig = try MicRig(timing: timing, now: { clock.now })
     try await rig.recorder.start()

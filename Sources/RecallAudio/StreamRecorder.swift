@@ -54,6 +54,7 @@ actor StreamRecorder {
     private var offSince: ContinuousClock.Instant?
     private var offDuringStart: [Range<ContinuousClock.Instant>] = []
     private var failuresInARow = 0
+    private var quickRestarts = 0
     private var runSamples = 0
     private var samplesIn: AsyncStream<AudioSamples?>.Continuation?
     private var drainTask: Task<Void, Never>?
@@ -368,6 +369,7 @@ actor StreamRecorder {
                 return
             }
             failuresInARow += 1
+            quickRestarts = timing.quickRestarts
             phase = .waiting("\(error)")
             scheduleRetry(after: timing.delay(afterFailures: failuresInARow))
             return
@@ -516,7 +518,14 @@ actor StreamRecorder {
             await tryStart()
             return
         }
-        failuresInARow = heardSteadyAudio ? 1 : failuresInARow + 1
+        if heardSteadyAudio || failuresInARow == 0 {
+            failuresInARow = 1
+            quickRestarts = 0
+        } else if stream == .mic, failuresInARow == 1, quickRestarts < timing.quickRestarts {
+            quickRestarts += 1
+        } else {
+            failuresInARow += 1
+        }
         phase = .waiting(reason)
         scheduleRetry(
             after: failuresInARow == 1

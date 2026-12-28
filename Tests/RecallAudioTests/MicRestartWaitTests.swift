@@ -89,24 +89,29 @@ private func restartWaits(stream: AudioStream = .mic, failingStarts: Int = 0, ru
         #expect(waits == [1, 10, 20, 40, 60])
     }
 
-    @Test func aFlappingDeviceThatDeliversOneShortBatchKeepsBackingOff() async throws {
+    @Test func twoMoreChangesRightAfterADeviceChangeRestartAfterTheShortWait() async throws {
+        let waits = try await restartWaits(runs: [.steady, .audio(seconds: 0.5), .silent])
+        #expect(waits == [1, 1, 1])
+    }
+
+    @Test func aFlappingDeviceThatDeliversOneShortBatchBacksOffAfterThreeShortWaits() async throws {
         let waits = try await restartWaits(runs: Array(repeating: .blip, count: 6))
-        #expect(waits == [1, 10, 20, 40, 60, 60])
+        #expect(waits == [1, 1, 1, 10, 20, 40])
     }
 
     @Test func audioJustUnderTheSteadyMinimumKeepsBackingOff() async throws {
-        let waits = try await restartWaits(runs: Array(repeating: .audio(seconds: 2.9), count: 3))
-        #expect(waits == [1, 10, 20])
+        let waits = try await restartWaits(runs: Array(repeating: .audio(seconds: 2.9), count: 5))
+        #expect(waits == [1, 1, 1, 10, 20])
     }
 
     @Test func runsThatOnlyDeliverAwayGapsKeepBackingOff() async throws {
-        let waits = try await restartWaits(runs: Array(repeating: .awayOnly, count: 4))
-        #expect(waits == [1, 10, 20, 40])
+        let waits = try await restartWaits(runs: Array(repeating: .awayOnly, count: 5))
+        #expect(waits == [1, 1, 1, 10, 20])
     }
 
-    @Test func deviceChangesBeforeAnyAudioKeepDoublingTheWait() async throws {
-        let waits = try await restartWaits(runs: Array(repeating: .silent, count: 5))
-        #expect(waits == [1, 10, 20, 40, 60])
+    @Test func deviceChangesBeforeAnyAudioDoubleTheWaitAfterThreeShortOnes() async throws {
+        let waits = try await restartWaits(runs: Array(repeating: .silent, count: 7))
+        #expect(waits == [1, 1, 1, 10, 20, 40, 60])
     }
 
     @Test func failedStartsKeepDoublingUntilSteadyAudioArrives() async throws {
@@ -119,8 +124,13 @@ private func restartWaits(stream: AudioStream = .mic, failingStarts: Int = 0, ru
         #expect(waits == [5, 10, 20, 40])
     }
 
+    @Test func aChangeRightAfterAFailedStartKeepsTheLongWait() async throws {
+        let waits = try await restartWaits(failingStarts: 1, runs: [.blip, .blip])
+        #expect(waits == [5, 10, 20])
+    }
+
     @Test func blipsBackOffAndTheNextSteadyRunResetsTheWait() async throws {
-        let waits = try await restartWaits(runs: [.steady, .blip, .blip, .steady, .blip])
-        #expect(waits == [1, 10, 20, 1, 10])
+        let waits = try await restartWaits(runs: [.steady, .blip, .blip, .blip, .steady, .blip])
+        #expect(waits == [1, 1, 1, 10, 1, 1])
     }
 }

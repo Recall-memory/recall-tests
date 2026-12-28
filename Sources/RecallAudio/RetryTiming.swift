@@ -7,6 +7,7 @@ struct RetryTiming: Sendable {
     var permissionCheck: TimeInterval = 30
     var microphoneCheck: TimeInterval = 5
     var steadyAudio: TimeInterval = 3
+    var quickRestarts = 2
     var wait: @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
 
     static let standard = RetryTiming()

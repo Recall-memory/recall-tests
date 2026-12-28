@@ -11,6 +11,8 @@ The recorder counts the audio each run actually takes in. It counts samples afte
 - A start that throws still doubles the wait.
 - The 30 second rule still applies. During a run, once a piece arrives more than 30 seconds after the run started, the count drops to zero. Its existing tests are unchanged.
 
+**Changed on December 28, 2026:** the first two stops that follow within 3 seconds of audio also get the 1 second wait. See [two quick microphone changes](2026-12-28-quick-microphone-changes.md).
+
 ## Why 3 seconds
 
 A device that flaps when the mic opens usually delivers a callback or two, about 100 ms each, before it posts a change. A real switch, such as putting on a headset during a call, delivers continuous audio for longer than that. 3 seconds is 30 typical batches. That is well above a flapping device's output and still much shorter than the 30 second rule. Before a flapping device that delivers 3 seconds of audio per run can restart, it has to wait those 3 seconds plus a 1 second wait. That caps it at about one restart every 4 seconds. A device that delivers less keeps backing off to 60 seconds.
