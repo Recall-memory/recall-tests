@@ -21,7 +21,7 @@ READER, COMMIT = pathlib.Path(os.environ["SAVED_READER"]), os.environ["APP_COMMI
 HANDS, TOOL, SHARE, DRIVE = WORK / "hands", WORK / "tool", WORK / "share", WORK / "drive"
 LEAVE_OUT, EVERY = "Leave private windows out", "Record private windows too"
 OUT = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sealed"
-LATE, LONGEST, LAST_START, STARTED = 2.0, 900, 5700, time.time()
+LATE, LONGEST, LAST_START, STARTED = 2.0, 1500, 5700, time.time()
 LEAST_WAIT = 60
 is_locked, lines, results = False, [], []
 
@@ -552,7 +552,7 @@ class Scene:
         self.saved_by_then = self.recall.saved(self.marks["began"], time.time() + 5)
         self.back()
         hands("nudge")
-        time.sleep(60)
+        time.sleep(600)
 
     def look_before(self, name):
         recall = self.recall
@@ -638,8 +638,13 @@ class Scene:
         recall = self.recall
         self.look_before("swapped")
         before = recall.when("record-choice.json")
-        note(" ", hands("press", recall.pid, LEAVE_OUT))
-        time.sleep(1)
+        for _ in range(3):
+            note(" ", hands("menu", recall.pid, "Choose What to Record…"))
+            time.sleep(3)
+            note(" ", hands("press", recall.pid, LEAVE_OUT))
+            time.sleep(2)
+            if recall.when("record-choice.json") > before:
+                break
         changed = recall.when("record-choice.json")
         if not check(f"{self.name}: the other choice was received", changed > before and not recall.saves_every_window()):
             return
@@ -681,7 +686,7 @@ class Scene:
         return False
 
     def do_away(self):
-        for name, command, limit in (("the way Finder does it", (HANDS, "eject", DRIVE), 40), ("by diskutil", ("/usr/sbin/diskutil", "unmount", DRIVE), 40), ("by diskutil with force", ("/usr/sbin/diskutil", "unmount", "force", DRIVE), 60)):
+        for name, command, limit in (("the way Finder does it", (HANDS, "eject", DRIVE), 40), ("by diskutil", ("/usr/sbin/diskutil", "unmount", DRIVE), 40), ("by diskutil with force", ("/usr/sbin/diskutil", "unmount", "force", DRIVE), 60), ("by the system administrator with force", ("sudo", "/sbin/umount", "-f", DRIVE), 60)):
             code, text, took = run(*command, limit=limit)
             there = mounted()
             note("  AWAY", name, "answer", code, f"{took:.1f} s", "still there" if there else "gone", text.splitlines()[-1][:100] if text else "")

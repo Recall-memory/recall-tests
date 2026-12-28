@@ -20,22 +20,26 @@ jobs:
       max-parallel: 4
       matrix:
         include:
-          - { mac: macos-26, part: e, scenes: "shut:on" }
-          - { mac: xcode-27, part: e, scenes: "shut:on" }
-          - { mac: macos-26, part: f, scenes: "shut:off" }
-          - { mac: xcode-27, part: f, scenes: "shut:off" }
-          - { mac: macos-26, part: g, scenes: "shut:off" }
-          - { mac: xcode-27, part: g, scenes: "shut:off" }
-          - { mac: macos-26, part: h, scenes: "shut:on" }
-          - { mac: xcode-27, part: h, scenes: "shut:on" }
-          - { mac: macos-26, part: i, scenes: "shut:on" }
-          - { mac: xcode-27, part: i, scenes: "shut:on" }
-          - { mac: macos-26, part: j, scenes: "shut:off" }
-          - { mac: xcode-27, part: j, scenes: "shut:off" }
-          - { mac: macos-26, part: k, scenes: "shut:off" }
-          - { mac: xcode-27, part: k, scenes: "shut:off" }
-          - { mac: macos-26, part: l, scenes: "shut:on" }
-          - { mac: xcode-27, part: l, scenes: "shut:on" }
+          - { mac: macos-26, part: e, scenes: "leave:on" }
+          - { mac: xcode-27, part: e, scenes: "leave:on" }
+          - { mac: macos-26, part: f, scenes: "leave:off" }
+          - { mac: xcode-27, part: f, scenes: "leave:off" }
+          - { mac: macos-26, part: g, scenes: "leave:off" }
+          - { mac: xcode-27, part: g, scenes: "leave:off" }
+          - { mac: macos-26, part: h, scenes: "leave:on" }
+          - { mac: xcode-27, part: h, scenes: "leave:on" }
+          - { mac: macos-26, part: i, scenes: "leave:on" }
+          - { mac: xcode-27, part: i, scenes: "leave:on" }
+          - { mac: macos-26, part: j, scenes: "leave:off" }
+          - { mac: xcode-27, part: j, scenes: "leave:off" }
+          - { mac: macos-26, part: k, scenes: "leave:off" }
+          - { mac: xcode-27, part: k, scenes: "leave:off" }
+          - { mac: macos-26, part: l, scenes: "leave:off" }
+          - { mac: xcode-27, part: l, scenes: "leave:off" }
+          - { mac: macos-26, part: q, scenes: "swap:off still:on" }
+          - { mac: xcode-27, part: q, scenes: "swap:off still:on" }
+          - { mac: macos-26, part: r, scenes: "away:on front:off still:off" }
+          - { mac: xcode-27, part: r, scenes: "away:on front:off still:off" }
     uses: ./.github/workflows/drive-scenes-job.yml
     with:
       mac: ${{ matrix.mac }}
