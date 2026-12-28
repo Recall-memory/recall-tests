@@ -816,7 +816,7 @@ private func toolText(_ reply: [String: Any]) -> String {
     for name in ["full-backup.json", "recall.db-backup-20261201-120000"] {
         try Data("{}".utf8).write(to: folder.appending(path: name))
         let late = MCPTools.nothingRecorded(in: folder.path)
-        #expect(late.contains("A history is there now, so start a new session"))
+        #expect(late.contains("A history is there now, but this server can't read"))
         #expect(!late.contains("quit Recall") && !late.contains("Quit Recall"))
     }
 }

@@ -180,6 +180,20 @@ enum ServerSetup {
         guard let database = opened else {
             return nil
         }
+        return queries(
+            of: database,
+            dataDirectory: dataDirectory,
+            keyStore: keyStore,
+            hidingFromClaude: hidingFromClaude
+        )
+    }
+
+    static func queries(
+        of database: RecallDatabase,
+        dataDirectory: URL,
+        keyStore: KeyStore & Sendable,
+        hidingFromClaude: Bool
+    ) -> RecallQueries {
         let queries = RecallQueries(
             database: database,
             searcher: ServiceSearch.installed(

@@ -12,9 +12,9 @@ struct MCPTools: Sendable {
         let database = directory.appendingPathComponent(RecallDatabase.fileName).path
         if FileManager.default.fileExists(atPath: database) {
             return
-                "Recall had not recorded anything in \(quoted(folder)) when this server started, "
-                + "and this server does not check again. A history is there now, so start a new "
-                + "session to read it."
+                "Recall had not recorded anything in \(quoted(folder)) when this server started. "
+                + "A history is there now, but this server can't read anything from it yet. Ask "
+                + "again in a minute. If that doesn't help, start a new session to read it."
         }
         let missing = MissingHistory(in: directory)
         if missing != .nothingRecorded {
@@ -26,15 +26,15 @@ struct MCPTools: Sendable {
                     + "Quit Recall"
             return start
                 + " and make a copy of the whole folder before opening it again, because Recall can "
-                + "start an empty database there. This server does not check again: start a new "
-                + "session once the database is back. If Recall.app records to another folder, set "
-                + "RECALL_DATA_DIR to that folder."
+                + "start an empty database there. Start a new session once the "
+                + "database is back. If Recall.app records to another folder, set RECALL_DATA_DIR "
+                + "to that folder."
         }
         return
             "Recall had not recorded anything in \(quoted(folder)) when this server started, and "
-            + "this server does not check again. Open Recall.app and let it record, then start a "
-            + "new session so this server can read the history. If Recall.app records to another "
-            + "folder, set RECALL_DATA_DIR to that folder."
+            + "no history is there yet. Open Recall.app and let it record, then ask again. This "
+            + "server looks again at each question. If Recall.app records to another folder, set "
+            + "RECALL_DATA_DIR to that folder."
     }
 
     static func quoted(_ text: String) -> String {

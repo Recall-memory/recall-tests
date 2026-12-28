@@ -286,6 +286,10 @@ extension RecallDatabase {
         }
     }
 
+    package func holdsNothing() throws -> Bool {
+        try database.locked { try Self.holdsNothing(database) }
+    }
+
     static func holdsNothing(_ database: Database) throws -> Bool {
         for table in ["moments", "transcript_segments", "audio_segments", "video_segments", "pins"]
         where try Schema.hasTable(table, in: database) {

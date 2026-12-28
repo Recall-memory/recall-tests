@@ -32,29 +32,25 @@ struct MCPCommand: AsyncParsableCommand {
             dataDirectory: data.directory,
             registration: registration.flatMap(UUID.init(uuidString:))
         )
-        let lease: SessionLease?
+        let session = MCPSession(dataDirectory: data.directory) { _exit(0) }
         do {
-            lease = try RecallSessions.register(.mcp, in: data.directory)
+            try session.register()
         } catch {
             SessionLines.say("mcp", SessionLines.unregistered(error))
-            lease = nil
         }
-        defer { lease?.end() }
-        let drain = MCPDrain {
-            lease?.end()
-            _exit(0)
-        }
-        lease?.onStop { stop in
-            SessionLines.say("mcp", SessionLines.closing(stop))
-            drain.stop(grace: SessionStop.grace)
-        }
+        defer { session.end() }
         guard let queries else {
             await MCPStdio.run(
                 MCPServer(nothingRecordedIn: data.directory, activity: activity),
-                drain: drain
+                drain: session.drain,
+                reopen: {
+                    session.lateQueries().map {
+                        MCPServer(queries: $0, activity: activity)
+                    }
+                }
             )
             return
         }
-        await MCPStdio.run(MCPServer(queries: queries, activity: activity), drain: drain)
+        await MCPStdio.run(MCPServer(queries: queries, activity: activity), drain: session.drain)
     }
 }

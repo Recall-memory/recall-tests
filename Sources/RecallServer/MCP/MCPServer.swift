@@ -158,8 +158,18 @@ public struct MCPServer: Sendable {
         return encode(moved)
     }
 
+    private static let historyMethods = ["tools/call", "prompts/get", "resources/read"]
+
+    func lacksHistory(for message: Data) -> Bool {
+        guard case .history(let tools) = mode, tools.queries == nil,
+            let fields = try? JSONDecoder().decode(JSONValue.self, from: message).objectValue,
+            fields["id"] != nil, let method = fields["method"]?.stringValue
+        else { return false }
+        return Self.historyMethods.contains(method)
+    }
+
     private func movedReply(to request: Request) -> JSONRPCReply? {
-        guard ["tools/call", "prompts/get", "resources/read"].contains(request.method),
+        guard Self.historyMethods.contains(request.method),
             case .history(let tools) = mode, let queries = tools.queries,
             !queries.database.isInPlace
         else { return nil }
