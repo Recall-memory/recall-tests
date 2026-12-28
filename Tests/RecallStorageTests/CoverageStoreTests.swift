@@ -837,6 +837,30 @@ private func appList(_ count: Int, length: Int = 24, salt: Int = 0) -> VisibleAp
         #expect(try rig.reader.localOnlyFrames(from: rig.at(0), to: rig.at(4_000)).isEmpty)
     }
 
+    @Test func aLocalOnlyMovieKeepsTheExactTimesOfItsPage() throws {
+        let rig = try CoverageRig()
+        let saved = try rig.localOnly(from: 0.4, frames: [0.4, 1.4])
+        let row = try #require(try rig.rows().first)
+        #expect(row.startedAt > saved.startedAt)
+        #expect(row.endedAt > saved.endedAt)
+
+        let frames = try rig.reader.localOnlyFrames(from: rig.at(0), to: rig.at(400))
+        #expect(frames.map(\.capturedAt) == [rig.at(0.4), rig.at(1.4)])
+        #expect(frames.allSatisfy { $0.movie == saved })
+    }
+
+    @Test(arguments: ["started_at", "ended_at"])
+    func aLocalOnlyPageFromAnotherTimeIsNotUsed(_ column: String) throws {
+        let rig = try CoverageRig()
+        _ = try rig.localOnly(from: 0.4, frames: [0.4])
+        #expect(try rig.reader.localOnlyFrames(from: rig.at(0), to: rig.at(400)).count == 1)
+
+        try rig.database.database.execute(
+            "UPDATE video_segments SET \(column) = \(column) + 0.0006"
+        )
+        #expect(try rig.reader.localOnlyFrames(from: rig.at(0), to: rig.at(400)).isEmpty)
+    }
+
     @Test func swappedLocalOnlyMoviesNoLongerMatchTheirDigest() throws {
         let rig = try CoverageRig()
         let one = try rig.localOnly(from: 0, frames: [1], movie: Data("pixels A".utf8))
