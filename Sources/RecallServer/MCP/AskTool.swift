@@ -233,37 +233,39 @@ enum AskTool {
         let database = queries.database
         let per = max(limit * 6, 30)
         var asked = Set<String>()
-        func run(_ query: String, phrase: Bool, stage: Int) throws {
+        func run(_ query: String, phrase: Bool, stage: Int, also other: String? = nil) throws {
             guard searches < maxSearches, asked.insert("\(phrase) \(query)").inserted else {
                 return
             }
             searches += 1
-            try Task.checkCancellation()
             var records: [Record] = []
-            if scope.screen {
-                lookups += 1
-                records += try database.moments.search(
-                    query,
-                    limit: per,
-                    app: scope.app,
-                    since: scope.since,
-                    until: scope.until,
-                    mentioning: [],
-                    phrase: phrase,
-                    snippets: false
-                ).map { .screen($0.moment) }
-            }
-            if scope.audio {
-                lookups += 1
-                records += try database.transcripts.search(
-                    query,
-                    limit: per,
-                    since: scope.since,
-                    until: scope.until,
-                    speaker: nil,
-                    phrase: phrase,
-                    snippets: false
-                ).map { .audio($0.record) }
+            for query in [query, other].compactMap({ $0 }) {
+                try Task.checkCancellation()
+                if scope.screen {
+                    lookups += 1
+                    records += try database.moments.search(
+                        query,
+                        limit: per,
+                        app: scope.app,
+                        since: scope.since,
+                        until: scope.until,
+                        mentioning: [],
+                        phrase: phrase,
+                        snippets: false
+                    ).map { .screen($0.moment) }
+                }
+                if scope.audio {
+                    lookups += 1
+                    records += try database.transcripts.search(
+                        query,
+                        limit: per,
+                        since: scope.since,
+                        until: scope.until,
+                        speaker: nil,
+                        phrase: phrase,
+                        snippets: false
+                    ).map { .audio($0.record) }
+                }
             }
             for record in records where found[record.key] == nil {
                 found[record.key] = Found(record, stage: stage, order: order)
@@ -293,30 +295,39 @@ enum AskTool {
         func joined(_ terms: [AskQuestion.Term]) -> String {
             terms.map(\.search).joined(separator: " ")
         }
+        func look(for terms: [AskQuestion.Term], stage: Int) throws {
+            let other = terms.map { $0.version ? "v" + $0.search : $0.search }
+            try run(
+                joined(terms),
+                phrase: false,
+                stage: stage,
+                also: terms.contains(where: \.version) ? other.joined(separator: " ") : nil
+            )
+        }
         func complete() -> Int {
             found.values.filter { item in words.allSatisfy { contains(item.tokens, $0) } }.count
         }
         if !words.isEmpty {
-            try run(joined(words), phrase: false, stage: 1)
+            try look(for: words, stage: 1)
         }
         if words.count >= 2, complete() < limit {
             for index in words.indices {
                 var rest = words
                 rest.remove(at: index)
-                try run(joined(rest), phrase: false, stage: 2)
+                try look(for: rest, stage: 2)
             }
         }
         if words.count >= 3,
             !found.values.contains(where: { coverage(of: $0, question, words) >= 0.5 })
         {
             for word in words.filter({ $0.weight >= 1 }).sorted(by: { $0.weight > $1.weight }) {
-                try run(word.search, phrase: false, stage: 3)
+                try look(for: [word], stage: 3)
             }
         }
         var relaxed: [AskQuestion.Term] = []
         let subject = words.filter { $0.weight >= 1 }
         if question.wording.contains(.decision), !subject.isEmpty, subject.count < words.count {
-            try run(joined(subject), phrase: false, stage: 2)
+            try look(for: subject, stage: 2)
             let unmatched = subject.filter { word in
                 word.weight < 1.5
                     && !found.values.contains { contains(word.exact ? $0.body : $0.tokens, word) }
@@ -324,7 +335,7 @@ enum AskTool {
             let kept = subject.filter { !unmatched.contains($0) }
             if !unmatched.isEmpty, !kept.isEmpty, 2 * kept.count >= subject.count {
                 relaxed = unmatched
-                try run(joined(kept), phrase: false, stage: 2)
+                try look(for: kept, stage: 2)
             }
         }
         var meaningNote: String?
@@ -426,16 +437,9 @@ enum AskTool {
         let pieces = term.pieces
         guard !pieces.isEmpty, tokens.count >= pieces.count else { return false }
         for start in 0...(tokens.count - pieces.count) {
-            var all = true
-            for (offset, piece) in pieces.enumerated() {
-                let token = tokens[start + offset]
-                let last = offset == pieces.count - 1
-                if !(token == piece || (last && term.prefix && token.hasPrefix(piece))) {
-                    all = false
-                    break
-                }
+            if pieces.indices.allSatisfy({ term.matches(tokens[start + $0], at: $0) }) {
+                return true
             }
-            if all { return true }
         }
         return false
     }
@@ -458,11 +462,7 @@ enum AskTool {
         let pieces = term.pieces
         guard !pieces.isEmpty, tokens.count >= pieces.count else { return [] }
         return (0...(tokens.count - pieces.count)).filter { start in
-            pieces.enumerated().allSatisfy { offset, piece in
-                let token = tokens[start + offset]
-                return token == piece
-                    || (offset == pieces.count - 1 && term.prefix && token.hasPrefix(piece))
-            }
+            pieces.indices.allSatisfy { term.matches(tokens[start + $0], at: $0) }
         }
     }
 
@@ -884,7 +884,8 @@ enum AskTool {
         ]
         let phrases = item.phrases.map { question.phrases[$0] }
         let terms = item.matched.sorted { words[$0].weight > words[$1].weight }.map { words[$0] }
-        let snippet = excerpt(item.record.body, near: (phrases + terms).map(\.pieces))
+        let anchors = (phrases + terms).map { $0.version ? [$0.search] : $0.pieces }
+        let snippet = excerpt(item.record.body, near: anchors)
         fields["snippet"] = .string(snippet)
         switch item.record {
         case .screen(let moment):
@@ -958,10 +959,8 @@ enum AskTool {
         var marks: [String] = []
         for term in terms where !term.pieces.isEmpty && spans.count >= term.pieces.count {
             for start in 0...(spans.count - term.pieces.count) {
-                let fits = term.pieces.enumerated().allSatisfy { offset, piece in
-                    let word = spans[start + offset].word
-                    let last = offset == term.pieces.count - 1
-                    return word == piece || (last && term.prefix && word.hasPrefix(piece))
+                let fits = term.pieces.indices.allSatisfy {
+                    term.matches(spans[start + $0].word, at: $0)
                 }
                 guard fits else { continue }
                 let range =

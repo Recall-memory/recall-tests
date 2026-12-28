@@ -2178,6 +2178,44 @@ struct AskToolTests {
         #expect(!plain.note.contains("not searched"))
     }
 
+    @Test(arguments: ["1.0.10", "v1.0.10", "V1.0.10"])
+    func aVersionIsTheSameWithAndWithoutItsLetter(asked: String) async throws {
+        let day = try AskDay()
+        defer { day.remove() }
+        try day.screen("2026-12-21T09:00:00Z", "Release v1.0.10 fixes the harbor map.")
+        try day.speech("2026-12-21T09:10:00Z", "We ship release 1.0.10 on Monday.")
+        try day.screen("2026-12-21T09:20:00Z", "Release v1.0.1 and release 11.0.10 are old.")
+        try day.screen("2026-12-21T09:30:00Z", "Release dev1.0.10 is a trial.")
+        let reply = try await day.ask("What was in release \(asked)?")
+        let strong = reply.results.filter { $0["weak"] == nil }
+        #expect(
+            Set(strong.compactMap { $0["startedAt"]?.stringValue })
+                == ["2026-12-21T09:00:00Z", "2026-12-21T09:10:00Z"]
+        )
+        #expect(strong.allSatisfy { $0["match"] == "all words" && $0["missingExact"] == nil })
+        #expect(
+            Set(
+                strong.compactMap { result -> String? in
+                    guard case .array(let marks)? = result["matched"] else { return nil }
+                    return marks.compactMap(\.stringValue).first
+                }
+            ) == ["v1.0.10", "1.0.10"]
+        )
+        let twice = AskQuestion("Is v1.0.10 the same as 1.0.10?", now: now, zone: chicago)
+        #expect(twice.terms.map(\.shown) == ["v1.0.10", "same"])
+    }
+
+    @Test(arguments: [
+        ("What is in v2?", ["v2"]), ("Who has seat B1.4?", ["b1", "4"]),
+        ("Where is v1.0-beta?", ["v1", "0", "beta"]),
+    ])
+    func otherLettersAndNumbersStayAsTheyAre(text: String, pieces: [String]) {
+        let question = AskQuestion(text, now: now, zone: chicago)
+        #expect(question.terms.last?.pieces == pieces, "\(text)")
+        let quoted = AskQuestion("Where is \"v1.0.10\"?", now: now, zone: chicago)
+        #expect(quoted.phrases.map(\.pieces) == [["v1", "0", "10"]])
+    }
+
     @Test func everydayShortQueriesStayPlain() async throws {
         let day = try AskDay()
         defer { day.remove() }
