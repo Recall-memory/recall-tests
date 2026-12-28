@@ -42,8 +42,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-15, macos-26, xcode-27]
-        way: [back-settings, back-typing]
+        mac: [macos-26, xcode-27]
+        way: [mic-on]
     steps:
       - uses: actions/checkout@v7
         with:

@@ -1286,11 +1286,62 @@ func wayBackNo() {
     check(settingsPane() == nil, "Nothing else opens after a no", "System Settings opened by itself after a no")
     check(!allowed("Microphone"), "The microphone isn't shown as allowed", "The microphone is shown as allowed after a no")
 }
+func stack() -> String {
+    let own = running(settingsApp)?.processIdentifier
+    let shownNow = panes().filter { $0.layer < 24 && $0.frame.width > 150 && $0.frame.height > 80 && $0.owner != "Dock" }.prefix(5)
+    return shownNow.map { "\($0.owner)\($0.pid == own ? "*" : "") \(Int($0.frame.width))x\(Int($0.frame.height))" }.joined(separator: " > ")
+}
+func watchSwitch(_ name: String, _ seconds: Double) {
+    let begun = Date(); var before = ""; var marks = [0.4, 1.2, 2.5, 5, 9]
+    while Date().timeIntervalSince(begun) < seconds {
+        let past = Date().timeIntervalSince(begun), now = "front \(frontName()), from the top: \(stack())"
+        if now != before { say("TRACE \(name) \(String(format: "%.2f", past)): \(now)"); before = now }
+        if let next = marks.first, past >= next { marks.removeFirst(); picture("\(name.replacingOccurrences(of: " ", with: "-"))-\(next)") }
+        spin(0.05)
+    }
+}
+func laterButton() -> AXUIElement? {
+    let owners = [running(settingsApp)?.processIdentifier].compactMap { $0 } + panes().filter { p in asking.contains { p.owner.hasPrefix($0) } }.map(\.pid)
+    for pid in owners { if let b = buttons(pid, { $0 == "Later" }).first { return b } }
+    return nil
+}
+func lookAtReopen(_ name: String) {
+    guard let b = reopenQuestion(), let f = frame(b) else { event("note", "\(name): macOS doesn't ask to quit and reopen Recall"); return }
+    let top = panes().first { $0.layer < 24 && !["Dock", "WindowServer", "Window Server"].contains($0.owner) && $0.frame.contains(center(f)) }
+    event("reopen", "\(name): macOS asks to quit and reopen Recall")
+    check(top?.owner != "RecallApp", "\(name): the question stays visible, with \(top?.owner ?? "nothing") on top there", "\(name): Recall's page covers the question")
+    if let pid = running(settingsApp)?.processIdentifier { tree(pid, "\(name) reopen") }
+}
+func wayMicOn() {
+    begin("No to the microphone, then on in System Settings"); show(welcome())
+    guard pressRecall("Microphone: "), let q = heldQuestion("microphone", 15, 2) else { return }
+    answer("microphone", q, false); returns("microphone no"); let first = recallPid()
+    for n in 1...4 {
+        let name = "switch \(n)"; show(welcome())
+        guard pressRecall("Microphone: ") else { return event("miss", "\(name): no microphone button") }
+        guard wait(15, { settingsPane() != nil }) else { return event("miss", "\(name): System Settings didn't open") }
+        guard wait(20, { recallSwitch() != nil }), let on = recallSwitch() else { stand("\(name) no switch"); if let p = settingsPane() { tree(p.pid, name) }; return event("miss", "\(name): no switch for Recall, so this isn't tested") }
+        if isOn(on) { return event("miss", "\(name): the switch is on already, so this isn't tested") }
+        spin(1.5); stand("\(name) before"); let place = topOwner(); press(on); let pressed = Date(); watchSwitch(name, 11)
+        if passwordPid() != nil { leavePassword(); return event("note", "\(name): macOS wants a password, so this isn't tested") }
+        lookAtReopen(name); stand("\(name) after")
+        if let s = recallSwitch() { event("note", "\(name): the switch is on \(isOn(s)), \(place) was on top before, now \(topOwner())") }
+        event("note", "\(name): Recall runs on \(recallPid() == first), setup says allowed \(allowed("Microphone")), \(Int(Date().timeIntervalSince(pressed))) s after the click")
+        if let later = laterButton() { press(later); spin(2); trace("\(name) after Later", 3) }
+        guard n < 4, recallPid() == first else { return }
+        tool("/usr/bin/open", ["-b", settingsApp]); running(settingsApp)?.activate(options: []); spin(2)
+        guard let off = recallSwitch(), isOn(off) else { return event("note", "\(name): the switch can't be turned off again, so it ends here") }
+        press(off); watchSwitch("\(name) off", 4); lookAtReopen("\(name) off"); stand("\(name) off after")
+        if let later = laterButton() { press(later); spin(2) }
+        wait(8) { !allowed("Microphone") }; event("note", "\(name): off again, setup says allowed \(allowed("Microphone")), Recall runs on \(recallPid() == first)")
+        guard recallPid() == first else { return }
+    }
+}
 glide(CGPoint(x: 660, y: 540), 0.3); spin(1)
 let plans: [String: [() -> Void]] = [
     "probe": [stepProbe], "first": [stepAccessibility, stepFirstPanel], "panel": [stepAccessibility, stepPanel], "return": [stepAccessibility, stepReturn, stepPlus], "web": [stepWeb], "install": [stepInstall], "open": [stepOpen, stepWelcome, stepPaused],
     "allow": [stepAccessibility, stepScreen, stepMicrophone, stepRest], "start": [stepStart], "show": [stepShow],
-    "way-back": [wayBack], "way-back-settings": [wayBackSettings], "way-back-typing": [wayBackTyping], "way-back-no": [wayBackNo], "way-eager": [wayEager], "way-no": [wayNo], "way-later": [wayLater], "way-close": [wayClose], "way-twice": [wayTwice], "way-quick": [wayQuick], "way-picker": [wayPicker], "way-mic": [wayMic], "way-ready": [wayReady], "hide-app": [hideApp], "choose": [choose], "see-own": [seeOwn], "find-local": [findLocal], "quit-all": [quitAll], "way-replay": [wayReplay],
+    "way-back": [wayBack], "way-back-settings": [wayBackSettings], "way-back-typing": [wayBackTyping], "way-back-no": [wayBackNo], "way-mic-on": [wayMicOn], "way-eager": [wayEager], "way-no": [wayNo], "way-later": [wayLater], "way-close": [wayClose], "way-twice": [wayTwice], "way-quick": [wayQuick], "way-picker": [wayPicker], "way-mic": [wayMic], "way-ready": [wayReady], "hide-app": [hideApp], "choose": [choose], "see-own": [seeOwn], "find-local": [findLocal], "quit-all": [quitAll], "way-replay": [wayReplay],
     "marker-on": [markerOn], "mark-start": [markStart], "mark-stop": [markStop], "shop": [shopPage], "shop-export": [{ pressShop(300, "export") }], "shop-save": [{ pressShop(520, "save") }],
     "find": [stepNote, stepSearch, stepMenu], "again": [stepAgain],
 ]
