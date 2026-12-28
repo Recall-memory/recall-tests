@@ -9,6 +9,8 @@ folder="$HOME/browser-page-test"
 mkdir "$folder" || exit 1
 for number in 1 2 3; do
     link=""
+    length=40
+    [ "$number" = 1 ] && length=6
     [ "$number" = 1 ] && link='<p><a href="page-2.html" target="_blank">Second page</a></p>'
     cat > "$folder/page-$number.html" <<PAGE || exit 1
 <!doctype html><meta charset="utf-8"><title>Page $number</title>
@@ -21,9 +23,15 @@ button.onclick = () => {
   const context = new AudioContext(), source = context.createOscillator();
   source.connect(context.destination);
   source.start();
-  source.stop(40);
+  source.stop($length);
   context.resume();
-  setInterval(() => { document.title = "Page $number " + context.state + " " + Math.floor(context.currentTime); }, 500);
+  const timer = setInterval(() => { document.title = "Page $number " + context.state + " " + Math.floor(context.currentTime); }, 500);
+  source.onended = () => {
+    clearInterval(timer);
+    context.close();
+    document.title = "Page $number ended";
+    button.disabled = false;
+  };
 };
 </script>
 PAGE

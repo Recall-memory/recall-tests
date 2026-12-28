@@ -93,7 +93,13 @@ func listed() -> String { "\(windows().count) windows, titles \(windows().values
 func application() -> AXUIElement { AXUIElementCreateApplication(browser()?.processIdentifier ?? -1) }
 
 func start(_ number: Int) {
-    let button = find(application()) { text($0, "AXRole") == "AXButton" && isNamed($0, "Start") }
+    var button: AXUIElement?, looks = 0
+    let isThere = until(15) {
+        looks += 1
+        button = find(application()) { text($0, "AXRole") == "AXButton" && isNamed($0, "Start") }
+        return button.flatMap(middle) != nil
+    }
+    say("Start is there on page \(number)", isThere, "\(looks) looks")
     say("click Start on page \(number)", click(button))
     say("page \(number) runs", until(10) { shows("Page \(number) running") }, listed())
 }
@@ -120,6 +126,8 @@ NSWorkspace.shared.open(
     configuration: setup)
 say("page 1 opens", until(40) { shows("Page 1") }, listed())
 wait(3)
+start(1)
+say("page 1 ends by itself", until(20) { shows("Page 1 ended") }, listed())
 start(1)
 
 let link = find(application()) { text($0, "AXRole") == "AXLink" && (isNamed($0, "Second page") || find($0) { isNamed($0, "Second page") } != nil) }
