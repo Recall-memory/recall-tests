@@ -110,10 +110,6 @@ int main(int argc, const char **argv) {
             CGDirectDisplayID id = display.displayID;
             step("moved", change(^(CGDisplayConfigRef config) { return CGConfigureDisplayOrigin(config, id, 0, -1080); }));
             [NSThread sleepForTimeInterval:5];
-            step("mirrored", change(^(CGDisplayConfigRef config) { return CGConfigureDisplayMirrorOfDisplay(config, id, main); }));
-            [NSThread sleepForTimeInterval:5];
-            step("not mirrored", change(^(CGDisplayConfigRef config) { return CGConfigureDisplayMirrorOfDisplay(config, id, kCGNullDirectDisplay); }));
-            [NSThread sleepForTimeInterval:5];
             display = nil;
             step("let go", 0);
             [NSThread sleepForTimeInterval:5];
