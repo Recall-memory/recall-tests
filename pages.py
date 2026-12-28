@@ -266,25 +266,22 @@ class Helper:
         return self.answer()
 
 
-def trusted(copy, first):
-    if copy["plain"][0] != 0:
-        return False
-    if copy["strict"][0] == 0:
-        return True
-    return first["plain"][0] == 0 and first["strict"][0] not in (0, None) and copy["strict"] == first["strict"]
-
-
 def signed(app, original, team):
     told = {}
-    for name, one in (("copy", app), ("original", original)):
-        rule = f'-R=anchor apple generic and certificate leaf[subject.OU] = "{team}"'
-        told[name] = {}
-        for kind, how in (("strict", ["--strict"]), ("plain", [rule])):
-            code, words = run("/usr/bin/codesign", "--verify", "--deep", "--verbose=2", *how, one, limit=300)
-            told[name][kind] = [code, sorted(row.replace(str(one), "APP")[:300] for row in words.splitlines())[:12]]
-        if told["copy"]["strict"][0] == 0:
-            break
-    return trusted(told["copy"], told.get("original")), told
+    rule = f'-R=anchor apple generic and certificate leaf[subject.OU] = "{team}"'
+
+    def ask(name, kind, *how):
+        code, words = run("/usr/bin/codesign", "--verify", "--deep", *how, app if name == "copy" else original, limit=300)
+        told[f"{name} {kind}"] = [code, sorted({re.sub(r" found on .*", "", row.split(": ", 1)[-1])[:160] for row in words.splitlines()})[:4]]
+        return code == 0
+
+    first = ask("copy", "strict", "--strict")
+    if not first and any("com.apple.FinderInfo" in row or "Finder information" in row for row in told["copy strict"][1]):
+        ask("original", "strict", "--strict")
+        run("/usr/bin/xattr", "-dr", "com.apple.FinderInfo", app, limit=300)
+        told["Finder marks taken off the copy"] = True
+        first = ask("copy", "strict again", "--strict")
+    return all([first, ask("copy", "plain", rule), ask("original", "plain", rule)]), told
 
 
 class Browser:
@@ -643,9 +640,19 @@ def check():
         same(moves(last, **more), wanted)
 
     same(judged_moves([{**move, "window address": {"none": 9}}] * 30)["link 0"]["window address"], "never given")
-    fine, odd, bad = [0, []], [1, ["APP: x"]], [1, ["APP: y"]]
-    for copy, first, wanted in (((fine, fine), None, True), ((odd, fine), (odd, fine), True), ((odd, fine), (fine, fine), False), ((odd, fine), (bad, fine), False), ((odd, bad), (odd, bad), False), ((fine, bad), None, False)):
-        same(trusted(dict(zip(("strict", "plain"), copy)), first and dict(zip(("strict", "plain"), first))), wanted)
+    answers = []
+
+    def signature(*codes):
+        nonlocal answers
+        answers = [(code, "x: resource fork, Finder information, or similar detritus not allowed" if code else "") for code in codes]
+        return signed("A", "B", "T")[0]
+
+    real = globals()["run"]
+    globals()["run"] = lambda *command, **_: (0, "") if "xattr" in command[0] else answers.pop(0)
+    for codes, wanted in (((0, 0, 0), True), ((1, 1, 0, 0, 0), True), ((1, 1, 1, 0, 0), False), ((0, 1, 0), False), ((0, 0, 1), False)):
+        same(signature(*codes), wanted)
+        same(answers, [])
+    globals()["run"] = real
     place = {"setup": "frame", "ready": True, "told": None, "missing": 0, "unmarked": 0, "longest": 0, "unanswered": 0}
     for last, count, wanted in (({}, 30, "listed"), ({}, 29, "unclear"), ({"ready": False}, 30, "unclear"), ({"missing": 2, "unmarked": 1}, 30, "not listed"), ({"missing": 2}, 30, "shown as missing")):
         same(judged_places([place] * (count - 1) + [{**place, **last}])["frame"]["result"], wanted)
