@@ -257,6 +257,51 @@ final class Reader {
         return ["error": "no new window"]
     }
 
+    func look(_ queue: inout [AXUIElement], _ read: inout Int, _ silent: inout Int) -> AXUIElement? {
+        let end = DispatchTime.now().uptimeNanoseconds + 100_000_000
+        while !queue.isEmpty, read < 300, DispatchTime.now().uptimeNanoseconds < end {
+            let node = queue.removeFirst()
+            read += 1
+            AXUIElementSetMessagingTimeout(node, 0.25)
+            guard let both = several(node, ["AXRole", "AXChildren"]) else {
+                silent += 1
+                continue
+            }
+            let role = both[0] as? String ?? ""
+            if role == "AXWebArea" { continue }
+            if role == "AXTextField" { return node }
+            queue += both[1] as? [AXUIElement] ?? []
+        }
+        return nil
+    }
+
+    func timed(goesOn: Bool) -> [String: Any] {
+        let end = Date().addingTimeInterval(4)
+        while Date() < end {
+            let listed = value(app, "AXWindows") as? [AXUIElement] ?? []
+            guard let window = listed.first(where: { one in !known.contains { CFEqual($0, one) } }) else {
+                usleep(10_000)
+                continue
+            }
+            known = listed
+            let began = Date()
+            var queue = [window]
+            var (read, silent, looks) = (0, 0, 0)
+            while Date().timeIntervalSince(began) < 12 {
+                looks += 1
+                let lookedAt = Date()
+                if look(&queue, &read, &silent) != nil {
+                    return ["ms": Int(Date().timeIntervalSince(began) * 1000), "looks": looks, "silent": silent, "found": true]
+                }
+                if !goesOn || queue.isEmpty || read >= 300 { (queue, read) = ([window], 0) }
+                let pause = goesOn ? 0.25 : max(0, 2 - Date().timeIntervalSince(lookedAt))
+                usleep(UInt32(pause * 1_000_000))
+            }
+            return ["ms": 12_000, "looks": looks, "silent": silent, "found": false]
+        }
+        return ["error": "no new window"]
+    }
+
     func batch() -> [String: Any] {
         let listed = value(app, "AXWindows") as? [AXUIElement] ?? []
         let new = listed.filter { one in !known.contains { CFEqual($0, one) } }
@@ -313,6 +358,8 @@ func serveReads() {
         case "mark": line(reader!.1.mark())
         case "fresh": line(reader!.1.fresh())
         case "batch": line(reader!.1.batch())
+        case "again": line(reader!.1.timed(goesOn: false))
+        case "onward": line(reader!.1.timed(goesOn: true))
         default: line(reader!.1.read())
         }
     }

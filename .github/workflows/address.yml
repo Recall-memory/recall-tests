@@ -1,8 +1,8 @@
-name: Window time
+name: Window ways
 
 on:
   push:
-    branches: [test/window-time]
+    branches: [test/window-ways]
 
 permissions:
   contents: read

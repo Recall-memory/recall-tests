@@ -12,8 +12,7 @@ BROWSERS = {
     "Microsoft Edge": ("com.microsoft.edgemac", "edge"),
 }
 TABS = (1, 60)
-PHASE = 100
-BATCHES = 40
+PHASE = 140
 notes, seen = [], {}
 
 
@@ -108,58 +107,30 @@ def middle_and_worst(values):
 
 
 def phase(look, hands, bundle, name, tabs, load):
-    rows, missing = [], 0
+    rows, missing, turn = {"again": [], "onward": []}, 0, 0
     until = time.time() + PHASE
     look("mark " + bundle)
     while time.time() < until:
+        way = ("again", "onward", "onward", "again")[turn % 4]
+        turn += 1
         hands("key 45 cmd")
-        row = json.loads(look("fresh " + bundle))
+        row = json.loads(look(f"{way} {bundle}"))
         if "error" in row:
             missing += 1
             look("mark " + bundle)
             continue
-        rows.append(row)
+        rows[way].append(row)
         hands("key 13 cmd")
         time.sleep(0.25)
         look("mark " + bundle)
-    slow = [row for row in rows if row["first_us"] > 100_000]
-    twice = [row for row in slow if row["second_us"] > 100_000]
-    note("WINDOWS", name, "tabs", tabs, "load", load, json.dumps({
-        "new_windows": len(rows), "not_seen": missing, "first_over_100_ms": len(slow), "first_over_200_ms": sum(row["first_us"] > 200_000 for row in rows), "second_over_200_ms": sum(row["second_us"] > 200_000 for row in slow), "two_in_a_row": len(twice),
-        "first_us": middle_and_worst([row["first_us"] for row in rows]),
-        "second_us": middle_and_worst([row["second_us"] for row in rows]),
-        "questions": 20 * sum("unanswered" in row for row in rows),
-        "unanswered": sum(row.get("unanswered", 0) for row in rows),
-        "slowest_question_us": middle_and_worst([row["question_slowest_us"] for row in rows if "question_slowest_us" in row]),
-        "question_over_250_ms": sum(row.get("question_slowest_us", 0) > 250_000 for row in rows),
-        "first_without_field": sum(not row["first_found"] for row in rows),
-        "second_without_field": sum(not row["second_found"] for row in rows),
-    }))
-
-
-def batches(look, hands, bundle, name, tabs, load):
-    first, second, without, rounds = [], [], 0, 0
-    until = time.time() + BATCHES
-    while time.time() < until:
-        look("mark " + bundle)
-        for _ in range(10):
-            hands("key 45 cmd")
-        time.sleep(0.3)
-        row = json.loads(look("batch " + bundle))
-        first += row["first_us"]
-        second += row["second_us"]
-        without += row["first_without_field"]
-        rounds += 1
-        for _ in row["first_us"]:
-            hands("key 13 cmd")
-        time.sleep(1)
-    pairs = list(zip(first, second))
-    note("AT ONCE", name, "tabs", tabs, "load", load, json.dumps({
-        "rounds": rounds, "new_windows": len(first), "first_over_100_ms": sum(one > 100_000 for one in first),
-        "first_over_200_ms": sum(one > 200_000 for one in first),
-        "two_in_a_row": sum(one > 100_000 and other > 100_000 for one, other in pairs),
-        "first_us": middle_and_worst(first), "second_us": middle_and_worst(second), "first_without_field": without,
-    }))
+    for way, found in rows.items():
+        times = [row["ms"] for row in found]
+        note("WAY", way, name, "tabs", tabs, "load", load, json.dumps({
+            "new_windows": len(found), "not_seen": missing, "one_look": sum(row["looks"] == 1 for row in found),
+            "over_1_s": sum(ms > 1000 for ms in times), "over_2_s": sum(ms > 2000 for ms in times), "over_3_s": sum(ms > 3000 for ms in times), "over_5_s": sum(ms > 5000 for ms in times),
+            "never": sum(not row["found"] for row in found), "with_silence": sum(row["silent"] > 0 for row in found),
+            "ms": middle_and_worst(times), "looks": middle_and_worst([row["looks"] for row in found]),
+        }))
 
 
 def main():
@@ -187,7 +158,6 @@ def main():
                 time.sleep(3)
                 try:
                     phase(look, hands, bundle, name, tabs, load)
-                    batches(look, hands, bundle, name, tabs, load)
                     played += 1
                 except (ValueError, KeyError) as problem:
                     note("PHASE BROKEN", name, tabs, load, repr(problem))
