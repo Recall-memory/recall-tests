@@ -246,8 +246,9 @@ struct AskQuestion: Equatable, Sendable {
         for (index, positions) in places.enumerated() {
             for position in positions { owner[position] = index }
         }
+        let starts = words.map(\.first)
         if time != nil, phrases.isEmpty,
-            terms.allSatisfy({ Self.overviews.contains($0.shown.lowercased()) })
+            places.joined().allSatisfy({ Self.asksForOverview(keys, starts, at: $0) })
         {
             terms = []
             return
@@ -383,15 +384,57 @@ struct AskQuestion: Equatable, Sendable {
         let pieces = keys.flatMap { $0.split(separator: " ").map(String.init) }
         let between: Set<String> = ["just", "ve", "have", "already"]
         let verbs: Set<String> = ["say", "said", "saying", "mention", "mentioned"]
-        for index in pieces.indices where pieces[index] == "i" {
+        for index in pieces.indices.dropFirst() where pieces[index] == "i" {
+            guard ["did", "have", "had", "was", "what", "everything"].contains(pieces[index - 1])
+            else { continue }
             let next = pieces.dropFirst(index + 1).first(where: { !between.contains($0) })
             if let next, verbs.contains(next) { return true }
         }
         return false
     }
 
-    private static let overviews: Set<String> = [
-        "summarize", "summarise", "summary", "recap", "doing", "working",
+    private static func asksForOverview(_ keys: [String], _ starts: [Bool], at position: Int)
+        -> Bool
+    {
+        let key = keys[position]
+        if ["doing", "working"].contains(key) {
+            return position > 0 && ["i", "we", "been"].contains(keys[position - 1])
+        }
+        if ["quick", "short", "brief", "need", "want"].contains(key)
+            || overviewVerbs.contains(key)
+        {
+            let next = keys.indices.dropFirst(position + 1).first {
+                !overviewFillers.contains(keys[$0])
+            }
+            guard let next, ["summary", "recap"].contains(keys[next]) else { return false }
+            return asksForOverview(keys, starts, at: next)
+        }
+        guard ["summarize", "summarise", "summary", "recap"].contains(key) else { return false }
+        var index = position
+        func back() -> String? {
+            guard index > 0, !starts[index] else { return nil }
+            index -= 1
+            return keys[index]
+        }
+        func backPastFillers() -> String? {
+            var word = back()
+            while let filler = word, overviewFillers.contains(filler) { word = back() }
+            return word
+        }
+        var word = backPastFillers()
+        if let verb = word, overviewVerbs.contains(verb) { word = backPastFillers() }
+        guard let asker = word else { return true }
+        if ["need", "want"].contains(asker) { return back() == "i" }
+        guard ["you", "we", "i"].contains(asker), let modal = back() else { return false }
+        return ["can", "could", "would", "will"].contains(modal)
+    }
+
+    private static let overviewFillers: Set<String> = [
+        "a", "an", "quick", "short", "brief", "me", "us", "just", "please",
+    ]
+
+    private static let overviewVerbs: Set<String> = [
+        "give", "make", "write", "do", "show", "send", "get", "have",
     ]
 
     static func fold(_ text: String) -> [String] {

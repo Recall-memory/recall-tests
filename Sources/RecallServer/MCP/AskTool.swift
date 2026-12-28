@@ -12,7 +12,7 @@ enum AskTool {
     static let fieldBytes = 120
     static let replyBytes = 16_384
     static let idAllowance = 64
-    static let maxSearches = 20
+    static let maxSearches = 21
     static let checkBudget = 20
     static let context: TimeInterval = 60
 
@@ -353,7 +353,8 @@ enum AskTool {
         }
         if question.asksOnlyTime, let range = askedSpan(question, in: scope) {
             var newest: [Record] = []
-            if scope.screen, question.source != .audio {
+            let source = scope.screen && scope.audio ? question.source : nil
+            if scope.screen, source != .audio {
                 lookups += 1
                 newest += try database.moments.latestMoments(
                     from: range.since,
@@ -362,7 +363,7 @@ enum AskTool {
                     limit: per
                 ).map { .screen($0) }
             }
-            if scope.audio, question.source != .screen {
+            if scope.audio, source != .screen {
                 lookups += 1
                 newest += try database.transcripts.latestSegments(
                     from: range.since,
