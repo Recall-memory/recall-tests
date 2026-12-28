@@ -58,20 +58,6 @@ func key(_ code: CGKeyCode, _ flags: CGEventFlags) {
     }
 }
 
-func type(_ text: String) {
-    let source = CGEventSource(stateID: .hidSystemState)
-    for letter in text {
-        let unit = Array(String(letter).utf16)
-        for down in [true, false] {
-            let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
-            event?.flags = []
-            event?.keyboardSetUnicodeString(stringLength: unit.count, unicodeString: unit)
-            event?.post(tap: .cghidEventTap)
-        }
-        usleep(30_000)
-    }
-}
-
 func openMenu(_ pid: Int32) -> [(String, AXUIElement)] {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 3)
@@ -195,16 +181,12 @@ case "leave":
         usleep(50_000)
     }
     print("LEAVE none")
-case "return" where args.count == 3:
-    key(53, [])
-    sleep(2)
-    type(args[2])
-    key(36, [])
-    for _ in 0..<60 {
-        if !isLocked() { break }
-        usleep(100_000)
+case "nudge":
+    for place in [CGPoint(x: 400, y: 300), CGPoint(x: 410, y: 305)] {
+        CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: place, mouseButton: .left)?.post(tap: .cghidEventTap)
+        usleep(50_000)
     }
-    print("RETURN \(!isLocked())")
+    print("NUDGE")
 default:
     print("unknown")
 }

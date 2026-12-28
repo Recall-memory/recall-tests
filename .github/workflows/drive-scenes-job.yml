@@ -14,7 +14,7 @@ permissions:
 jobs:
   play:
     runs-on: ${{ inputs.mac }}
-    timeout-minutes: 120
+    timeout-minutes: 145
     env:
       APP_COMMIT: cea044fd280720a3278322b077aced658f5b3e98
     steps:
@@ -46,7 +46,7 @@ jobs:
           P
           swift build --product recall
       - name: Play the scenes
-        timeout-minutes: 95
+        timeout-minutes: 115
         run: |
           export SAVED_READER="$RUNNER_TEMP/src/.build/debug/recall"
           caffeinate -d -i /usr/bin/python3 -B Tests/DriveScenes/scenes.py zip/Recall-test-only.zip ${{ inputs.scenes }}

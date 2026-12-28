@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Plays scenes with a made-up network drive and counts what a made-up Recall history saved. Only on a throwaway cloud Mac."""
-import json, os, pathlib, plistlib, re, secrets, shutil, signal, subprocess, sys, threading, time, traceback
+import json, os, pathlib, plistlib, re, shutil, signal, subprocess, sys, threading, time, traceback
 
 
 def answer_of(*command):
@@ -21,10 +21,9 @@ READER, COMMIT = pathlib.Path(os.environ["SAVED_READER"]), os.environ["APP_COMMI
 HANDS, TOOL, SHARE, DRIVE = WORK / "hands", WORK / "tool", WORK / "share", WORK / "drive"
 LEAVE_OUT, EVERY = "Leave private windows out", "Record private windows too"
 OUT = pathlib.Path(os.environ["RUNNER_TEMP"]) / "sealed"
-LATE, LONGEST, LAST_START, STARTED = 2.0, 900, 4200, time.time()
+LATE, LONGEST, LAST_START, STARTED = 2.0, 900, 5700, time.time()
 LEAST_WAIT = 60
-secret = secrets.token_hex(8)
-can_return, lines, results = False, [], []
+is_locked, lines, results = False, [], []
 
 
 def say(*words):
@@ -152,28 +151,6 @@ def prepare():
     return shared
 
 
-def try_the_lock():
-    name = answer_of("/usr/bin/id", "-un")
-    for what, command in (("set", ("sudo", "/usr/bin/dscl", ".", "-passwd", f"/Users/{name}", secret)), ("works", ("/usr/bin/dscl", ".", "-authonly", name, secret))):
-        code, text, _ = run(*command, limit=30)
-        note("LOCK password", what, code, text.replace(secret, "...").replace("\n", " ")[-200:])
-    if code != 0 or not {kind for kind, _ in SCENES} & {"leave", "front"}:
-        return False
-    left = hands("leave")
-    time.sleep(3)
-    back = come_back()
-    note("LOCK", left, "back", back)
-    return back
-
-
-def come_back():
-    for _ in range(3):
-        if hands("return", secret).endswith("true"):
-            return True
-        time.sleep(3)
-    return False
-
-
 def talk():
     script = WORK / "talk.sh"
     script.write_text(f"#!/bin/bash\nwhile true; do /usr/bin/afplay '{WORK}/voice.wav'; sleep 1; done\n")
@@ -297,11 +274,13 @@ class Recall:
         run(APP / "recall", "quit", env=self.env)
         self.wait(45)
 
-    def wait(self, limit):
+    def wait(self, limit, ends=True):
         try:
             self.process.wait(limit)
             return True
         except subprocess.TimeoutExpired:
+            if not ends:
+                return False
             self.process.kill()
             try:
                 self.process.wait(20)
@@ -377,25 +356,48 @@ class Recall:
 
 
 def holds(recall):
-    file = WORK / "threads.txt"
-    quietly("sudo", "/bin/rm", "-f", file)
+    file = WORK / f"threads-{time.time():.2f}.txt"
     run("sudo", "/usr/bin/sample", recall.pid, "1", "-mayDie", "-file", file, limit=60)
     text = file.read_text(errors="replace") if file.exists() else ""
     if not text:
         note("  NO THREADS")
         return None
-    found, others, label = [], [], ""
+    threads = []
     for line in text.splitlines():
-        head = re.match(r"\s+\d+ Thread_\S+(.*)", line)
+        head = re.match(r"\s+(\d+) Thread_\S+(.*)", line)
         if head:
-            label = head[1].split(":")[-1].strip().split("  ")[0] or "no name"
-        elif "proc_pidpath" in line and label not in found:
-            found.append(label)
-        elif re.search(r"\b(stat|open|access|getattrlist|realpath|__proc_info)\b", line) and label not in others:
-            others.append(label)
-    if not found and others:
-        note("  OTHER QUESTIONS", others)
+            threads.append({"name": head[2].split(":")[-1].strip().split("  ")[0] or "no name", "looks": int(head[1]), "path": False, "file": False})
+            continue
+        step = re.match(r"[\s+!:|]*(\d+) (\S+)  ?\(in ([^)]*)\)", line)
+        if threads and step and int(step[1]) >= 0.9 * threads[-1]["looks"]:
+            threads[-1]["path"] |= step[2] == "proc_pidpath"
+            threads[-1]["file"] |= step[3] == "libsystem_kernel.dylib" and re.search(r"stat|open|access|getattrlist|getdirentries|readlink|fsctl", step[2]) is not None
+    found = list(dict.fromkeys(one["name"] for one in threads if one["path"]))
+    counts = {}
+    for one in threads:
+        row = counts.setdefault(one["name"], [0, 0, 0])
+        row[0] += one["path"]
+        row[1] += one["file"] and not one["path"]
+        row[2] += 1
+    note("  THREADS", len(threads), "by path, by file, all", json.dumps({name: row for name, row in counts.items() if row[0] or row[1] or "cooperative" in name}))
     return found
+
+
+def what_plays():
+    playing = False
+    for _ in range(15):
+        playing = quietly("/usr/bin/pgrep", "-x", "afplay") == 0
+        if playing:
+            break
+        time.sleep(0.1)
+    return {"screen": pid_of("Clock") > 0, "voice": playing}
+
+
+def tally(rows, since, until):
+    pictures = [float(row[2]) for row in rows if row[0] == "PICTURE"]
+    texts = [(float(row[1]), float(row[2])) for row in rows if row[0] == "TEXT"]
+    sounds = [(float(row[1]), float(row[2])) for row in rows if row[0] == "SOUND"]
+    return [sum(since < at <= until for at in pictures), sum(any(since < at <= until for at in one) for one in texts), sum(new <= until and stop > since for new, stop in sounds)]
 
 
 class Scene:
@@ -409,7 +411,7 @@ class Scene:
     def play(self):
         note("SCENE", self.name)
         self.marks["began"] = time.time()
-        self.closed, self.replies, self.ready, self.before = [], None, False, {}
+        self.closed, self.replies, self.ready, self.before, self.looks, self.saved_by_then = [], None, False, {}, [], None
         talk()
         quietly("/usr/bin/open", "-g", WORK / "Clock.app")
         terminal()
@@ -420,27 +422,29 @@ class Scene:
         self.stay = None
         if self.kind != "plain" and not check(f"{self.name}: the drive is there", mount()):
             return
-        if self.kind == "front":
+        if self.kind in ("front", "shut"):
             quietly("/usr/bin/open", "-g", DRIVE / "Drive.app")
             self.stay, _ = start_late()
         if self.kind == "swap" and not self.choose_every():
             return
         quietly("/usr/bin/open", "-a", "Terminal")
         self.mark("ready")
-        time.sleep(30 if self.kind in ("front", "late") else 70)
+        time.sleep(30 if self.kind in ("front", "shut", "late", "calm") else 70)
         if self.kind == "plain":
             self.ready = True
             self.do_rest()
             self.do_end()
             return
-        if self.kind == "front":
+        if self.kind == "calm":
+            return self.do_calm()
+        if self.kind in ("front", "shut"):
             if not check(f"{self.name}: the drive is cut off", cut()):
                 return
             self.mark("cut")
             if check(f"{self.name}: the path is away", silent_after(self.stay.pid) is not None):
                 self.mark("away_path")
                 self.ready = True
-                self.do_front()
+                getattr(self, "do_" + self.kind)()
             return
         if not check(f"{self.name}: the scene is ready", any(self.meet() for _ in range(3))):
             return
@@ -499,10 +503,11 @@ class Scene:
         while time.time() < until:
             note("  SAYS", round(time.time() - self.marks["began"]), self.recall.video()[:110])
             self.recall.top(round(time.time() - self.marks["began"]))
+            holds(self.recall)
             time.sleep(every)
 
     def back(self, name="back"):
-        if self.kind not in ("front", "away") and self.recall.process.poll() is None:
+        if self.kind != "away" and self.recall.process.poll() is None:
             self.waits_at_back = holds(self.recall)
             note("  WAITS BEFORE THE DRIVE IS BACK", self.waits_at_back)
         connect()
@@ -528,10 +533,26 @@ class Scene:
             return check(f"{self.name}: {name} was pressed", pressed is not None)
         return True
 
+    def do_calm(self):
+        os.kill(self.recall.pid, signal.SIGSTOP)
+        try:
+            self.stay, shown = start_late()
+            time.sleep(4)
+        finally:
+            os.kill(self.recall.pid, signal.SIGCONT)
+        self.mark("met")
+        self.ready = shown
+        note("  PLAYS", what_plays(), "window", shown, "waits", holds(self.recall))
+        hands("nudge")
+        time.sleep(80)
+
     def do_still(self):
         self.watch(230)
+        note("  PLAYS", what_plays())
+        self.saved_by_then = self.recall.saved(self.marks["began"], time.time() + 5)
         self.back()
-        time.sleep(45)
+        hands("nudge")
+        time.sleep(60)
 
     def look_before(self, name):
         recall = self.recall
@@ -539,6 +560,7 @@ class Scene:
         if was_at_rest:
             recall.command("resume")
         since, kept = time.time(), recall.kept()
+        hands("nudge")
         time.sleep(10)
         rows, after = recall.saved(self.marks["began"], time.time() + 5) or [], recall.kept()
         self.before[name] = {
@@ -548,8 +570,15 @@ class Scene:
             "texts": sum(row[0] == "TEXT" and max(map(float, row[1:])) >= since for row in rows),
             "sounds": sum(row[0] == "SOUND" and float(row[2]) >= since for row in rows),
         }
-        if self.kind not in ("front", "plain"):
+        self.before[name]["plays"] = what_plays()
+        if self.kind != "plain":
             self.before[name]["waits"] = holds(recall)
+
+    def look_now(self, name):
+        first = self.before[name] = {"at_rest": self.recall.control().get("paused") is True, "pictures": 0, "texts": 0, "sounds": 0}
+        look = threading.Thread(target=lambda: first.update(plays=what_plays(), waits=holds(self.recall)), daemon=True)
+        look.start()
+        self.looks.append(look)
 
     def look_during(self, name):
         if name in self.before:
@@ -568,6 +597,7 @@ class Scene:
             time.sleep(35)
         if self.click("Resume Recording", "again", "control.json"):
             self.closed.append(("rest", "again"))
+            hands("nudge")
             time.sleep(40)
 
     def do_late(self):
@@ -578,9 +608,13 @@ class Scene:
         if not self.click("Quit Recall", "end"):
             self.ready = False
             return
-        left = self.recall.wait(120)
+        left, later = self.recall.wait(120, self.stay is None), None
+        if not left and self.stay:
+            self.back()
+            if self.recall.wait(60):
+                later = round(time.time() - self.marks["back"], 1)
         self.mark("gone")
-        self.ended = [round(self.marks["gone"] - self.marks["end"], 1), left]
+        self.ended = [round(self.marks["gone"] - self.marks["end"], 1), left, later]
         first = self.recall.saved(self.marks["began"], time.time() + 600)
         time.sleep(10)
         second = self.recall.saved(self.marks["began"], time.time() + 600)
@@ -588,13 +622,15 @@ class Scene:
         check(f"{self.name}: Recall ended by itself", left, f"after {self.marks['gone'] - self.marks['end']:.1f} s")
         self.recall.history(self.marks["began"])
         if self.stay:
-            self.back()
+            if "back" not in self.marks:
+                self.back()
             time.sleep(10)
             self.mark("opened")
             self.recall.open()
             self.closed.append(("end", "opened"))
             check(f"{self.name}: video starts again", self.recall.wait_until_filming())
-            time.sleep(20)
+            hands("nudge")
+            time.sleep(30)
         else:
             self.closed.append(("end", "done"))
 
@@ -613,17 +649,29 @@ class Scene:
         note("  SAYS", recall.video()[:110])
         self.back()
         self.closed.append(("swapped", "back"))
+        hands("nudge")
         time.sleep(45)
 
     def do_leave(self):
         self.look_before("left")
-        self.lock("left")
+        self.lock_and_stay("left")
+
+    def do_shut(self):
+        self.end_the_app()
+        self.look_now("left")
+        self.lock_and_stay("left")
+
+    def lock_and_stay(self, name):
+        global is_locked
+        is_locked = True
+        if not self.lock(name):
+            self.ready = False
+            return
         time.sleep(25)
-        self.look_during("left")
+        self.look_during(name)
         self.back()
         time.sleep(25)
-        if self.unlock("left", "returned"):
-            time.sleep(40)
+        self.closed.append((name, "done"))
 
     def lock(self, name):
         words = hands("leave").split()
@@ -631,15 +679,6 @@ class Scene:
             self.mark(name, float(words[1]))
             return True
         return False
-
-    def unlock(self, name, following):
-        asked = time.time()
-        if not can_return or not check(f"{self.name}: the screen is unlocked", come_back()):
-            self.closed.append((name, "done"))
-            return False
-        self.mark(following, asked)
-        self.closed.append((name, following))
-        return True
 
     def do_away(self):
         for name, command, limit in (("the way Finder does it", (HANDS, "eject", DRIVE), 40), ("by diskutil", ("/usr/sbin/diskutil", "unmount", DRIVE), 40), ("by diskutil with force", ("/usr/sbin/diskutil", "unmount", "force", DRIVE), 60)):
@@ -650,11 +689,15 @@ class Scene:
                 self.mark("away")
                 break
         note("  THE PROGRAM", "runs" if self.stay.poll() is None else "ended", run(TOOL, "ask", self.stay.pid, limit=10)[1])
-        self.watch(45)
-        self.back()
+        note("  WAITS AFTERWARDS", holds(self.recall))
+        hands("nudge")
+        self.watch(90)
+        note("  PLAYS", what_plays())
+        note("  WAITS AT THE END", holds(self.recall))
+        connect()
 
-    def do_front(self):
-        recall, program = self.recall, pid_of("Drive")
+    def end_the_app(self):
+        program = pid_of("Drive")
         check(f"{self.name}: the app of the drive runs", program > 0)
         for way in ("soft", "hard"):
             asked = time.time()
@@ -671,7 +714,11 @@ class Scene:
         self.replies = []
         poller = threading.Thread(target=self.poll, daemon=True)
         poller.start()
-        self.look_before("rest")
+
+    def do_front(self):
+        recall = self.recall
+        self.end_the_app()
+        self.look_now("rest")
         before, asked = recall.when("control.json"), time.time()
         press = subprocess.Popen([str(HANDS), "menu", str(recall.pid), "Pause Recording"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         while time.time() - asked < 20 and not (recall.when("control.json") > before and recall.control().get("paused") is True):
@@ -688,14 +735,6 @@ class Scene:
         else:
             press.kill()
             self.mark("not_received", asked)
-        if can_return:
-            self.look_before("left")
-        if can_return and self.lock("left"):
-            time.sleep(12)
-            self.look_during("left")
-            if not self.unlock("left", "returned"):
-                return
-            recall.command("call-mode", "on")
         self.look_before("told")
         asked = time.time()
         if recall.command("pause"):
@@ -706,7 +745,8 @@ class Scene:
         self.mark("resumed")
         self.closed.append(("told", "resumed"))
         recall.command("resume")
-        time.sleep(25)
+        hands("nudge")
+        time.sleep(35)
 
     def poll(self):
         while self.replies is not None and self.recall.process.poll() is None:
@@ -723,6 +763,8 @@ class Scene:
 
     def finish(self):
         recall = getattr(self, "recall", None)
+        for look in self.looks:
+            look.join(60)
         self.mark("done")
         connect()
         time.sleep(4)
@@ -766,7 +808,11 @@ class Scene:
         unread = sum(kind == "unread" for kind, _, _ in videos)
         for kind, start, end in videos:
             note("  VIDEO", kind, round(start - self.marks["began"], 1), round(end - self.marks["began"], 1))
-        found = {"scene": self.name, "ready": self.ready, "videos": len(videos), "videos_unread": unread, "waits_at_back": getattr(self, "waits_at_back", None), "unclear": ["video"] * (unread > 0), "saved": {"pictures": len(pictures), "texts": len(texts), "sounds": len(sounds)}, "after": {}}
+        going = max(self.marks.get(name, 0) for name in ("back", "again", "opened", "away", "resumed"))
+        going = self.marks.get("away", self.marks.get("met", 0) if self.kind == "calm" else going)
+        early = tally(rows, self.marks["began"], self.marks.get("cut", self.marks["done"]))
+        again = tally(rows, going, self.marks["done"]) if going and self.kind not in ("leave", "shut") else None
+        found = {"scene": self.name, "before_the_cut": early, "going_on_again": again, "ready": self.ready, "videos": len(videos), "videos_unread": unread, "waits_at_back": getattr(self, "waits_at_back", None), "unclear": ["video"] * (unread > 0), "saved": {"pictures": len(pictures), "texts": len(texts), "sounds": len(sounds)}, "after": {}}
         for closed, opened in self.closed:
             if closed in self.marks and opened in self.marks:
                 start, end = self.marks[closed] + LATE, self.marks[opened]
@@ -781,7 +827,9 @@ class Scene:
                     first["texts"] = max(first["texts"], sum(any(at - 10 <= one <= at for one in both) for both in texts))
                     first["sounds"] = max(first["sounds"], sum(new <= at and stop >= at - 10 for new, stop in sounds))
                 came = first and first["pictures"] + first["texts"] + first["sounds"] > 0
-                if not came or first["at_rest"] or first.get("at_rest_during") or not first.get("waits", True):
+                hangs = first and first.get("waits") and all(first.get("plays", {"nothing": False}).values()) and all(early) and (again is None or all(again))
+                counts = {"plain": came, "front": came or hangs, "shut": came or hangs}.get(self.kind, hangs)
+                if not counts or first["at_rest"] or first.get("at_rest_during"):
                     found["unclear"].append(closed)
                 found["after"][closed] = {"late": late, "before": first}
                 check(f"{self.name}: nothing from more than {LATE:.0f} s after {closed}", not any(late.values()), json.dumps(late))
@@ -789,16 +837,22 @@ class Scene:
             end, gone, until = self.marks["end"], self.marks["gone"], self.marks.get("opened", self.marks["done"])
             last = lambda times: round(max((at - end for at in times if end < at <= until), default=0), 1)
             found["quit"] = {
-                "ended_after": self.ended[0], "by_itself": self.ended[1],
+                "ended_after": self.ended[0], "by_itself": self.ended[1], "by_itself_after_the_drive_was_back": self.ended[2],
                 "pictures_for": last(pictures), "texts_for": last([at for one in texts for at in one]), "sounds_for": last([stop for new, stop in sounds if new <= until]),
                 "after_the_end": sum(gone < at <= until for at in pictures) + sum(any(gone < at <= until for at in one) for one in texts) + sum(new <= until and stop > gone for new, stop in sounds),
                 "rows_added_after_the_end": self.grew,
             }
+        if again:
+            first_of = lambda times: min((round(at - going, 1) for at in times if at > going), default=None)
+            found["first_again"] = [first_of(pictures), first_of([at for one in texts for at in one]), first_of([new for new, _ in sounds])]
+        if self.saved_by_then is not None:
+            since, until = self.marks["met"], self.marks["back"]
+            found["from_the_hanging_time"] = {"before_the_drive_was_back": tally(self.saved_by_then, since, until), "at_the_end": tally(rows, since, until)}
         if self.kind == "plain" or not self.ready:
             return self.keep(found)
-        start = max(self.marks.get(name, 0) for name in ("back", "again", "opened", "returned", "away", "resumed"))
-        start = self.marks.get("away", start)
-        after = [at - start for at in pictures if at > start]
+        if again is None:
+            return self.keep(found)
+        after = [at - going for at in pictures if at > going]
         found["goes_on"] = [len(after), round(min(after, default=-1), 1)]
         check(f"{self.name}: video goes on afterwards", len(after) >= 8, f"{len(after)}, first after {min(after, default=-1):.1f} s")
         if self.replies is not None:
@@ -816,7 +870,6 @@ def too_long(*_):
 
 SHARED = prepare()
 note(hands("access"))
-can_return = try_the_lock()
 signal.signal(signal.SIGALRM, too_long)
 signal.alarm(LONGEST)
 try:
@@ -828,6 +881,9 @@ seal()
 for number, (kind, mode) in enumerate(SCENES if it_waits else [], 1):
     if time.time() - STARTED > LAST_START:
         note("NO TIME LEFT for", number, kind, mode)
+        continue
+    if is_locked:
+        note("THE SCREEN IS LOCKED, not played:", number, kind, mode)
         continue
     scene = Scene(kind, mode, number)
     for step in (scene.play, scene.finish):
