@@ -43,7 +43,8 @@ if [ "$kind" = mac ]; then
   sudo -n safaridriver --enable; safaridriver -p 4455 > "$p/safaridriver.txt" 2>&1 &
   driver=$!; sleep 3
   for v in moving:moving; do
-    perl -e 'alarm shift; exec @ARGV' 300 python3 -I "$here/safari.py" "$local/${v%:*}/" "$out/pics" "${v#*:}" || bad=1
+    swiftc -O "$here/wheel.swift" -o "$p/wheel"
+    perl -e 'alarm shift; exec @ARGV' 200 python3 -I "$here/sky.py" "$local/${v%:*}/" "$out/pics" "${v#*:}" "$p/wheel" || bad=1
   done
   kill "$driver" "$server"; echo "RESULT $bad"; exit "$bad"
 fi
