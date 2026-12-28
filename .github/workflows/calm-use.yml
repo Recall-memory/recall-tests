@@ -1,11 +1,11 @@
-name: Titles
+name: A calm quarter of an hour
 
 on:
   push:
-    branches: [test/titles-in-terminal]
+    branches: [test/calm-use]
 
 concurrency:
-  group: titles
+  group: calm-use
   cancel-in-progress: true
 
 permissions:
@@ -17,13 +17,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [after]
+        app: [before]
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Take the app's code from 1.0.10
+        run: |
+          git fetch -q --depth 1 origin 0848a7b03ae8d1fb1c1cd8f6c08737da2e87ee7d
+          git checkout -q FETCH_HEAD -- Sources
+          git diff --cached --stat
 
       - name: Build the app
         run: RECALL_CLOUD_JOB=1 Tests/GapRun/start.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/gaps" build
@@ -40,8 +46,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { app: after, plan: signs }
-          - { app: after, plan: names }
+          - { app: before, plan: calmchrome }
+          - { app: before, plan: coding }
     runs-on: macos-26
     timeout-minutes: 35
     steps:
@@ -54,8 +60,8 @@ jobs:
           name: app-${{ matrix.app }}
           path: ${{ runner.temp }}/app
 
-      - name: Count pictures while a title changes
+      - name: Count pictures while windows, pages and titles change
         run: |
-          echo "THE APP IS FROM ${{ matrix.app }} THE CHANGE"
+          echo "THE APP IS 1.0.10"
           RECALL_CLOUD_JOB=1 GAP_APP="$RUNNER_TEMP/app/app.tar" GAP_END=$(($(date +%s) + 1800)) \
             caffeinate -di Tests/GapRun/start.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/gaps" ${{ matrix.plan }}
