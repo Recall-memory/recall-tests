@@ -1,0 +1,42 @@
+name: Time to read the window list
+
+on:
+  push:
+    branches: [test/window-list-time]
+
+concurrency:
+  group: window-list-time-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  time:
+    name: ${{ matrix.mac }}
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build
+        run: xcrun swiftc -O -swift-version 5 Tests/WindowList/time.swift -o "$RUNNER_TEMP/time"
+      - name: Time
+        run: |
+          sw_vers -productVersion
+          sysctl -n hw.ncpu
+          for count in 10 60 200; do
+            caffeinate -d -i "$RUNNER_TEMP/time" "$count" "$count windows"
+          done
+          busy=()
+          for _ in $(seq "$(sysctl -n hw.ncpu)"); do
+            yes > /dev/null &
+            busy+=("$!")
+          done
+          trap 'kill "${busy[@]}"' EXIT
+          caffeinate -d -i "$RUNNER_TEMP/time" 60 "60 windows, busy processor"
