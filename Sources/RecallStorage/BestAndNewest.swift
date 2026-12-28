@@ -18,6 +18,7 @@ private func readsInOnePass(_ ftsQuery: String) -> Bool { ftsQuery.contains("*")
 extension MomentStore {
     package func bestAndNewest(
         _ query: String,
+        withMostOf terms: [String] = [],
         best: Int,
         newest: Int,
         app: String? = nil,
@@ -27,10 +28,12 @@ extension MomentStore {
         phrase: Bool = false,
         inOnePass: Bool? = nil
     ) throws -> BestAndNewest<SearchHit> {
-        guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else {
-            return BestAndNewest()
-        }
-        guard inOnePass ?? readsInOnePass(ftsQuery) else {
+        let wanted =
+            terms.isEmpty
+            ? SearchQuery.ftsQuery(from: query, phrase: phrase)
+            : SearchQuery.ftsQuery(withMostOf: terms)
+        guard let ftsQuery = wanted else { return BestAndNewest() }
+        guard !terms.isEmpty || (inOnePass ?? readsInOnePass(ftsQuery)) else {
             let hits = try search(
                 query,
                 limit: best,
@@ -206,6 +209,7 @@ extension MomentStore {
 extension TranscriptStore {
     package func bestAndNewest(
         _ query: String,
+        withMostOf terms: [String] = [],
         best: Int,
         newest: Int,
         since: Date? = nil,
@@ -214,10 +218,12 @@ extension TranscriptStore {
         phrase: Bool = false,
         inOnePass: Bool? = nil
     ) throws -> BestAndNewest<TranscriptHit> {
-        guard let ftsQuery = SearchQuery.ftsQuery(from: query, phrase: phrase) else {
-            return BestAndNewest()
-        }
-        guard inOnePass ?? readsInOnePass(ftsQuery) else {
+        let wanted =
+            terms.isEmpty
+            ? SearchQuery.ftsQuery(from: query, phrase: phrase)
+            : SearchQuery.ftsQuery(withMostOf: terms)
+        guard let ftsQuery = wanted else { return BestAndNewest() }
+        guard !terms.isEmpty || (inOnePass ?? readsInOnePass(ftsQuery)) else {
             let hits = try search(
                 query,
                 limit: best,

@@ -117,6 +117,7 @@ public struct RecallQueries: Sendable {
         answerLines: Bool,
         phrase: Bool,
         groupsRepeatedSpeech: Bool = false,
+        looksAgainWithoutFillers: Bool = false,
         excerptLength: Int?
     ) async throws -> SearchReply {
         try parameters.requireOnly(
@@ -153,6 +154,7 @@ public struct RecallQueries: Sendable {
         request.phrase = phrase
         request.answerLines = answerLines && !phrase
         request.groupsRepeatedSpeech = groupsRepeatedSpeech
+        request.looksAgainWithoutFillers = looksAgainWithoutFillers
         request.excerptLength = excerptLength
         request.newerFirst = NewerFirst.forApps
         request.askedAt = parameters.now

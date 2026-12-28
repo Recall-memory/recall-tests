@@ -22,6 +22,8 @@ public struct SearchRequest: Equatable, Sendable {
     package var newerFirst = 0.0
     package var realMatchesFirst = false
     package var askedAt: Date?
+    package var looksAgainWithoutFillers = false
+    package var mostOf: [String] = []
     public var answerLines = false
     package var excerptLength: Int?
     public var mode: SearchMode

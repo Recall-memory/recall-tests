@@ -12,6 +12,25 @@ package enum SearchQuery {
         return terms.isEmpty ? nil : terms.joined(separator: " ")
     }
 
+    static func ftsQuery(withMostOf terms: [String]) -> String? {
+        let wanted = terms.compactMap { eitherVersion($0[...]) }
+        guard wanted.count > 2 else {
+            return wanted.isEmpty ? nil : wanted.joined(separator: " AND ")
+        }
+        return wanted.indices.map { left in
+            let others = wanted.indices.filter { $0 != left }.map { wanted[$0] }
+            return "(\(others.joined(separator: " AND ")))"
+        }.joined(separator: " OR ")
+    }
+
+    private static func eitherVersion(_ word: Substring) -> String? {
+        guard let written = term(from: word) else { return nil }
+        guard word.wholeMatch(of: /[vV]?[0-9]+(\.[0-9]+)+/) != nil else { return written }
+        let bare = word.first?.isLetter == true ? word.dropFirst() : word
+        guard let number = quoted(bare), let named = quoted("v\(bare)") else { return written }
+        return "(\(number) OR \(named))"
+    }
+
     package static func tellingWords<Word: Hashable & StringProtocol>(_ words: [Word]) -> [Word] {
         guard words.count > mostWords else { return words }
         var seen: Set<Word> = []

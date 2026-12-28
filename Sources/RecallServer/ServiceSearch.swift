@@ -51,10 +51,19 @@ public struct ServiceSearch: SearchProviding {
         readyEngine == nil ? unavailableReason() : nil
     }
 
-    public func search(_ request: SearchRequest) async throws -> SearchReply {
-        let answer: SearchResponse
+    public func search(_ asked: SearchRequest) async throws -> SearchReply {
+        var request = asked
+        var answer: SearchResponse
         do {
             answer = try await localSearch(request)
+            if let again = Self.withoutFillers(request, after: answer) {
+                let found = try await localSearch(again).items
+                if !found.isEmpty {
+                    request = again
+                    answer.items = found
+                    if answer.note == SearchService.weakMatchNote { answer.note = nil }
+                }
+            }
         } catch let error as SearchError {
             throw APIError.badRequest(error.description)
         }
@@ -101,6 +110,24 @@ public struct ServiceSearch: SearchProviding {
                 .filter { present.has($0.0.source) }.map(\.1)
         }
         return reply
+    }
+
+    private static func withoutFillers(
+        _ request: SearchRequest,
+        after answer: SearchResponse
+    ) -> SearchRequest? {
+        guard request.looksAgainWithoutFillers, request.mode == .hybrid, !request.phrase,
+            answer.items.allSatisfy(\.belowFloor)
+        else { return nil }
+        let question = AskQuestion(request.query, now: request.askedAt ?? Date(), zone: .current)
+        let terms = question.phrases + question.terms
+        let kept = terms.reduce(question.unused) { $0 + $1.pieces.count }
+        guard !terms.isEmpty, kept < AskQuestion.fold(request.query).count else { return nil }
+        var again = request
+        again.query = terms.map(\.shown).joined(separator: " ")
+        again.mode = .keyword
+        again.mostOf = terms.map(\.search)
+        return again
     }
 
     private static func replacement(

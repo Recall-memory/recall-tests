@@ -81,6 +81,7 @@ struct MCPTools: Sendable {
                     answerLines: !evidence,
                     phrase: contiguous,
                     groupsRepeatedSpeech: true,
+                    looksAgainWithoutFillers: true,
                     excerptLength: evidence ? PageExcerpt.evidence : PageExcerpt.standard
                 )
                 let preview = try parameters.wholeNumber("limit") == nil

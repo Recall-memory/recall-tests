@@ -115,3 +115,22 @@ func aWordInsideTextWithoutSpacesIsNotFoundYet(text: String, word: String) throw
     #expect(SearchQuery.looksUpLastWord(of: words.dropLast().joined(separator: " ") + " thx*"))
     #expect(!SearchQuery.looksUpLastWord(of: " "))
 }
+
+@Test func aLooserQueryLeavesOutAtMostOneOfThreeWords() {
+    #expect(SearchQuery.ftsQuery(withMostOf: []) == nil)
+    #expect(SearchQuery.ftsQuery(withMostOf: ["--"]) == nil)
+    #expect(SearchQuery.ftsQuery(withMostOf: ["login*"]) == #""login"*"#)
+    #expect(
+        SearchQuery.ftsQuery(withMostOf: ["login*", "red button"])
+            == #""login"* AND "red button""#
+    )
+    #expect(
+        SearchQuery.ftsQuery(withMostOf: ["Next.js", "16", "error*"])
+            == #"("16" AND "error"*) OR ("Next js" AND "error"*) OR ("Next js" AND "16")"#
+    )
+}
+
+@Test(arguments: ["1.0.10", "v1.0.10", "V1.0.10"])
+func aLooserQueryFindsAVersionWithAndWithoutItsLetter(_ version: String) {
+    #expect(SearchQuery.ftsQuery(withMostOf: [version]) == #"("1 0 10" OR "v1 0 10")"#)
+}
