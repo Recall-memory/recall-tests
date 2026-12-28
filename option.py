@@ -79,6 +79,13 @@ class Page(http.server.BaseHTTPRequestHandler):
 def main():
     note("MACOS", run("/usr/bin/sw_vers", "-productVersion")[1], "CHROME", version(), "ROUND", ROUND, SECONDS, "s")
     note("CHROME BELONGS TO", CHROME.stat().st_uid, "| this account is", os.geteuid(), "| administrator:", "admin" in run("/usr/bin/id", "-Gn")[1].split())
+    note("DOWNLOAD MARK before:", run("/usr/bin/xattr", "-p", "com.apple.quarantine", CHROME)[0] == 0)
+    run("/usr/bin/sudo", "-n", "/usr/bin/xattr", "-dr", "com.apple.quarantine", CHROME, limit=120)
+    marked = run("/usr/bin/xattr", "-p", "com.apple.quarantine", CHROME)[0] == 0
+    note("DOWNLOAD MARK after:", marked)
+    if marked:
+        note("RESULT", ROUND, SECONDS, "NOTHING PROVEN, macOS would hold Chrome's first start")
+        return
     before, running = names(), updaters()
     note("BEFORE", sorted(before), "| updater running:", sorted(running) or "no")
     if CHROME.stat().st_uid != os.geteuid():
