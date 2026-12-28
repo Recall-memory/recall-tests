@@ -8,8 +8,9 @@ struct Look {
 
 enum Way: String, CaseIterable {
     case everything = "all unpacked"
-    case ownOnly = "three unpacked"
-    case answer = "answer only"
+    case numbers = "numbers only"
+    case known = "numbers and three described"
+    case fresh = "numbers and all described"
 }
 
 let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
@@ -41,21 +42,39 @@ func integer(_ key: CFString, in info: CFDictionary) -> Int64? {
     return read ? number : nil
 }
 
-func unpack(only wanted: Set<UInt32>) -> [(UInt32, String)] {
+typealias ListNumbers = @convention(c) (UInt32, UInt32) -> Unmanaged<CFArray>?
+
+let listNumbers: ListNumbers? = dlsym(
+    UnsafeMutableRawPointer(bitPattern: -2),
+    "CGWindowListCreate"
+).map { unsafeBitCast($0, to: ListNumbers.self) }
+
+func windowNumbers() -> [UInt32] {
+    guard let list = listNumbers?(options.rawValue, kCGNullWindowID)?.takeRetainedValue()
+    else { return [] }
+    return (0..<CFArrayGetCount(list)).map {
+        UInt32(truncatingIfNeeded: UInt(bitPattern: CFArrayGetValueAtIndex(list, $0)))
+    }
+}
+
+func describe(_ numbers: [UInt32]) -> [(UInt32, String)] {
+    var plain = numbers.map { UnsafeRawPointer(bitPattern: UInt($0)) }
+    guard let asked = CFArrayCreate(nil, &plain, plain.count, nil),
+        let list = CGWindowListCreateDescriptionFromArray(asked)
+    else { return [] }
     let own = Int64(ProcessInfo.processInfo.processIdentifier)
-    guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) else { return [] }
     var found: [(UInt32, String)] = []
     for index in 0..<CFArrayGetCount(list) {
         let info = unsafeBitCast(CFArrayGetValueAtIndex(list, index), to: CFDictionary.self)
         guard integer(kCGWindowOwnerPID, in: info) == own,
-            let number = integer(kCGWindowNumber, in: info).map({ UInt32($0) }),
-            wanted.contains(number), let bounds = value(kCGWindowBounds, in: info),
+            let number = integer(kCGWindowNumber, in: info),
+            let bounds = value(kCGWindowBounds, in: info),
             CGRect(dictionaryRepresentation: unsafeBitCast(bounds, to: CFDictionary.self)) != nil
         else { continue }
         let title = value(kCGWindowName, in: info).map {
             unsafeBitCast($0, to: CFString.self) as String
         }
-        found.append((number, title ?? ""))
+        found.append((UInt32(number), title ?? ""))
     }
     return found
 }
@@ -66,14 +85,14 @@ func look(_ way: Way, wanted: Set<UInt32>) -> Look {
     var answered = 0
     switch way {
     case .everything: found = unpackAll()
-    case .ownOnly: found = unpack(only: wanted)
-    case .answer:
-        answered = CGWindowListCopyWindowInfo(options, kCGNullWindowID).map(CFArrayGetCount) ?? 0
+    case .numbers: answered = windowNumbers().count
+    case .known: found = describe(windowNumbers().filter(wanted.contains))
+    case .fresh: found = describe(windowNumbers())
     }
     let took = ContinuousClock.now - start
     return Look(
         milliseconds: took / .milliseconds(1),
-        windows: way == .answer ? answered : found.count,
+        windows: way == .numbers ? answered : found.count,
         titled: found.filter { !$0.1.isEmpty }.count
     )
 }
@@ -143,8 +162,16 @@ Thread.detachNewThread {
     }
     let seen = unpackAll()
     let wanted = Set(seen.map(\.0).sorted().prefix(3))
-    guard seen.count >= count, unpack(only: wanted).count == 3 else {
-        print("FAILED \(name): only \(seen.count) of \(count) windows")
+    let three = describe(windowNumbers().filter(wanted.contains))
+    let all = describe(windowNumbers())
+    let titles = Dictionary(uniqueKeysWithValues: seen)
+    guard seen.count >= count, three.count == 3, all.count >= count,
+        (three + all).allSatisfy({ !$0.1.isEmpty && titles[$0.0] == $0.1 })
+    else {
+        print(
+            "FAILED \(name): \(seen.count) of \(count) windows, \(three.count) of 3 described,"
+                + " \(all.count) described in all, or a title differs"
+        )
         exit(1)
     }
     measure("\(name), every 20 ms", rounds: 700, pause: 0.02, wanted: wanted)
