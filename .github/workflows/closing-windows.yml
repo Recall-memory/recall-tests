@@ -18,7 +18,9 @@ jobs:
       fail-fast: false
       matrix:
         mac: [xcode-27, macos-26]
-        plan: ["menu=20 popover=20 window=20 sheet=20 quit=12 dock=12 chrome.menu=12 chrome.typing=12 chrome.tip=12 safari.menu=12 safari.typing=12 safari.tip=12"]
+        plan:
+          - "menu=20 popover=20 window=20 sheet=20 quit=12 dock=12"
+          - "chrome.menu=12 chrome.typing=12 chrome.tip=12 safari.menu=12 safari.typing=12 safari.tip=12"
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 40
     steps:

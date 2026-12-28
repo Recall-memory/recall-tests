@@ -7,7 +7,16 @@ work=$(mktemp -d) && work=$(cd "$work" && pwd -P) && [ -n "$work" ] || exit 1
 trap 'pkill -f "$work/" 2>/dev/null; rm -rf "$work"' EXIT
 echo "START $(sw_vers -productVersion) $(sw_vers -buildVersion) CPUS $(sysctl -n hw.ncpu)"
 xcrun swiftc -O -swift-version 5 -target arm64-apple-macos15.0 -o "$work/tool" Tests/ClosingWindows/main.swift 2> "$work/build.log" || { grep error: "$work/build.log"; exit 1; }
-CLOSING_WINDOWS=1 TMPDIR="$work/" "$work/tool" run "$@"
-code=$?
+code=0
+for part in "$@"; do
+    echo "PART $part AT $SECONDS s"
+    CLOSING_WINDOWS=1 TMPDIR="$work/" "$work/tool" run "$part"
+    ended=$?
+    echo "PART $part ENDED $ended AT $SECONDS s"
+    [ "$ended" = 0 ] || code=$ended
+    pkill -f "$work/" 2>/dev/null
+    pkill -x yes 2>/dev/null
+    sleep 3
+done
 echo "FINISHED $code AT $SECONDS s"
 exit "$code"

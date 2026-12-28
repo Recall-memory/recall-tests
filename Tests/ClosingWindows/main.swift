@@ -486,6 +486,32 @@ final class Looks: @unchecked Sendable {
     }
 }
 
+final class Progress: @unchecked Sendable {
+    static let shared = Progress()
+    private let lock = NSLock()
+    private var place = "the start"
+    private var since = hostTime()
+
+    func at(_ next: String) {
+        lock.withLock {
+            place = next
+            since = hostTime()
+        }
+    }
+
+    func watch(limit: Double) {
+        Thread.detachNewThread {
+            while true {
+                Thread.sleep(forTimeInterval: 1)
+                let (place, since) = self.lock.withLock { (self.place, self.since) }
+                guard hostTime() - since > limit else { continue }
+                print("STUCK for \(Int(limit)) s at: \(place)")
+                exit(7)
+            }
+        }
+    }
+}
+
 final class Program {
     let process = Process()
     private let input = Pipe()
@@ -635,8 +661,12 @@ final class Test {
             for isBusy in [false, true] {
                 let fast = Watch(clock: place.frame, seesPage: isBrowser)
                 let slow = Watch(clock: place.frame)
+                let what = "\(parts[0]) \(isBusy ? "busy" : "idle")"
+                Progress.shared.at("\(what), starting 30 a second")
                 try await fast.start(display, every: 1.0 / 30)
+                Progress.shared.at("\(what), starting 1 a second")
                 try await slow.start(display, every: 1)
+                Progress.shared.at("\(what), first pictures")
                 try await Task.sleep(for: .seconds(2))
                 let empty = fast.pictures
                 let read = empty.filter { $0.code != nil }.count
@@ -661,7 +691,9 @@ final class Test {
                 report(clock, fast.pictures, "\(label), 30 a second")
                 report(clock, slow.pictures, "\(label), 1 a second")
                 isGood = isGood && isDone && !fast.stopped && !slow.stopped
+                Progress.shared.at("\(what), stopping 30 a second")
                 await fast.stop()
+                Progress.shared.at("\(what), stopping 1 a second")
                 await slow.stop()
             }
         }
@@ -709,6 +741,7 @@ final class Test {
         var later: [Int] = []
         var program: Program?
         for index in 0..<times {
+            Progress.shared.at("\(label), window \(index)")
             let tint = Tint.allCases[index % 2]
             let beforeStart = hostTime()
             if program == nil {
@@ -859,7 +892,8 @@ final class Test {
         var unclear = 0
         var stays = 0
         var later: [Int] = []
-        for _ in 0..<times {
+        for index in 0..<times {
+            Progress.shared.at("\(label), page \(index)")
             let old = Set(looks.shown.keys)
             let asked = hostTime()
             switch parts[1] {
@@ -966,6 +1000,7 @@ case "show": Shown().run()
 case "clock": Clock.run()
 case "run":
     let plan = Array(CommandLine.arguments.dropFirst(2))
+    Progress.shared.watch(limit: 90)
     let test = Test()
     Task.detached {
         var code: Int32 = 5
