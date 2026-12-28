@@ -1,6 +1,7 @@
 import Foundation
 import RecallKit
 import Testing
+import os
 
 @testable import RecallApp
 @testable import RecallServer
@@ -151,6 +152,26 @@ private func session(
     #expect(!activity.isBusy)
     peer.released(fetch, .whole)
     #expect(!activity.isBusy)
+}
+
+@Test func aReplyThatNeverLeftAnEndedSessionIsStillReported() async throws {
+    let attempt = UUID()
+    let reply = try imageReply(attempt)
+    let settled = OSAllocatedUnfairLock(initialState: [String]())
+    let peer = VisualPeerSession(
+        serve: { _ in reply },
+        live: { true },
+        close: {},
+        end: {},
+        releases: VisualReleases(),
+        settle: { found, outcome in settled.withLock { $0.append("\(found) \(outcome)") } },
+        permitsImage: { _ in true }
+    )
+    _ = await peer.handle(fetch)
+    peer.ended()
+    peer.released(fetch, .none)
+    peer.released(fetch, .none)
+    #expect(settled.withLock { $0 } == ["\(attempt) nothing"])
 }
 
 @Test func aCancelledRelayRequestStopsCounting() async {

@@ -19,8 +19,13 @@ package enum PeerRelease: Equatable, Sendable {
 
 package protocol PeerSession: Sendable {
     func handle(_ message: Data) async -> Data?
+    func mayRelease(_ request: Data) -> Bool
     func released(_ request: Data, _ release: PeerRelease)
     func ended()
+}
+
+extension PeerSession {
+    package func mayRelease(_ request: Data) -> Bool { true }
 }
 
 package final class PeerListener: Sendable {
@@ -336,7 +341,7 @@ final class PeerConnection: Sendable {
         let line = reply + Data([0x0A])
         writes.async { [self] in
             let open = !closed.withLock { $0 } && !flight.withLock { $0.ended }
-            let release = open ? PeerSocket.release(fd, line) : .none
+            let release = open && session.mayRelease(request) ? PeerSocket.release(fd, line) : .none
             if open && release != .whole { shutdown(fd, SHUT_RDWR) }
             session.released(request, release)
         }

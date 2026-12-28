@@ -94,6 +94,7 @@ class ProtocolTests(unittest.TestCase):
 
     def test_only_the_exact_uniform_denial_counts(self):
         DENIED.denied()
+        core.Reply(json.dumps(core.NOT_READY), ()).denied(core.NOT_READY)
         for changes in ({"status": "awaiting_approval"}, {"images": []}, {"request": "other"},
                         {"requested": AT}, {"note": "something else"}, {"url": "https://example.org/"}):
             with self.subTest(changes=changes), self.assertRaisesRegex(core.Hold, "unproven_refusal"):

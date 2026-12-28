@@ -28,6 +28,23 @@ public final class BrowserDetection: @unchecked Sendable {
     public static let shared = BrowserDetection()
 
     static let notBrowsers: Set<String> = ["org.mozilla.thunderbird"]
+    private static let version = 3
+
+    package static func checks(_ config: RecallConfig) -> [String] {
+        let groups: [[String]] = [
+            Array(BrowserURLReader.browserBundleIDs), BrowserURLReader.browserBundleIDPrefixes,
+            Array(ScreenPrivacy.alwaysPrivateBundleIDs), Array(notBrowsers),
+            Array(GeckoBrowser.bundleIDs),
+            Array(BundleInspection.webSchemes),
+            [
+                BundleInspection.chromiumMarker, BundleInspection.electronFramework,
+                BundleInspection.embeddedFramework,
+            ],
+            config.alwaysBrowserBundleIDs.map { $0.lowercased() },
+            config.neverBrowserBundleIDs.map { $0.lowercased() },
+        ]
+        return ["\(version)"] + groups.map { Set($0).sorted().joined(separator: " ") }
+    }
 
     private let alwaysBrowsers: Set<String>
     private let neverBrowsers: Set<String>

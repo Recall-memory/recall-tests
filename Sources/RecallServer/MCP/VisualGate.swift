@@ -92,6 +92,7 @@ package struct VisualLimits: Sendable {
     package var settle: Duration = .seconds(30)
     package var check: Duration = .seconds(120)
     package var regions = false
+    package var sharesOpenRange = false
 
     package init() {}
 }
@@ -239,7 +240,7 @@ package final class VisualGate: Sendable {
 
     package func issueCheck(_ code: String, on connection: VisualConnection) -> VisualCheckIssue {
         let recipient = connection.recipient
-        guard !locked(), standing(recipient), let permission = trust.permission(for: recipient)
+        guard !locked(), standing(recipient), let permission = self.cardPermission(for: recipient)
         else { return .unavailable }
         guard case .full = permission else { return .review }
         let issued: VisualCheckIssue = update { state, now in
@@ -290,7 +291,7 @@ package final class VisualGate: Sendable {
         -> VisualCheckAnswer
     {
         let recipient = connection.recipient
-        let permission = trust.permission(for: recipient)
+        let permission = self.cardPermission(for: recipient)
         let refused = locked() || !standing(recipient)
         var voided = false
         let answered: VisualCheckAnswer = update { state, now in
@@ -364,13 +365,15 @@ package final class VisualGate: Sendable {
             {
                 state.end(id, .revoked, now: now)
             }
+            if state.open?.share.registration == registration { state.endShare(now: now) }
         }
     }
 
     package func revokeAll() {
         let closed = update { state, now in
+            let hadShare = state.endShare(now: now)
             for id in state.attempts.keys { state.end(id, .revoked, now: now) }
-            let hadSessions = !state.connections.isEmpty
+            let hadSessions = !state.connections.isEmpty || hadShare
             state.connections.removeAll()
             state.reservations.removeAll()
             state.lookupIssues.removeAll()
@@ -385,7 +388,7 @@ package final class VisualGate: Sendable {
     package func canReview(_ pending: VisualPending) -> Bool {
         let recipient = pending.recipient
         guard !locked(), pending.permission == .review, standing(recipient),
-            trust.permission(for: recipient) == .review
+            self.permission(for: recipient) == .review
         else { return false }
         return update { state, _ in
             guard let attempt = state.attempts[pending.attempt],
@@ -417,7 +420,7 @@ package final class VisualGate: Sendable {
         stills: [VisualApprovedStill]
     ) -> VisualApproveOutcome {
         let refused =
-            locked() || !standing(recipient) || trust.permission(for: recipient) != .review
+            locked() || !standing(recipient) || self.permission(for: recipient) != .review
         let outcome: VisualApproveOutcome = update { state, now in
             guard state.submissions[submission] == nil else { return .alreadyDecided }
             guard var attempt = state.attempts[id] else { return .unavailable }
@@ -485,6 +488,7 @@ package final class VisualGate: Sendable {
             guard let attempt = state.attempts[id], attempt.connection == connection.id else {
                 return nil
             }
+            if release == .nothing { state.unlist(id) }
             guard case .sending(_, let since) = attempt.phase else { return attempt.status }
             let outcome: VisualAttemptStatus =
                 switch release {
@@ -504,7 +508,7 @@ package final class VisualGate: Sendable {
 
     func reserve(on connection: VisualConnection) -> VisualReservation? {
         guard !locked(), standing(connection.recipient),
-            let permission = trust.permission(for: connection.recipient)
+            let permission = self.permission(for: connection.recipient)
         else { return nil }
         var cleared = false
         let reservation: VisualReservation? = update { state, now in
@@ -521,12 +525,18 @@ package final class VisualGate: Sendable {
         return reservation
     }
 
-    func noCandidates(for reservation: VisualReservation, issue: VisualLookupIssue) {
+    func mayLookUp(for reservation: VisualReservation) -> Bool {
+        guard reservation.permission == .review else { return true }
+        return update { state, _ in !state.isReviewing(besides: reservation.connection.id) }
+    }
+
+    @discardableResult
+    func noCandidates(for reservation: VisualReservation, issue: VisualLookupIssue) -> Bool {
         let connection = reservation.connection
         let recipient = connection.recipient
         guard !locked(), standing(recipient),
-            trust.permission(for: recipient) == reservation.permission
-        else { return }
+            self.permission(for: recipient) == reservation.permission
+        else { return false }
         let changed = update { state, _ in
             guard state.reservations[connection.id] == reservation.id,
                 state.connections[connection.id] == recipient
@@ -536,6 +546,7 @@ package final class VisualGate: Sendable {
             return true
         }
         if changed { sessionsChanged() }
+        return changed
     }
 
     func request(
@@ -550,7 +561,7 @@ package final class VisualGate: Sendable {
         let permission = reservation.permission
         let eligible =
             !locked() && standing(connection.recipient)
-            && trust.permission(for: connection.recipient) == permission
+            && self.permission(for: connection.recipient) == permission
         let pending: VisualPending? = update { state, now in
             guard state.reservations[connection.id] == reservation.id else { return nil }
             state.reservations[connection.id] = nil
@@ -558,11 +569,7 @@ package final class VisualGate: Sendable {
                 region == nil || (limits.regions && ask.instant != nil && display != nil),
                 let recipient = state.connections[connection.id],
                 recipient == connection.recipient,
-                permission != .review
-                    || !state.attempts.values.contains(where: {
-                        $0.permission == .review && $0.connection != connection.id
-                            && $0.status == .awaiting
-                    })
+                permission != .review || !state.isReviewing(besides: connection.id)
             else { return nil }
             for (id, attempt) in state.attempts where attempt.connection == connection.id {
                 switch attempt.phase {
@@ -635,13 +642,14 @@ package final class VisualGate: Sendable {
         on connection: VisualConnection,
         stills: [VisualApprovedStill]
     ) -> VisualClaim? {
-        let permission = trust.permission(for: connection.recipient)
+        let permission = self.permission(for: connection.recipient)
         let refused = locked() || !standing(connection.recipient)
         return update { state, now in
             guard var attempt = state.attempts[id], attempt.connection == connection.id,
                 case .full = attempt.permission, case .awaiting = attempt.phase
             else { return nil }
             guard !refused, attempt.permission == permission,
+                state.allows(attempt, stills: stills, sharesOpenRange: limits.sharesOpenRange),
                 state.connections[connection.id] == connection.recipient
             else {
                 state.end(id, .revoked, now: now)
@@ -668,7 +676,7 @@ package final class VisualGate: Sendable {
     func consume(_ id: UUID, on connection: VisualConnection) -> VisualClaim? {
         let refused =
             locked() || !standing(connection.recipient)
-            || trust.permission(for: connection.recipient) != .review
+            || self.permission(for: connection.recipient) != .review
         return update { state, now in
             guard var attempt = state.attempts[id], attempt.connection == connection.id,
                 state.connections[connection.id] == connection.recipient,
@@ -693,7 +701,7 @@ package final class VisualGate: Sendable {
     }
 
     func commit(_ claim: VisualClaim, on connection: VisualConnection, digests: [String]) -> Bool {
-        let permission = trust.permission(for: connection.recipient)
+        let permission = self.permission(for: connection.recipient)
         let unavailable = locked() || !standing(connection.recipient)
         let committed = update { state, now in
             guard let attempt = state.attempts[claim.attempt],
@@ -702,7 +710,13 @@ package final class VisualGate: Sendable {
                 ticket == claim.ticket
             else { return false }
             let open = state.connections[attempt.connection] == connection.recipient
-            let refused = unavailable || attempt.permission != permission
+            let refused =
+                unavailable || attempt.permission != permission
+                || !state.allows(
+                    attempt,
+                    stills: stills,
+                    sharesOpenRange: limits.sharesOpenRange
+                )
             guard open, !refused, now < fetchUntil, digests == stills.map(\.sha256) else {
                 let reason: VisualAttemptStatus =
                     !open
@@ -712,11 +726,13 @@ package final class VisualGate: Sendable {
             }
             var sent = attempt
             sent.phase = .sending(settleBy: now + limits.settle, since: state.wall)
+            sent.sending = stills
             state.attempts[claim.attempt] = sent
             if let submission = sent.submission {
                 state.submissions[submission] = Use(status: .sending, at: now)
             }
             state.events.append(.changed(attempt: claim.attempt, status: .sending, at: state.wall))
+            if limits.sharesOpenRange { state.list(sent) }
             return true
         }
         if committed { wake(after: limits.settle + .milliseconds(500)) }
@@ -725,15 +741,24 @@ package final class VisualGate: Sendable {
 
     package func permitsRelease(of id: UUID, on connection: VisualConnection) -> Bool {
         guard !locked(), isRegistered(connection),
-            let permission = trust.permission(for: connection.recipient)
+            let permission = self.permission(for: connection.recipient)
         else { return false }
         return update { state, _ in
             guard let attempt = state.attempts[id], attempt.connection == connection.id,
                 state.connections[connection.id] == connection.recipient,
-                case .sending = attempt.phase
+                case .sending = attempt.phase,
+                state.allows(
+                    attempt,
+                    stills: attempt.sending,
+                    sharesOpenRange: limits.sharesOpenRange
+                )
             else { return false }
             return attempt.permission == permission
         }
+    }
+
+    package func sending(_ id: UUID) -> [VisualApprovedStill] {
+        update { state, _ in state.attempts[id]?.sending ?? [] }
     }
 
     private func wake(after duration: Duration) {
@@ -767,6 +792,77 @@ package final class VisualGate: Sendable {
             state.attempts[claim.attempt] = attempt
             state.events.append(.changed(attempt: claim.attempt, status: .approved, at: state.wall))
         }
+    }
+
+    private func permission(for recipient: VisualRecipient) -> VisualPermission? {
+        guard limits.sharesOpenRange else { return trust.permission(for: recipient) }
+        guard recipient.client.kind != RemotePairing.kind,
+            trust.permission(for: recipient) != nil
+        else { return nil }
+        return update { state, _ in
+            guard let open = state.open, open.share.registration == recipient.registration,
+                open.share.launcher == recipient.client.launcher
+            else { return nil }
+            return .full(open.share.id)
+        }
+    }
+
+    private func cardPermission(for recipient: VisualRecipient) -> VisualPermission? {
+        guard limits.sharesOpenRange else { return trust.permission(for: recipient) }
+        return trust.permission(for: recipient).map { _ in .full(recipient.registration) }
+    }
+
+    @discardableResult
+    package func open(_ share: VisualShare) -> Bool {
+        guard limits.sharesOpenRange, share.isWellFormed, !locked(),
+            trust.owner(of: share.registration) != nil
+        else { return false }
+        let opened = update { state, now in
+            guard share.choice.until <= state.wall else { return false }
+            state.endShare(now: now)
+            state.open = OpenShare(
+                share: share,
+                until: now + VisualShare.openFor,
+                closesAt: state.wall.addingTimeInterval(Self.seconds(VisualShare.openFor))
+            )
+            return true
+        }
+        guard opened else { return false }
+        sessionsChanged()
+        let pause = pause
+        Task { [weak self] in
+            try? await pause(VisualShare.openFor + .milliseconds(500))
+            self?.sessionsChanged()
+        }
+        return true
+    }
+
+    package func closeShare() {
+        let closed = update { state, now in state.endShare(now: now) }
+        if closed { sessionsChanged() }
+    }
+
+    package var openShare: VisualShareStatus? {
+        guard !locked() else { return nil }
+        guard let share = update({ state, _ in state.open?.share }) else { return nil }
+        guard trust.owner(of: share.registration) != nil else {
+            closeShare()
+            return nil
+        }
+        return update { state, _ in
+            state.open.map { VisualShareStatus(share: $0.share, closesAt: $0.closesAt) }
+        }
+    }
+
+    package var sentPictures: [VisualSentPicture] {
+        update { state, _ in state.sent }
+    }
+
+    func shareOpen(to connection: VisualConnection) -> VisualShare? {
+        guard !locked(), case .full(let id) = self.permission(for: connection.recipient),
+            let open = openShare, open.share.id == id
+        else { return nil }
+        return open.share
     }
 
     private func standing(_ recipient: VisualRecipient) -> Bool {
@@ -828,6 +924,8 @@ package final class VisualGate: Sendable {
         }
     }
 
+    static let mostSentShown = 100
+
     static func seconds(_ duration: Duration) -> TimeInterval {
         let parts = duration.components
         return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
@@ -855,6 +953,7 @@ package final class VisualGate: Sendable {
         let permission: VisualPermission
         let reviewUntil: ContinuousClock.Instant
         var submission: UUID?
+        var sending: [VisualApprovedStill] = []
         var phase = Phase.awaiting
         var endedAt: ContinuousClock.Instant?
 
@@ -881,7 +980,15 @@ package final class VisualGate: Sendable {
         var at: ContinuousClock.Instant
     }
 
+    struct OpenShare: Sendable {
+        let share: VisualShare
+        let until: ContinuousClock.Instant
+        let closesAt: Date
+    }
+
     struct State: Sendable {
+        var open: OpenShare?
+        var sent: [VisualSentPicture] = []
         var nonces: [Data: ContinuousClock.Instant] = [:]
         var connections: [UUID: VisualRecipient] = [:]
         var reservations: [UUID: UUID] = [:]
@@ -894,6 +1001,12 @@ package final class VisualGate: Sendable {
         var submissions: [UUID: Use] = [:]
         var events: [VisualEvent] = []
         var wall = Date.distantPast
+
+        func isReviewing(besides connection: UUID) -> Bool {
+            attempts.values.contains {
+                $0.permission == .review && $0.connection != connection && $0.status == .awaiting
+            }
+        }
 
         mutating func end(_ id: UUID, _ status: VisualAttemptStatus, now: ContinuousClock.Instant) {
             switch attempts[id]?.phase {
@@ -931,7 +1044,67 @@ package final class VisualGate: Sendable {
             events.append(.changed(attempt: id, status: status, at: time))
         }
 
+        func allows(
+            _ attempt: Attempt,
+            stills: [VisualApprovedStill],
+            sharesOpenRange: Bool
+        ) -> Bool {
+            guard sharesOpenRange else { return true }
+            guard let share = open?.share else { return false }
+            return attempt.permission == .full(share.id) && !stills.isEmpty
+                && stills.allSatisfy(share.includes)
+        }
+
+        mutating func list(_ attempt: Attempt) {
+            guard case .full(let share) = attempt.permission else { return }
+            for still in attempt.sending {
+                if let known = sent.firstIndex(where: {
+                    $0.share == share && $0.frameID == still.frameID
+                }) {
+                    sent[known].sentAt = wall
+                    sent[known].times += 1
+                } else {
+                    sent.append(
+                        VisualSentPicture(
+                            share: share,
+                            frameID: still.frameID,
+                            kind: attempt.recipient.client.kind,
+                            capturedAt: still.capturedAt,
+                            sentAt: wall
+                        )
+                    )
+                }
+            }
+            sent.removeFirst(max(0, sent.count - VisualGate.mostSentShown))
+        }
+
+        mutating func unlist(_ id: UUID) {
+            guard let attempt = attempts[id], case .full(let share) = attempt.permission
+            else { return }
+            attempts[id]?.sending = []
+            for still in attempt.sending {
+                guard
+                    let known = sent.firstIndex(where: {
+                        $0.share == share && $0.frameID == still.frameID
+                    })
+                else { continue }
+                sent[known].times -= 1
+                if sent[known].times == 0 { sent.remove(at: known) }
+            }
+        }
+
+        @discardableResult
+        mutating func endShare(now: ContinuousClock.Instant) -> Bool {
+            guard let share = open?.share else { return false }
+            open = nil
+            for (id, attempt) in attempts where attempt.permission == .full(share.id) {
+                end(id, .revoked, now: now)
+            }
+            return true
+        }
+
         mutating func settle(now: ContinuousClock.Instant, limits: VisualLimits) {
+            if let open, now >= open.until { endShare(now: now) }
             for (id, attempt) in attempts {
                 switch attempt.phase {
                 case .awaiting where now >= attempt.reviewUntil:

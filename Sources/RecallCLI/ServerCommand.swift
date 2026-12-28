@@ -189,7 +189,9 @@ enum ServerSetup {
             ),
             control: RecordingControl(dataDirectory: dataDirectory),
             dataDirectory: dataDirectory,
-            mediaFiles: LazyMediaFiles(dataDirectory: dataDirectory, keyStore: keyStore)
+            mediaFiles: LazyMediaFiles(dataDirectory: dataDirectory, keyStore: keyStore),
+            exclusions: (try? ConfigFile.load(dataDirectory: dataDirectory).exclusions)
+                .map(LiveExclusions.init)
         )
         return hidingFromClaude ? queries.followingClaudeFilter() : queries
     }

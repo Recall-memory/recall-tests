@@ -92,7 +92,7 @@ struct VisualSharingServiceTests {
     }
 
     @Test func thisBuildOffersScreenImagesButStartsThemOnlyAfterTheSwitchIsSaved() throws {
-        #expect(AppDelegate.screenImageOrigin is VisualUnprovenOrigin)
+        #expect(AppDelegate.screenImageOrigin is VisualCoverageOrigin)
         #expect(AppDelegate.screenImageRelayShipped)
         #expect(AppDelegate.screenImagesOffered)
         #expect(AppDelegate.screenImagesWanted(saved: false) == false)
@@ -139,7 +139,7 @@ struct VisualSharingServiceTests {
         #expect(locked() == false)
     }
 
-    @Test func screenRegionsAreTheOnlyLimitThisBuildChanges() {
+    @Test func onlyRegionsTheOpenRangeAndTheRateDifferFromTheUsualLimits() {
         let limits = VisualSharingService.limits
         let base = VisualLimits()
         #expect(limits.regions)
@@ -147,7 +147,9 @@ struct VisualSharingServiceTests {
         #expect(limits.attestation == base.attestation && limits.review == base.review)
         #expect(limits.fetch == base.fetch && limits.wait == base.wait && limits.poll == base.poll)
         #expect(limits.memory == base.memory && limits.settle == base.settle)
-        #expect(limits.requests == base.requests && limits.requestWindow == base.requestWindow)
+        #expect(limits.sharesOpenRange && !base.sharesOpenRange)
+        #expect(limits.requests == VisualShare.mostPictures)
+        #expect(limits.requestWindow == base.requestWindow)
     }
 
     @Test func aBuildWithoutTheRelayStaysUnavailableAndRunsNothing() throws {

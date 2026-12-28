@@ -1,4 +1,5 @@
 import Foundation
+import RecallCore
 import RecallStorage
 
 package enum VisualTransport: Sendable {
@@ -121,7 +122,7 @@ package struct VisualApprovedStill: Equatable, Sendable {
 
 package enum VisualSurface: Equatable, Sendable {
     case unproven
-    case witnessed(bundleIDs: [String], browserWindows: Int)
+    case witnessed(bundleIDs: [String], browserWindows: Int, rules: RecordedRules? = nil)
 }
 
 package protocol VisualOrigin: Sendable {

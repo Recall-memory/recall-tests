@@ -4,26 +4,6 @@ import Foundation
 import RecallCore
 
 final class LeftOutFamily: @unchecked Sendable {
-    static let systemDialogs = [
-        "com.apple.appkit.xpc.openandsavepanelservice",
-        "com.apple.appkit.xpc.trusteduiservice",
-        "com.apple.authkitui.akauthorizationremoteviewservice",
-        "com.apple.authorizationhost",
-        "com.apple.authorizationhosthelper",
-        "com.apple.autofillpanelservice",
-        "com.apple.escrowsecurityalert",
-        "com.apple.frameworks.diskimages.diuiagent",
-        "com.apple.kerberosagent",
-        "com.apple.localauthentication",
-        "com.apple.localauthenticationremoteservice",
-        "com.apple.netauthagent",
-        "com.apple.passkituixpcservice",
-        "com.apple.securityagent",
-        "com.apple.securityagenthelper",
-        "com.apple.usernotificationcenter",
-        "com.apple.wifi.wifiagent",
-    ]
-
     static func isSystemDialog(bundleID: String) -> Bool {
         let id = bundleID.lowercased()
         return systemDialogs.contains { id == $0 || id.hasPrefix($0 + ".") }

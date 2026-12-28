@@ -321,6 +321,7 @@ private final class ClosedRemote: RemoteSetupModel {
     #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
     let view = try #require(OwnWindowScene.view(of: model, windowID: 9, more: true))
     #expect(view.title == "Settings: Status" && view.text.contains(shown.state.stateLine))
+    #expect(view.needsMore)
     shown.state.sourceLines = ["Screen text: 42 saved"]
     #expect(OwnWindowScene.view(of: model, windowID: 9, more: true) == view)
 }
@@ -342,6 +343,7 @@ private final class ClosedRemote: RemoteSetupModel {
         model.settings?.query = ""
         let off = OwnWindowScene.view(of: model, windowID: 9)
         #expect((off != nil) == OwnWindowScene.records(section, more: false))
+        #expect(off?.needsMore != true)
     }
 }
 
@@ -355,6 +357,7 @@ private final class ClosedRemote: RemoteSetupModel {
     #expect(OwnWindowScene.view(of: model, windowID: 9) == nil)
     let view = try #require(OwnWindowScene.view(of: model, windowID: 9, more: true))
     #expect(view.text.contains("com.example.Vault: Always"))
+    #expect(view.needsMore)
     shown.hiddenApps = []
     #expect(OwnWindowScene.view(of: model, windowID: 9, more: true) != view)
 }

@@ -74,6 +74,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
     private let changes: SwitchChanges
     private let timing: Timing
     private let now: @Sendable () -> Date
+    private let proves: @Sendable (OwnWindowView, Date) throws -> Bool
     private let redactor = Redactor()
     private let lock = NSLock()
     private let discards = OSAllocatedUnfairLock(initialState: 0)
@@ -89,10 +90,13 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         isPaused: (@Sendable () -> Bool)? = nil,
         changes: SwitchChanges = .none,
         timing: Timing = Timing(),
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        proves: (@Sendable (OwnWindowView, Date) throws -> Bool)? = nil
     ) {
         database = context.database
-        review = OwnWindowReview(context: context)
+        let review = OwnWindowReview(context: context)
+        self.review = review
+        self.proves = proves ?? { try review.allows($0, now: $1) }
         self.windows = windows
         self.isAway = isAway
         self.isPaused = isPaused ?? { false }
@@ -267,16 +271,34 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
         )
     }
 
-    private func approve(_ token: UUID, checkedAt holds: Int) {
+    private func approve(_ showing: Showing, checkedAt holds: Int, isRetry: Bool = false) {
+        let isProven: Bool
+        if !showing.more {
+            isProven = true
+        } else if windows.isKnownUnproven(showing.token) {
+            isProven = false
+        } else {
+            guard let answer = try? proves(showing.view, now()) else {
+                guard !isRetry else { return }
+                work.asyncAfter(deadline: .now() + timing.settle) {
+                    self.checkAgain(showing, isRetry: true)
+                }
+                return
+            }
+            isProven = answer
+        }
         lock.withLock {
-            guard state.heldSince == nil, state.holds == holds, state.showing?.token == token
+            guard state.heldSince == nil, state.holds == holds,
+                state.showing?.token == showing.token
             else { return }
-            windows.approve(token)
+            windows.approve(showing.token, isProven: isProven)
         }
     }
 
-    private func checkAgain(_ showing: Showing) {
-        guard let holds = unheldCount(showing.token), saved?.token == showing.token else { return }
+    private func checkAgain(_ showing: Showing, isRetry: Bool = false) {
+        guard let holds = unheldCount(showing.token), saved?.token == showing.token,
+            !isRetry || !isPaused()
+        else { return }
         do {
             let config = try ConfigFile.load(dataDirectory: review.dataDirectory)
             guard !isAway(), try allows(showing, under: config) else {
@@ -284,14 +306,14 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
                 finish(showing.token, at: now())
                 return
             }
-        } catch  where BusyRetry.isBusy(error) {
+        } catch  where isRetry || BusyRetry.isBusy(error) {
             return
         } catch {
             leaveOut(showing.token)
             finish(showing.token, at: now())
             return
         }
-        approve(showing.token, checkedAt: holds)
+        approve(showing, checkedAt: holds, isRetry: isRetry)
     }
 
     private func showAgain(_ showing: Showing) {
@@ -331,7 +353,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
             leaveOut(showing.token)
             return
         }
-        approve(showing.token, checkedAt: holds)
+        approve(showing, checkedAt: holds)
         work.asyncAfter(deadline: .now() + timing.tick) { self.tick(showing) }
     }
 
@@ -370,7 +392,7 @@ public final class OwnWindowRecorder: CaptureSource, @unchecked Sendable {
                     return
                 }
             }
-            approve(showing.token, checkedAt: holds)
+            approve(showing, checkedAt: holds)
         } catch  where BusyRetry.isBusy(error) {
         } catch is CancellationError {
             saved = nil

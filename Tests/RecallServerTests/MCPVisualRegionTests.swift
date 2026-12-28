@@ -598,16 +598,19 @@ struct MCPVisualRegionTests {
 
         let two = try await RegionBoard.make(displays: [1, 2])
         defer { two.remove() }
-        try await two.expectNoOffer(two.server(), ask)
+        let shared = try await two.part(ask)
+        #expect(shared.still.displayID == 1)
+        #expect(shared.reply.images == [shared.still.image])
+        try await two.expectNoOffer(two.server(), ["at": two.at(2), "display": 3])
         let asked = two.start.addingTimeInterval(2)
         let shown = two.frames.last { $0.displayID == 1 && $0.capturedAt == asked }
         let shownID = try #require(shown?.id)
-        let refused = await two.queries().visualPreview(
+        let own = await two.queries().visualPreview(
             frameID: shownID,
             region: region,
             origin: two.witness
         )
-        #expect(refused == .failure(.otherDisplay))
+        #expect(try own.get().displayID == 1)
     }
 
     @Test func aFixedReaderGetsTheSmallCodeFromANativeRegionAndNotFromTheFullStill()
