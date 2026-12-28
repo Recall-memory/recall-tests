@@ -267,6 +267,18 @@ enum Mouse {
                 send(.leftMouseDown, point)
                 usleep(50_000)
                 send(.leftMouseUp, point)
+            } else if parts[0] == "scroll" {
+                for distance in [-300, 300] as [Int32] {
+                    usleep(300_000)
+                    CGEvent(
+                        scrollWheelEvent2Source: source,
+                        units: .pixel,
+                        wheelCount: 1,
+                        wheel1: distance,
+                        wheel2: 0,
+                        wheel3: 0
+                    )?.post(tap: .cghidEventTap)
+                }
             }
         } else if line == "escape" {
             for isDown in [true, false] {

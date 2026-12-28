@@ -9,7 +9,7 @@ from remarks import OUT, Memory, Talker, kit, plain, trouble, utc
 PLANTS = "Tomato Basil Mint Apple Cherry Fennel Parsley Radish Spinach Lettuce Pumpkin Carrot Celery Lavender Rosemary Thyme Oregano Chive Leek Turnip Quince Plum Pear Peach Apricot Walnut Hazel Maple Willow Clover".split()
 FLAGS = ["--no-first-run", "--no-default-browser-check"]
 CHROME, EDGE = "Google Chrome", "Microsoft Edge"
-LIMIT = 75
+LIMIT = 125
 tries = []
 
 
@@ -18,7 +18,7 @@ class Pages(http.server.BaseHTTPRequestHandler):
         name = self.path.strip("/")
         known = name in PLANTS
         lines = "".join(f"<p>{html.escape(line)}</p>" for line in page_lines(name)) if known else ""
-        body = f"<!doctype html><meta charset=utf-8><title>{name} garden</title><h1>{name} garden</h1>{lines}".encode() if known else b""
+        body = f"<!doctype html><meta charset=utf-8><title>{name} garden</title><h1>{name} garden</h1>{lines}<div style='height:3000px'></div>".encode() if known else b""
         self.send_response(200 if known else 404)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -74,7 +74,7 @@ def follow(memory, kind, browser, plant, began, limit=LIMIT, steps=(), stop=True
     waiting = list(steps)
     while time.time() - began < limit:
         after = time.time() - began
-        if waiting and after >= waiting[0][0]:
+        if waiting and found["address"] is not None and after >= found["address"] + waiting[0][0]:
             _, name, action = waiting.pop(0)
             action()
             found["steps"].append([name, round(time.time() - began, 1)])
@@ -158,16 +158,24 @@ def main():
                 follow(memory, kind, browser, plant, began)
         browser.close()
         time.sleep(3)
-    fresh("click after 12 s", steps=[(12, "click", click)])
-    fresh("other window after 12 s", steps=[(12, "other window", elsewhere)])
-    for _ in range(5):
+    def scroll():
+        mouse.ask("scroll 500 550")
+
+    def back():
+        kit.run("/usr/bin/open", "-a", CHROME)
+
+    away = [(10, "other window", elsewhere), (16, "back", back)]
+    fresh("click", steps=[(10, "click", click)])
+    fresh("scroll", steps=[(10, "scroll", scroll)])
+    fresh("away and back", steps=away)
+    for touch, steps in [("untouched", [])] * 5 + [("scroll", [(10, "scroll", scroll)]), ("away and back", away)]:
         recall.quit()
         browser, plant = Browser(CHROME), next(plants)
         browser.open(plant)
         time.sleep(10)
         began = time.time()
         start(recall)
-        follow(memory, "Recall started later", browser, plant, began, limit=LIMIT + 20)
+        follow(memory, f"Chrome open first, {touch}", browser, plant, began, limit=LIMIT + 20, steps=steps)
         browser.close()
         time.sleep(3)
     if EDGE in browsers:
