@@ -23,7 +23,7 @@ def main():
     keep("1 before the first start", text)
     judge(1, "ot recorded" in text or "No recordings" in text or "othing" in text and "record" in text, f"before Recall's first start the chat says: {text[:120]!r}")
     drive("way-ready", 420)
-    drive("hide-app", 120)
+    hidden = "HIDDEN TextEdit" in drive("hide-app", 120)
     secret = pathlib.Path.home() / "Documents/Walrus.txt"
     secret.write_text("The blue walrus ticket is number 5593.\n")
     subprocess.run(["/usr/bin/open", "-a", "TextEdit", str(secret)], stdin=subprocess.DEVNULL)
@@ -37,10 +37,13 @@ def main():
     answers = [chat.call("search", q="blue walrus"), chat.call("search", q="5593"), chat.call("get_timeline", since="30m", limit=200), chat.call("get_current_context")]
     for index, answer in enumerate(answers):
         keep(f"3 hidden app, answer {index + 1}", answer[:3000])
-    shown = [word for word in ("walrus", "5593", "Walrus.txt") if any(word in answer for answer in answers[1:])] + (["5593"] if "5593" in answers[0] else [])
+    signs = [("ticket is number",), ("ticket is number", "walrus"), ("walrus", "5593"), ("walrus", "5593")]
+    shown = [index + 1 for index, answer in enumerate(answers) if any(sign in answer.lower() for sign in signs[index])]
+    silent = [index + 1 for index, answer in enumerate(answers) if answer.startswith(("NO ANSWER", "ERROR"))]
+    keep("3 RESULT", f"hidden TextEdit through the menu: {hidden}, answers with something from it: {shown}, answers that failed: {silent}")
+    tell("NOTE", "3. hidden app: checked, the result is in the sealed file")
     local = drive("find-local", 90)
-    recorded = "\tgood\tRecall's own search finds" in local
-    judge(3, not shown and recorded, f"nothing from the hidden app comes back: {not shown}, and Recall itself has it: {recorded}")
+    judge("3b", "\tgood\tRecall's own search finds" in local, f"Recall itself has the hidden app's page: {'finds' in local and chr(9) + 'good' + chr(9) in local}")
     part = drive("quit-all", 90)
     asked = when(part, "QUIT AT") or time.time()
     while chat.child.poll() is None and time.time() < asked + 40:

@@ -1138,13 +1138,15 @@ func wayReplay() {
 func hideApp() {
     desk(); spin(3); openMenu()
     guard let row = rows().first(where: { words($0).contains { $0.hasPrefix("Hide ") } }), let f = frame(row) else { event("miss", "The menu offers no hiding from AI"); key(53); return }
-    say("HIDE ROW \(words(row).joined(separator: " / "))"); glide(center(f)); spin(1.5)
+    let names = words(row).joined(separator: " / "); say("HIDE ROW \(names)")
+    guard names.contains("TextEdit") else { event("note", "The menu would hide another app, so hiding isn't tested"); key(53); return }
+    glide(center(f)); spin(1.5)
     let options = kids(row).flatMap { kids($0) }.filter { !words($0).isEmpty }
     say("HIDE OPTIONS \(options.compactMap { words($0).first }.joined(separator: " | "))"); picture("hide-options")
     guard let last = options.last(where: { !words($0).contains { $0.hasPrefix("Manage") } }) else { event("miss", "Hiding has no choices"); key(53); key(53); return }
     let name = words(last).first ?? "?"
     if frame(last) != nil { press(last) } else { AXUIElementPerformAction(last, "AXPress" as CFString) }
-    spin(3); event("note", "Hidden from AI: \(words(row).first ?? "?"), choice \(name)"); survey("after hiding"); picture("hidden")
+    spin(3); say("HIDDEN TextEdit, choice \(name)"); event("note", "Hidden from AI through the menu, choice \(name)"); survey("after hiding"); picture("hidden")
 }
 func findLocal() {
     guard openSearch() else { event("miss", "Search can't be opened"); return }
