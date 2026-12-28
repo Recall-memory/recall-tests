@@ -61,14 +61,14 @@ for name in ("iPhone SE (3rd generation)", "iPhone 17", "iPad (A16)"):
 P
 cat "$p/phones.txt"; [ -s "$p/phones.txt" ] || exit 7
 one() {
-  local id=$1 name=$2 v=$3 seen=0 line; xcrun simctl terminate "$id" example.line > /dev/null 2>&1
-  xcrun simctl launch --console-pty "$id" example.line "${LIVE:-$local/$v/}" > "$p/app.txt" 2>&1 < /dev/null &
+  local id=$1 name=$2 v=$3 seen=0 line; rm -rf /private/tmp/site-shots; mkdir /private/tmp/site-shots; xcrun simctl terminate "$id" example.line > /dev/null 2>&1
+  xcrun simctl launch --console-pty "$id" example.line ${STEPS_ONLY:+steps} "${LIVE:-$local/$v/}" > "$p/app.txt" 2>&1 < /dev/null &
   for _ in $(seq 480); do
     while IFS= read -r line; do
       seen=$((seen + 1)); echo "$name $v: $line"
       case "$line" in
         *"APP MISS"*) bad=1 ;;
-        *"APP shot "*) sleep 2; xcrun simctl io "$id" screenshot "$out/pics/$name-$v-$(echo "$line" | tr -d '\r' | awk '{print $3}').png" > /dev/null 2>&1 < /dev/null ;;
+        *"APP shot "*) pic=$(echo "$line" | tr -d '\r' | awk '{print $3}'); sleep 1; xcrun simctl io "$id" screenshot "$out/pics/$name-$v-$pic.png" > /dev/null 2>&1 < /dev/null; touch "/private/tmp/site-shots/$pic" ;;
         *"APP end"*) return 0 ;;
       esac
     done < <(grep -a '^APP' "$p/app.txt" | tail -n +$((seen + 1)))

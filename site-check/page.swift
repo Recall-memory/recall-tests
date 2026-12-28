@@ -32,7 +32,30 @@ struct Page: UIViewRepresentable {
     }
     func ask(_ code: String) async -> String { ((try? await page.evaluateJavaScript(code)) as? String) ?? "no answer" }
     func rest(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
-    func shot(_ name: String) async { say("shot \(name)"); await rest(6) }
+    func shot(_ name: String) async {
+        let done = "/private/tmp/site-shots/\(name)"
+        say("shot \(name)")
+        for _ in 0..<120 where !FileManager.default.fileExists(atPath: done) { await rest(0.25) }
+        if !FileManager.default.fileExists(atPath: done) { say("MISS no picture of \(name)") }
+    }
+    func steps() async {
+        _ = await ask(STEPS + ";'ok'")
+        let words = await ask("stepLook.words()")
+        judge(words == "{\"missing\":[],\"left\":[]}", "the four new headings are there, the old ones are gone \(words)")
+        for (size, less) in [("whole", 0.0), ("low", 94.0)] {
+            low.constant = -less
+            await rest(1.5)
+            for step in ["year", "week", "day", "keys"] {
+                _ = await ask("stepLook.go('\(step)')")
+                await rest(1.5)
+                let seen = await ask("stepLook.look('\(step)')")
+                judge(seen.contains("\"faults\":[]"), "step \(size) \(seen)")
+                await shot("step-\(size)-\(step)")
+            }
+        }
+        low.constant = 0
+        await rest(1.5)
+    }
     func webView(_ v: WKWebView, didFinish n: WKNavigation!) {
         guard !walked else { return }
         walked = true
@@ -47,6 +70,7 @@ struct Page: UIViewRepresentable {
             let lines = await ask("String([...document.querySelectorAll('p')].filter(e=>e.checkVisibility()&&/^On your (phone|iPad)\\?\\s*Open recall-memory.com on your Mac\\.$/.test(e.innerText.trim())).length)")
             judge((Int(lines) ?? 0) >= 1, "the line that points to the Mac is in sight \(lines) times")
             judge(await ask("String([...document.querySelectorAll('a')].filter(e=>e.checkVisibility()&&/\\.dmg$/.test(e.href)).length)") == "0", "no button leads to the file")
+            if CommandLine.arguments.contains("steps") { await steps(); say("end"); return }
             await shot("top")
             for (name, place) in [("top right", ".top a.get"), ("big", ".hero a.btn.solid")] {
                 _ = await ask("scrollTo({top:0,behavior:'instant'});document.querySelector('\(place)').click();'ok'")
@@ -60,22 +84,7 @@ struct Page: UIViewRepresentable {
             let hasCopy = await ask("String([...document.querySelectorAll('button')].some(e=>/^(Copy link|Link copied)$/.test(e.innerText.trim())))") == "true"
             if hasCopy { judge(UIPasteboard.general.hasStrings, "Copy link copies something") }
             await shot("pressed")
-            _ = await ask(STEPS + ";'ok'")
-            let words = await ask("stepLook.words()")
-            judge(words == "{\"missing\":[],\"left\":[]}", "the four new headings are there, the old ones are gone \(words)")
-            for (size, less) in [("whole", 0.0), ("low", 94.0)] {
-                low.constant = -less
-                await rest(1.5)
-                for step in ["year", "week", "day", "keys"] {
-                    _ = await ask("stepLook.go('\(step)')")
-                    await rest(1.5)
-                    let seen = await ask("stepLook.look('\(step)')")
-                    judge(seen.contains("\"faults\":[]"), "step \(size) \(seen)")
-                    await shot("step-\(size)-\(step)")
-                }
-            }
-            low.constant = 0
-            await rest(1.5)
+            await steps()
             for (way, person) in [("with the keys in sight", true), ("from the end of the page", false)] {
                 _ = await ask(person ? "document.activeElement?.blur();document.querySelector('.optf').scrollIntoView({block:'center',behavior:'instant'});'ok'" : "document.activeElement?.blur();document.querySelector('#install').scrollIntoView({behavior:'instant'});'ok'")
                 await rest(2)
