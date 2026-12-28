@@ -70,7 +70,7 @@ ALLOW
     if [ "$w" = ai ] || [ "$w" = ticket ] || [ "$w" = early ]; then
       part=$w; [ "$w" != ai ] || part=aiapp
       limit 1080 /usr/bin/python3 -I "$here/$part.py" "$p" "$top/drive" > "$p/ai.txt" 2>&1; code=$?
-      grep "^AI " "$p/ai.txt" | cut -c1-240 | tee -a "$log"; [ "$code" = 0 ] || { broken=1; say "SCRIPT the AI part ended with $code"; tail -3 "$p/ai.txt" | cut -c1-240; }
+      grep "^AI " "$p/ai.txt" | cut -c1-240 | tee -a "$log"; [ "$code" = 0 ] || { broken=1; say "SCRIPT the AI part ended with $code"; [ "$w" = early ] || tail -3 "$p/ai.txt" | cut -c1-240; }
       bad=$((bad+$(grep -c '^AI MISS' "$p/ai.txt")))
     else drive "way-$w" 420; fi
     status "at the end of $w" any

@@ -1153,6 +1153,41 @@ func findLocal() {
     key(0, .maskCommand); type("blue walrus", 0.07); let ok = wait(30) { rowWith("5593") || rowWith("walrus") }
     check(ok, "Recall's own search finds the hidden app's page", "Recall's own search doesn't find the hidden app's page"); picture("local-search"); closeSearch()
 }
+func choose() {
+    let file = settings["CHOICE_FILE"] ?? ""
+    for turn in 1...3 {
+        tool("/usr/bin/open", ["-a", "TextEdit", file])
+        _ = wait(8) { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.TextEdit" }; spin(3)
+        openMenu()
+        guard let row = rows().first(where: { words($0).contains { $0.hasPrefix("Hide ") } }), let f = frame(row), words(row).contains(where: { $0.contains("TextEdit") }) else { say("CHOICE no row in turn \(turn)"); picture("choice-\(turn)-no-row"); key(53); spin(1); continue }
+        let options = { kids(row).flatMap { kids($0) }.filter { !words($0).isEmpty } }
+        let wanted = { options().first { words($0).contains("Always") } }
+        if turn < 3 {
+            glide(CGPoint(x: f.minX + 40, y: f.midY), 0.4)
+            _ = wait(1.2) { (wanted().flatMap(frame)?.width ?? 0) > 40 }; spin(0.35)
+            guard let to = wanted().flatMap(frame), to.width > 40 else { say("CHOICE no line in turn \(turn)"); picture("choice-\(turn)-no-line"); key(53); key(53); spin(1); continue }
+            glide(CGPoint(x: to.midX, y: f.midY), 0.25); glide(center(to), 0.25); spin(0.3); picture("choice-\(turn)-before"); click(center(to))
+        } else {
+            glide(CGPoint(x: f.minX + 40, y: f.midY), 0.4); spin(0.4); key(124); spin(0.4)
+            for _ in 0..<8 { if let e = wanted(), attribute(e, "AXSelected") as? Bool == true { break }; key(125); spin(0.25) }
+            picture("choice-\(turn)-before"); key(36)
+        }
+        let box = { recallHas { words($0).contains { $0.hasPrefix("Hiding screen data for TextEdit from AI until removed") } } }
+        if wait(8, { box() != nil }) {
+            spin(1); picture("choice-\(turn)-box"); say("CHOICE BOX turn \(turn), \(turn < 3 ? "mouse" : "keyboard")")
+            if let ok = recallButton("OK") { press(ok) } else { key(36) }
+            say("CHOICE CLOSED \(wait(6) { box() == nil })"); return
+        }
+        say("CHOICE no box in turn \(turn)"); survey("no box \(turn)"); picture("choice-\(turn)-no-box"); key(53); key(53); spin(1)
+    }
+}
+func seeOwn() {
+    for part in ["5593", "8264"] {
+        guard openSearch() else { say("OWN \(part) no search"); continue }
+        key(0, .maskCommand); type(part == "5593" ? "blue walrus" : "green otter", 0.07)
+        say("OWN \(part) \(wait(25) { rowWith(part) })"); picture("own-\(part)"); closeSearch(); spin(1)
+    }
+}
 func quitAll() {
     openMenu(); let there = rows().contains { words($0).contains { $0.hasPrefix("Quit & Close AI Connections") } }
     check(there, "The menu has Quit & Close AI Connections", "The menu has no Quit & Close AI Connections"); say("QUIT AT \(Date().timeIntervalSince1970)")
@@ -1170,7 +1205,7 @@ glide(CGPoint(x: 660, y: 540), 0.3); spin(1)
 let plans: [String: [() -> Void]] = [
     "probe": [stepProbe], "first": [stepAccessibility, stepFirstPanel], "panel": [stepAccessibility, stepPanel], "return": [stepAccessibility, stepReturn, stepPlus], "web": [stepWeb], "install": [stepInstall], "open": [stepOpen, stepWelcome, stepPaused],
     "allow": [stepAccessibility, stepScreen, stepMicrophone, stepRest], "start": [stepStart], "show": [stepShow],
-    "way-eager": [wayEager], "way-no": [wayNo], "way-later": [wayLater], "way-close": [wayClose], "way-twice": [wayTwice], "way-quick": [wayQuick], "way-picker": [wayPicker], "way-mic": [wayMic], "way-ready": [wayReady], "hide-app": [hideApp], "find-local": [findLocal], "quit-all": [quitAll], "way-replay": [wayReplay],
+    "way-eager": [wayEager], "way-no": [wayNo], "way-later": [wayLater], "way-close": [wayClose], "way-twice": [wayTwice], "way-quick": [wayQuick], "way-picker": [wayPicker], "way-mic": [wayMic], "way-ready": [wayReady], "hide-app": [hideApp], "choose": [choose], "see-own": [seeOwn], "find-local": [findLocal], "quit-all": [quitAll], "way-replay": [wayReplay],
     "marker-on": [markerOn], "mark-start": [markStart], "mark-stop": [markStop], "shop": [shopPage], "shop-export": [{ pressShop(300, "export") }], "shop-save": [{ pressShop(520, "save") }],
     "find": [stepNote, stepSearch, stepMenu], "again": [stepAgain],
 ]
