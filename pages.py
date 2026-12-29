@@ -8,6 +8,7 @@ BROWSERS = {
 OPTIONS = ["--no-first-run", "--no-default-browser-check", "--use-mock-keychain"]
 WAITS, TIMES, SIZE, LIMIT = (0, 5, 20), 30, 8_000_000, int(os.environ.get("LIMIT", 1500))
 COUNT = int(os.environ.get("COUNT", TIMES))
+REPEATS = 2
 LANGUAGES = ("en", "de", "es", "fr", "ja")
 BEGAN = time.time()
 WRONG = ("new address, old words", "old address, new words", "other words")
@@ -110,7 +111,35 @@ def lasted(rows, wrong):
     return [round(1000 * (rows[at[-1]][0] - rows[at[0]][0])), None if after is None else round(1000 * (after - before))]
 
 
-def judged_moves(moves):
+def disturbances(rows):
+    bad = [one[0] for one, after in zip(rows, rows[1:]) if after[0] - one[0] > 0.35] + [row[0] for row in rows if row[2] in OPEN]
+    first = next((i for i, row in enumerate(rows) if row[2].startswith("new")), None)
+    if first is None:
+        return [len(bad), len(bad)]
+    change = next((row[0] for row in reversed(rows[:first]) if row[2].startswith("old")), rows[0][0])
+    return [len(bad), sum(change <= at <= rows[first][0] + 1 for at in bad)]
+
+
+def apart(move):
+    own = move["way"] in ("inside", "held")
+    mixed = any(move["states"].get(name) for name in WRONG[1:])
+    return bool(move["window wrong"] or (move["late"] or mixed if own else move["wrong"]))
+
+
+def clean(move):
+    return move["complete"] and move["gap"] <= 350 and not any(move["states"].get(name) for name in OPEN) and not move["window address"].get("no address")
+
+
+def why_again(move):
+    if clean(move) or apart(move) or move["gap"] > 1000 or any(move["states"].get(name) for name in ("two pages", "no address")) or move["window address"].get("no address"):
+        return None
+    if not move["began"]:
+        return "never began"
+    silent = move["states"].get("failed") or move["states"].get("unanswered") or move["gap"] > 350
+    return "no answer" if silent and move["complete"] else None
+
+
+def judged_moves(moves, disturbed=()):
     table = {}
     for move in moves:
         row = table.setdefault(f"{move['way']} {move['wait']}", collections.Counter())
@@ -123,7 +152,6 @@ def judged_moves(moves):
         row["mixed up"] += sum(move["states"].get(name, 0) for name in WRONG[1:])
         row["looks far apart"] += move["gap"] > 350
         row["from memory"] += move["memory"]
-        row["repeated"] += move["again"]
         for name, count in move["states"].items():
             row["looks: " + name] += count
         for name, count in move["window address"].items():
@@ -140,9 +168,15 @@ def judged_moves(moves):
         row["longest window address ms"] = max((99_999 if move["window wrong"][1] is None else move["window wrong"][1] for move in mine if move["window wrong"]), default=0)
         given = any(set(move["window address"]) - {"none", "failed"} for move in mine)
         row["window address"] = "given" if given else "never given"
-        apart = (row["late"] or row["mixed up"] if key.startswith(("inside", "held")) else row["wrong"]) or row["window address wrong"]
-        whole = row["complete"] == row["moves"] >= TIMES and not row["looks far apart"] and not any(row["looks: " + name] for name in OPEN) and not (given and row["window address: no address"])
-        row["result"] = "differs" if apart else "together" if whole else "unclear"
+        again = [move for move in disturbed if f"{move['way']} {move['wait']}" == key]
+        row["disturbed and repeated"] = len(again)
+        for reason in ("no answer", "never began"):
+            row["repeated: " + reason] = sum(move["why again"] == reason for move in again)
+        row["disturbed looks"] = sum(move["disturbed"][0] for move in mine + again)
+        row["disturbed looks in the first second"] = sum(move["disturbed"][1] for move in mine + again)
+        row["longest gap ms"] = max(move["gap"] for move in mine + again)
+        whole = all(clean(move) for move in mine) and len(mine) >= TIMES and 4 * len(again) <= len(mine + again) and row["longest gap ms"] <= 1000
+        row["result"] = "differs" if any(apart(move) for move in mine) else "together" if whole else "unclear"
     return {key: dict(row) for key, row in table.items()}
 
 
@@ -152,13 +186,16 @@ def judged_places(rounds):
         row = table.setdefault(one["setup"], collections.Counter())
         row["rounds"] += 1
         row["ready"] += one["ready"]
+        row["repeated"] += one["again"]
+        for step in (100, 250, 500, 1000, 2000):
+            row[f"missing for over {step} ms"] += one["longest"] > step
         row["not offered"] += "no such item" in json.dumps(one["told"])
         row["not all listed"] += bool(one["missing"])
         row["nothing shows it"] += bool(one["unmarked"])
         row["longest ms"] = max(row["longest ms"], one["longest"])
         row["unanswered"] = max(row["unanswered"], one["unanswered"])
     for row in table.values():
-        row["result"] = "not listed" if row["nothing shows it"] else "shown as missing" if row["not all listed"] else "listed" if row["ready"] == row["rounds"] >= TIMES else "not offered" if row["not offered"] == row["rounds"] else "unclear"
+        row["result"] = "not listed" if row["nothing shows it"] else "shown as missing" if row["not all listed"] else "listed" if row["ready"] == row["rounds"] >= TIMES and 4 * row["repeated"] <= row["rounds"] + row["repeated"] else "not offered" if row["not offered"] == row["rounds"] else "unclear"
     return {key: dict(row) for key, row in table.items()}
 
 
@@ -192,11 +229,11 @@ def judged_kinds(openings):
                     named = [pieces(row["title"]) for row in rows if row["title"]]
                     only = (set.intersection(*named) if named else set()) - usual
                     empty = sum(not row["title"] for row in rows)
-                    whole = min(len(left), len(right)) >= 6 and all(one["came"] and one["rows"] and one.get("page", True) and one["speaks"] for one in left + right)
+                    whole = min(len(left), len(right)) >= 6 and 4 * sum(bool(one.get("again")) for one in left) <= len(left) and all(one["came"] and one["rows"] and one.get("page", True) and one["speaks"] for one in left + right)
                     words[language, asked, kind, other] = only
                     changed = asked and only != words.get((language, False, kind, other), only)
                     table[f"{language} {'after' if asked else 'before'} {kind} / {other}"] = {
-                        "openings": [len(left), len(right)], "came": [sum(one["came"] for one in left), sum(one["came"] for one in right)],
+                        "openings": [len(left), len(right)], "did not come at first": sum(bool(one.get("again")) for one in left), "came": [sum(one["came"] for one in left), sum(one["came"] for one in right)],
                         "only here": sorted(only), "titles": sorted({row["title"] or "" for row in rows})[:12], "looks": len(rows), "looks without a title": empty,
                         "result": "unclear" if not whole else "nothing" if not only else "changed by asking" if changed else "only without a title" if empty else "always"}
     return table
@@ -241,7 +278,7 @@ def page(number, how):
         act += f"if({held}){{fetch('/note/moved/{new}');setTimeout(put,{held})}}else{{put();fetch('/note/moved/{new}')}}}},{wait})}}</script>"
     if "frame" in how:
         act += f"<iframe src='{how['frame']}' style='width:400px;height:200px'></iframe>"
-    watch = f"const s=()=>{{if(document.visibilityState=='visible')fetch('/note/shown/{number}')}};s();setInterval(s,150);" if how.get("counts") else ""
+    watch = f"let last=0;const s=now=>{{if(now-last>120){{last=now;fetch('/note/shown/{number}')}}requestAnimationFrame(s)}};requestAnimationFrame(s);" if how.get("counts") else ""
     return (f"<!doctype html><meta charset=utf-8><title>Title {number}</title><h1 id=h>Heading {number}</h1><p id=t>Text of {number}</p>{act}"
             f"<script>addEventListener('load',()=>fetch('/note/loaded/{number}'));{watch}</script>")
 
@@ -398,7 +435,7 @@ def one_move(browser, way, wait, pause, old, new, act):
     return {"began": began_at_all, "way": way, "wait": wait, "old": old, "new": new, "other": browser.hosts[old] != browser.hosts[new], "complete": bool(ready and settled and (moved or not own)),
             "states": dict(collections.Counter(row[2] for row in rows)), "wrong": lasted(rows, WRONG), "window address": dict(collections.Counter(row[2] for row in whole)), "window wrong": lasted(judged, WRONG), "late": [len(late), late[-1]] if late else None,
             "memory": way == "back" and asked_for[new] == before, "titles": {name: lasted(found, ("new address, old title", "old address, new title")) for name, found in kinds.items()},
-            "gap": round(1000 * max([after[0] - one[0] for one, after in zip(rows, rows[1:])] or [9.999])), "odd": odd}
+            "disturbed": disturbances(rows), "gap": round(1000 * max([after[0] - one[0] for one, after in zip(rows, rows[1:])] or [9.999])), "odd": odd}
 
 
 def order(browser, ways):
@@ -418,7 +455,8 @@ def order(browser, ways):
             browser.hands("key 36")
         return act
 
-    never = {}
+    done, disturbed = {}, []
+    note("DISTURBED", moves=disturbed)
 
     def go_to(number, wait=0):
         for _ in range(2):
@@ -429,9 +467,9 @@ def order(browser, ways):
 
     try:
         for way in ways:
-            for turn, again in ((turn, again) for turn in range(3 if way == "held" else COUNT) for again in (False, True)):
-                for wait in {"back": (*WAITS, "kept"), "held": (0,)}.get(way, WAITS):
-                    if again and not never[way, wait]:
+            for turn in range(3 if way == "held" else COUNT):
+                for wait, attempt in ((wait, attempt) for wait in {"back": (*WAITS, "kept"), "held": (0,)}.get(way, WAITS) for attempt in range(REPEATS + 1)):
+                    if attempt and done[way, wait]:
                         continue
                     pause, other = 0 if wait == "kept" else wait, bool(turn % 2)
                     if way == "link":
@@ -450,15 +488,13 @@ def order(browser, ways):
                         old = browser.new(inside=new, wait=pause, held=1000 if way == "held" else 0)
                         act = lambda look: browser.hands(centre(look))
                     go_to(old)
-                    move = {**one_move(browser, way, wait, pause, old, new, act), "again": again}
-                    never[way, wait] = not again and not move["began"]
-                    if not never[way, wait]:
-                        moves.append(move)
-                    else:
-                        note("NEVER BEGAN", way=way, wait=wait, states=move["states"])
+                    move = one_move(browser, way, wait, pause, old, new, act)
+                    move["why again"] = why_again(move) if attempt < REPEATS else None
+                    done[way, wait] = move["why again"] is None
+                    (moves if done[way, wait] else disturbed).append(move)
     finally:
         held = [move for move in moves if move["way"] == "held"]
-        note("RESULT", part="order", table=judged_moves(moves), held="found" if len(held) == 3 and all(move["late"] and move["late"][1] >= 700 for move in held) else "not used" if not held else "NOT FOUND")
+        note("RESULT", part="order", table=judged_moves(moves, disturbed), held="found" if len(held) == 3 and all(move["late"] and move["late"][1] >= 700 for move in held) else "not used" if not held else "NOT FOUND")
 
 
 def places(browser, setups):
@@ -468,8 +504,12 @@ def places(browser, setups):
     try:
         for setup in setups:
             for turn in range(3 if setup == "left out" else COUNT):
-                rounds.append({"setup": setup, **one_place(browser, setup, turn, any(one["ready"] for one in rounds if one["setup"] == setup))})
-                rounds[-1]["ready"] = bool(asked and rounds[-1]["ready"])
+                for again in range(REPEATS + 1):
+                    one = one_place(browser, setup, turn, any(one["ready"] for one in rounds if one["setup"] == setup))
+                    if one["sure"] or one["missing"] or "no such item" in json.dumps(one["told"]):
+                        break
+                    note("ROUND NEVER BEGAN", setup=setup, turn=turn, told=one["told"])
+                rounds.append({"setup": setup, **one, "ready": bool(asked and one["ready"]), "again": again})
     finally:
         left = [one for one in rounds if one["setup"] == "left out"]
         note("RESULT", part="places", table=judged_places(rounds), left_out="found" if len(left) == 3 and all(one["unmarked"] and one["first listed"] >= 10 for one in left) else "NOT FOUND")
@@ -485,7 +525,12 @@ def one_place(browser, setup, turn, worked):
     look, told, began = browser.look("look"), None, time.time()
     if "place" in look and setup in ("side by side", "side panel"):
         x, y = look["place"][0] + look["place"][2] // 3, look["place"][1] + look["place"][3] * 2 // 3
-        told = browser.hands(f"menu {x} {y} {'side ?bar|side ?panel|side ?pane' if setup == 'side panel' else 'split'}")
+        for _ in range(REPEATS + 1):
+            told = browser.hands(f"menu {x} {y} {'side ?bar|side ?panel|side ?pane' if setup == 'side panel' else 'split'}")
+            if told.get("error") != "no menu":
+                break
+            browser.hands("key 53")
+            time.sleep(0.5)
     elif setup == "tools":
         browser.hands("key 34 cmd option")
     if setup not in ("tools", "left out") and not (told and "error" in told):
@@ -514,7 +559,7 @@ def one_place(browser, setup, turn, worked):
     if left:
         browser.hands("key 36")
         left = browser.hands("close").get("left")
-    return {"ready": sure >= 10 and (setup != "tools" or tools_seen >= 10), "told": told if turn < 2 else {"error": told.get("error")} if told else None, "missing": len(missing) + away,
+    return {"ready": sure >= 10 and (setup != "tools" or tools_seen >= 10), "told": told if turn < 2 or told and "error" in told else None, "missing": len(missing) + away,
             "unmarked": sum(not one["sign"] for one in missing) + away, "longest": 0 if not span else 99_999 if span[1] is None else span[1],
             "first": missing[:2], "last": missing[-1:], "others": sorted(extra), "looks": len(looks), "sure": sure, "first listed": own_seen, "unanswered": unanswered, "left": left}
 
@@ -524,27 +569,38 @@ def kinds(browser, languages):
     note("OPENINGS", openings=openings)
     ways = {"new window": ("N", 0, "key 45 cmd"), "new tab": ("T", 0, "key 17 cmd"), "private window": ("N", 1, "key 45 cmd shift")}
     if browser.name == "brave":
-        ways["other private window"] = ("N", 3, "key 45 cmd shift option")
+        ways["other private window"] = ("N", 2, "key 45 cmd option")
     try:
         for language in languages:
             base = browser.start(language)
             name = browser.hands("named N 0").get("title")
             speaks = bool(name) and (name.casefold() == "new window") == (language == "en")
-            note("LANGUAGE", language=language, name=name, speaks=speaks)
+            tor = browser.hands("named N 2").get("title") if "other private window" in ways else None
+            note("LANGUAGE", language=language, name=name, speaks=speaks, other_private_window=tor)
             for asked in (False, True):
                 if asked and not browser.ask(base):
                     raise RuntimeError("no page after asking")
                 for turn in range(max(2, COUNT // 5)):
                     for kind, way in ways.items():
-                        openings.append({"language": language, "asked": asked, "kind": kind, "speaks": speaks, **one_opening(browser, kind, way, turn, asked)})
-                        browser.hands("close")
-                        browser.open("--new-window", browser.url(base))
-                        browser.titled(base)
+                        for again in (False, True):
+                            one = one_opening(browser, kind, way, turn, asked)
+                            browser.hands("close")
+                            browser.open("--new-window", browser.url(base))
+                            browser.titled(base)
+                            if one["came"] or again:
+                                break
+                            note("DID NOT COME", language=language, window=kind, told=one["told"])
+                        openings.append({"language": language, "asked": asked, "kind": kind, "speaks": speaks and (kind != "other private window" or named_tor(tor, one["told"])), "again": again, **one})
             note("MENU", language=language, items=browser.look("shortcuts"))
     finally:
         table = judged_kinds(openings + swapped(openings))
         real, changed = ([row["result"] for key, row in table.items() if f" {name} / new window" in key and "other" not in key] for name in ("private window", "swapped"))
         note("RESULT", part="kinds", table=table, swapped="found" if changed and set(changed) == {"nothing"} and "nothing" not in real else "NOT FOUND")
+
+
+def named_tor(item, told):
+    pressed = (told or {}).get("pressed", item) if isinstance(told, dict) else None
+    return bool(item and pressed and "Tor" in item.split() and pressed == item)
 
 
 def swapped(openings):
@@ -565,7 +621,7 @@ def one_opening(browser, kind, way, turn, asked):
         return {"how": how, "came": False, "rows": [], "told": "not running"}
     told = browser.hands(f"press {key} {flags}" if how == "menu" else keys)
     one = {"how": how, "told": told, "came": False, "rows": [], **browser.look.answer()}
-    if turn < 2:
+    if turn < 2 and one["came"]:
         number = browser.new()
         browser.hands("key 37 cmd")
         browser.hands("type " + browser.url(number))
@@ -629,7 +685,7 @@ def check():
     same(lasted([(0, 0.01, "old"), (0.1, 0.11, "x"), (0.2, 0.21, "x"), (0.3, 0.31, "new")], ("x",)), [100, 310])
     same(lasted([(0, 0.01, "old")], ("x",)), None)
 
-    move = {"way": "link", "wait": 0, "other": True, "complete": True, "wrong": None, "late": None, "gap": 120, "memory": False, "again": False, "states": {"new": 9}, "titles": {}, "window address": {"fits": 9}, "window wrong": None}
+    move = {"began": True, "why again": "no answer", "way": "link", "wait": 0, "other": True, "complete": True, "wrong": None, "late": None, "gap": 120, "disturbed": [0, 0], "memory": False, "states": {"new": 9}, "titles": {}, "window address": {"fits": 9}, "window wrong": None}
 
     def moves(last, count=30, **all_of_them):
         return next(iter(judged_moves([{**move, **all_of_them}] * (count - 1) + [{**move, **all_of_them, **last}]).values()))["result"]
@@ -639,6 +695,15 @@ def check():
                                ({"wrong": [0, 500]}, {"way": "inside"}, "together"), ({"late": [1, 90]}, {"way": "inside"}, "differs"), ({"states": {"old address, new words": 1}}, {"way": "inside"}, "differs")):
         same(moves(last, **more), wanted)
 
+    for last, wanted in (({}, None), ({"gap": 400}, "no answer"), ({"gap": 1001}, None), ({"states": {"failed": 1}}, "no answer"), ({"states": {"unanswered": 1}}, "no answer"), ({"states": {"failed": 1, "two pages": 1}}, None),
+                         ({"states": {"no address": 1}}, None), ({"states": {"failed": 1}, "wrong": [0, 90]}, None), ({"complete": False, "states": {"old": 9}, "began": False}, "never began"), ({"complete": False}, None), ({"window address": {"no address": 1}, "gap": 400}, None)):
+        same(why_again({**move, **last}), wanted)
+    same(disturbances([(0, 0, "old"), (0.1, 0, "old"), (0.2, 0, "failed"), (0.3, 0, "new"), (0.8, 0, "new"), (0.9, 0, "new"), (2, 0, "failed"), (2.1, 0, "new")]), [4, 3])
+    same(disturbances([(0, 0, "failed"), (1, 0, "old"), (1.1, 0, "new"), (1.2, 0, "new")]), [2, 0])
+    for more, wanted in (([], "together"), ([move] * 10, "together"), ([move] * 11, "unclear"), ([{**move, "gap": 1001}], "unclear"), ([{**move, "way": "typed"}] * 20, "together")):
+        same(judged_moves([move] * 30, more)["link 0"]["result"], wanted)
+    for last, wanted in (({}, (True, False)), ({"gap": 400}, (False, False)), ({"wrong": [0, 90], "gap": 400}, (False, True)), ({"way": "inside", "wrong": [0, 90]}, (True, False)), ({"way": "inside", "late": [1, 90]}, (True, True))):
+        same((clean({**move, **last}), apart({**move, **last})), wanted)
     same(judged_moves([{**move, "window address": {"none": 9}}] * 30)["link 0"]["window address"], "never given")
     answers = []
 
@@ -653,8 +718,8 @@ def check():
         same(signature(*codes), wanted)
         same(answers, [])
     globals()["run"] = real
-    place = {"setup": "frame", "ready": True, "told": None, "missing": 0, "unmarked": 0, "longest": 0, "unanswered": 0}
-    for last, count, wanted in (({}, 30, "listed"), ({}, 29, "unclear"), ({"ready": False}, 30, "unclear"), ({"missing": 2, "unmarked": 1}, 30, "not listed"), ({"missing": 2}, 30, "shown as missing")):
+    place = {"setup": "frame", "ready": True, "told": None, "missing": 0, "unmarked": 0, "longest": 0, "unanswered": 0, "again": 0}
+    for last, count, wanted in (({}, 30, "listed"), ({}, 29, "unclear"), ({"ready": False}, 30, "unclear"), ({"again": 2}, 30, "listed"), ({"again": 11}, 30, "unclear"), ({"missing": 2, "unmarked": 1}, 30, "not listed"), ({"missing": 2}, 30, "shown as missing")):
         same(judged_places([place] * (count - 1) + [{**place, **last}])["frame"]["result"], wanted)
     broken = compared([(1.0 + n / 10, 1.05 + n / 10, True, []) for n in range(20)], {1001: [n / 10 for n in range(60)]}, 1)
     same((len(broken[1]), broken[2]), (20, 0))
@@ -669,6 +734,8 @@ def check():
         return {"language": "en", "asked": asked, "kind": kind, "came": True, "speaks": True, "rows": [{"title": name} for name in names], **more}
 
     plain, marked = opening("new window", "New Tab - Browser"), opening("private window", "New Tab - Browser (Private)")
+    same(judged_kinds([plain, marked] * 6 + [opening("private window", "New Tab - Browser")])["en before private window / new window"]["result"], "nothing")
+    same(judged_kinds([plain, marked] * 4 + [plain, {**marked, "again": True}] * 2)["en before private window / new window"]["result"], "unclear")
     after = [{**plain, "asked": True}, opening("private window", "New Tab - Browser (Other)", asked=True)]
     for found, wanted in (([plain, marked], "always"), ([plain, opening("private window", "New Tab - Browser", "New Tab - Browser (Private)")], "nothing"),
                           ([plain, opening("private window", None, "New Tab - Browser (Private)")], "only without a title"), ([{**plain, "came": False}, marked], "unclear"),
@@ -677,13 +744,15 @@ def check():
     same(judged_kinds([plain, marked])["en before private window / new window"]["result"], "unclear")
     same(judged_kinds(([plain, marked] + after) * 6)["en after private window / new window"]["result"], "changed by asking")
     same(judged_kinds([plain, marked] * 6 + swapped([plain, marked] * 6))["en before swapped / new window"]["result"], "nothing")
+    for item, told, wanted in (("New Window with Tor", {}, True), ("New Window with Tor", {"pressed": "New Window with Tor"}, True), ("New Window with Tor", {"pressed": "New Window"}, False), ("New Window", {}, False), (None, {}, False), ("New Window with Tor", {"error": "x"}, True), ("New Window with Tor", "not running", False)):
+        same(named_tor(item, told), wanted)
     made = page(1001, {"inside": 1002, "wait": 5, "counts": True})
     same("Heading 1001" in made and "/p/1002/00" in made, True)
     print(f"CHECKS: {ran} ran, 0 failed")
 
 
 def seal(work, out):
-    words = "\n".join(json.dumps(one, ensure_ascii=False) for one in sorted(notes, key=lambda one: one["kind"] in ("MOVES", "ROUNDS", "OPENINGS", "SHORTCUTS", "MENU"))).encode()[:SIZE]
+    words = "\n".join(json.dumps(one, ensure_ascii=False) for one in sorted(notes, key=lambda one: one["kind"] in ("MOVES", "DISTURBED", "ROUNDS", "OPENINGS", "SHORTCUTS", "MENU"))).encode()[:SIZE]
     (work / "result.txt").write_bytes(words + b"\n" * (SIZE - len(words)))
     out.mkdir(parents=True, exist_ok=True)
     return run("/usr/bin/openssl", "smime", "-encrypt", "-binary", "-aes256", "-outform", "DER", "-in", work / "result.txt", "-out", out / "result.sealed", here / "lock.pem")[0] == 0
