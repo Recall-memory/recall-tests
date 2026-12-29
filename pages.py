@@ -180,6 +180,19 @@ def judged_moves(moves, disturbed=()):
     return {key: dict(row) for key, row in table.items()}
 
 
+def fitting(page):
+    words, both = numbers(page["words"]), {mark(page["address"]), mark(page["again"])}
+    if not words:
+        return "no words"
+    if (page["address"] or "").startswith("devtools"):
+        return "inside the tools"
+    if page["address"] != page["again"]:
+        return "moving" if words <= both else "other words"
+    if not page["address"]:
+        return "no address"
+    return "fits" if words <= both else "other words"
+
+
 def judged_places(rounds):
     table = {}
     for one in rounds:
@@ -189,27 +202,47 @@ def judged_places(rounds):
         row["repeated"] += one["again"]
         for step in (100, 250, 500, 1000, 2000):
             row[f"missing for over {step} ms"] += one["longest"] > step
+            row[f"second listed over {step} ms after its picture"] += one["late"] > step
         row["not offered"] += "no such item" in json.dumps(one["told"])
         row["not all listed"] += bool(one["missing"])
         row["nothing shows it"] += bool(one["unmarked"])
-        row["longest ms"] = max(row["longest ms"], one["longest"])
+        row["second never listed"] += one["late"] == 99_999
+        row["missing again"] += bool(one["lost"]["seen"])
+        row["missing again, shown"] += bool(one["lost"]["shown"])
+        row["missing again, picture unsure"] += bool(one["lost"]["unsure"])
+        row["other words"] += bool(one["words"].get("other words"))
+        for name, count in one["words"].items():
+            row["looks at words: " + name] += count
+        for name in ("longest", "late", "first look"):
+            row[name + " ms"] = max(row[name + " ms"], one[name])
         row["unanswered"] = max(row["unanswered"], one["unanswered"])
     for row in table.values():
-        row["result"] = "not listed" if row["nothing shows it"] else "shown as missing" if row["not all listed"] else "listed" if row["ready"] == row["rounds"] >= TIMES and 4 * row["repeated"] <= row["rounds"] + row["repeated"] else "not offered" if row["not offered"] == row["rounds"] else "unclear"
+        row["result"] = "other words" if row["other words"] else "missing again" if row["missing again"] else "not listed" if row["nothing shows it"] else "shown as missing" if row["not all listed"] else "listed" if row["ready"] == row["rounds"] >= TIMES and 4 * row["repeated"] <= row["rounds"] + row["repeated"] else "not offered" if row["not offered"] == row["rounds"] else "unclear"
     return {key: dict(row) for key, row in table.items()}
 
 
-def compared(looks, pings, began):
-    seen, missing, sure = [], [], 0
+def listing(looks, number, drawn):
+    if drawn is None:
+        return 0, 0
+    first = next((i for i, look in enumerate(looks) if number in {mark(address) for address, _ in look[3]}), None)
+    late = 99_999 if first is None else max(0, round(1000 * (looks[first][1] - drawn))) if first else 0
+    return late, max(0, round(1000 * (looks[0][0] - drawn)))
+
+
+def compared(looks, pings, began, known=()):
+    seen, missing, sure, before, lost = [], [], 0, set(known), {"seen": 0, "shown": 0, "unsure": 0}
     for at, till, sign, pages in looks:
         listed = {mark(address) for address, _ in pages}
         there = [number for number, times in pings.items() if any(at - 0.5 < ping <= at for ping in times) and any(till <= ping < till + 0.5 for ping in times)]
         gone = [number for number in there if number not in listed]
         sure += not sign and len(there) == len(pings)
+        for number in before & set(pings) - listed:
+            lost["shown" if sign else "seen" if number in there else "unsure"] += 1
+        before |= listed
         seen.append((at, till, "missing" if gone else "all" if len(there) == len(pings) else "unknown"))
         if gone:
             missing.append({"ms": round(1000 * (at - began)), "which": gone, "sign": sign, "pages": pages})
-    return seen, missing, sure
+    return seen, missing, sure, lost
 
 
 def pieces(title):
@@ -506,7 +539,7 @@ def places(browser, setups):
             for turn in range(3 if setup == "left out" else COUNT):
                 for again in range(REPEATS + 1):
                     one = one_place(browser, setup, turn, any(one["ready"] for one in rounds if one["setup"] == setup))
-                    if one["sure"] or one["missing"] or "no such item" in json.dumps(one["told"]):
+                    if one["sure"] or one["missing"] or one["late"] or one["lost"]["seen"] or one["words"].get("other words") or "no such item" in json.dumps(one["told"]):
                         break
                     note("ROUND NEVER BEGAN", setup=setup, turn=turn, told=one["told"])
                 rounds.append({"setup": setup, **one, "ready": bool(asked and one["ready"]), "again": again})
@@ -535,7 +568,8 @@ def one_place(browser, setup, turn, worked):
         browser.hands("key 34 cmd option")
     if setup not in ("tools", "left out") and not (told and "error" in told):
         browser.wait(lambda: bool(shown[second]), 8 if turn < 3 or worked else 2)
-    looks, extra, unanswered, tools, tools_seen, own_seen = [], set(), 0, None, 0, 0
+    known = {mark(page["address"]) for page in look.get("pages", [])} - {None} if setup != "left out" else set()
+    looks, extra, unanswered, tools, tools_seen, own_seen, words, fit, odd = [], set(), 0, None, 0, 0, collections.Counter(), collections.Counter(), []
     since = time.time()
     while time.time() - since < 3 or len(looks) < 15:
         at = time.time()
@@ -543,6 +577,11 @@ def one_place(browser, setup, turn, worked):
         own_seen += any(mark(page["address"]) == own for page in look.get("pages", []))
         pages = [[page["address"], page["inside"]] for page in look.get("pages", []) if setup != "left out" or mark(page["address"]) != own]
         extra |= {re.sub(r"[?#].*", "", address or "none")[:80] for address, _ in pages if mark(address) is None}
+        for page in look.get("pages", []):
+            words[fitting(page)] += 1
+            fit[mark(page["address"])] += fitting(page) == "fits"
+            if fitting(page) == "other words" and len(odd) < 4:
+                odd.append({"ms": round(1000 * (at - since)), **page})
         sign = "error" in look or look.get("cut") or any(not address for address, _ in pages)
         unanswered = max(unanswered, look.get("unanswered", 0))
         if any((address or "").startswith("devtools") for address, _ in pages):
@@ -553,14 +592,16 @@ def one_place(browser, setup, turn, worked):
         time.sleep(max(0, 0.1 - (time.time() - at)))
     time.sleep(0.6)
     wanted = (own,) if setup in ("tools", "left out") else (own, second)
-    seen, missing, sure = compared(looks, {number: list(shown[number]) for number in wanted}, since)
+    seen, missing, sure, lost = compared(looks, {number: list(shown[number]) for number in wanted}, since, known)
+    late, first_look = listing(looks, second, shown[second][0] if second in wanted and shown[second] else None)
     span, away = lasted(seen, ("missing",)), "tools went away" in extra
     left = browser.hands("close").get("left")
     if left:
         browser.hands("key 36")
         left = browser.hands("close").get("left")
-    return {"ready": sure >= 10 and (setup != "tools" or tools_seen >= 10), "told": told if turn < 2 or told and "error" in told else None, "missing": len(missing) + away,
+    return {"ready": sure >= 10 and all(fit[number] >= 10 for number in wanted) and (setup != "tools" or tools_seen >= 10), "told": told if turn < 2 or told and "error" in told else None, "missing": len(missing) + away,
             "unmarked": sum(not one["sign"] for one in missing) + away, "longest": 0 if not span else 99_999 if span[1] is None else span[1],
+            "late": late, "first look": first_look, "lost": lost, "words": dict(words), "odd": odd,
             "first": missing[:2], "last": missing[-1:], "others": sorted(extra), "looks": len(looks), "sure": sure, "first listed": own_seen, "unanswered": unanswered, "left": left}
 
 
@@ -600,7 +641,7 @@ def kinds(browser, languages):
 
 def named_tor(item, told):
     pressed = (told or {}).get("pressed", item) if isinstance(told, dict) else None
-    return bool(item and pressed and "Tor" in item.split() and pressed == item)
+    return bool(item and pressed and re.search(r"(?<![A-Za-zÀ-ɏ])Tor(?![A-Za-zÀ-ɏ])", item) and pressed == item)
 
 
 def swapped(openings):
@@ -718,8 +759,9 @@ def check():
         same(signature(*codes), wanted)
         same(answers, [])
     globals()["run"] = real
-    place = {"setup": "frame", "ready": True, "told": None, "missing": 0, "unmarked": 0, "longest": 0, "unanswered": 0, "again": 0}
-    for last, count, wanted in (({}, 30, "listed"), ({}, 29, "unclear"), ({"ready": False}, 30, "unclear"), ({"again": 2}, 30, "listed"), ({"again": 11}, 30, "unclear"), ({"missing": 2, "unmarked": 1}, 30, "not listed"), ({"missing": 2}, 30, "shown as missing")):
+    place = {"setup": "frame", "ready": True, "told": None, "missing": 0, "unmarked": 0, "longest": 0, "late": 0, "first look": 0, "lost": {"seen": 0, "shown": 0, "unsure": 0}, "words": {"fits": 30}, "unanswered": 0, "again": 0}
+    for last, count, wanted in (({}, 30, "listed"), ({}, 29, "unclear"), ({"ready": False}, 30, "unclear"), ({"again": 2}, 30, "listed"), ({"again": 11}, 30, "unclear"), ({"missing": 2, "unmarked": 1}, 30, "not listed"), ({"missing": 2}, 30, "shown as missing"),
+                               ({"words": {"fits": 30, "other words": 1}, "missing": 2}, 30, "other words"), ({"lost": {"seen": 1, "shown": 0, "unsure": 0}, "missing": 1, "unmarked": 1}, 30, "missing again"), ({"lost": {"seen": 0, "shown": 1, "unsure": 1}}, 30, "listed")):
         same(judged_places([place] * (count - 1) + [{**place, **last}])["frame"]["result"], wanted)
     broken = compared([(1.0 + n / 10, 1.05 + n / 10, True, []) for n in range(20)], {1001: [n / 10 for n in range(60)]}, 1)
     same((len(broken[1]), broken[2]), (20, 0))
@@ -729,6 +771,15 @@ def check():
     for pings, wanted in (([0.9, 1.1, 1.3], (["missing", "all"], 2)), ([1.1, 1.3], (["unknown", "all"], 1)), ([], (["unknown", "unknown"], 0))):
         found = compared(looks, {1001: [0.9, 1.1, 1.3], 1002: pings}, 1)
         same(([row[2] for row in found[0]], found[2]), wanted)
+    away = [(1.0, 1.05, False, [[where(1001), False], [where(1002), False]]), (1.2, 1.25, False, [[where(1001), False]]), (1.4, 1.45, True, [])]
+    steady = [0.9, 1.1, 1.3, 1.5]
+    for rows, pings, known, wanted in ((away, steady, (), {"seen": 1, "shown": 2, "unsure": 0}), (away, [0.9], (), {"seen": 0, "shown": 2, "unsure": 1}), (looks, steady, (), {"seen": 0, "shown": 0, "unsure": 0}), (looks, steady, (1002,), {"seen": 1, "shown": 0, "unsure": 0})):
+        same(compared(rows, {1001: steady, 1002: pings}, 1, known)[3], wanted)
+    for rows, number, drawn, wanted in ((looks, 1002, 0.9, (350, 100)), (looks, 1001, 0.9, (0, 100)), (looks, 1003, 0.9, (99_999, 100)), (looks, 1002, None, (0, 0)), (looks, 1001, 1.1, (0, 0)), (looks, 1002, 1.9, (0, 0))):
+        same(listing(rows, number, drawn), wanted)
+    for one, wanted in ((new, "fits"), (bad, "other words"), (one_page(1002, [1001, 1002]), "other words"), (one_page(1002, []), "no words"), (one_page(1001, [1002], again=1002), "moving"), (one_page(1001, [1003], again=1002), "other words"),
+                        ({**new, "address": None, "again": None}, "no address"), ({**new, "address": "x://y", "again": "x://y"}, "other words"), ({**new, "address": "devtools://x", "again": "devtools://x"}, "inside the tools"), ({**bad, "cut": True}, "other words")):
+        same(fitting(one), wanted)
 
     def opening(kind, *names, asked=False, **more):
         return {"language": "en", "asked": asked, "kind": kind, "came": True, "speaks": True, "rows": [{"title": name} for name in names], **more}
@@ -744,7 +795,7 @@ def check():
     same(judged_kinds([plain, marked])["en before private window / new window"]["result"], "unclear")
     same(judged_kinds(([plain, marked] + after) * 6)["en after private window / new window"]["result"], "changed by asking")
     same(judged_kinds([plain, marked] * 6 + swapped([plain, marked] * 6))["en before swapped / new window"]["result"], "nothing")
-    for item, told, wanted in (("New Window with Tor", {}, True), ("New Window with Tor", {"pressed": "New Window with Tor"}, True), ("New Window with Tor", {"pressed": "New Window"}, False), ("New Window", {}, False), (None, {}, False), ("New Window with Tor", {"error": "x"}, True), ("New Window with Tor", "not running", False)):
+    for item, told, wanted in (("New Window with Tor", {}, True), ("New Window with Tor", {"pressed": "New Window with Tor"}, True), ("New Window with Tor", {"pressed": "New Window"}, False), ("New Window", {}, False), (None, {}, False), ("New Window with Tor", {"error": "x"}, True), ("New Window with Tor", "not running", False), ("Torを使う新しいウィンドウ", {}, True), ("New Window (Tor)", {}, True), ("Tormenta", {}, False), ("Editor", {}, False)):
         same(named_tor(item, told), wanted)
     made = page(1001, {"inside": 1002, "wait": 5, "counts": True})
     same("Heading 1001" in made and "/p/1002/00" in made, True)
