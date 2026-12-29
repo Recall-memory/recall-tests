@@ -15,7 +15,7 @@ jobs:
       max-parallel: 4
       matrix:
         mac: [macos-26]
-        kind: [edge, brave, brave-no-update, brave-keychain]
+        kind: [edge, brave-no-update]
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 20
     steps:

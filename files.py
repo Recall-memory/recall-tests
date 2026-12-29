@@ -14,6 +14,7 @@ OWN = [HOME / "Library" / name for name in ("Application Support", "LaunchAgents
 MAKERS = {"edge": re.compile(r"microsoft|(?<!knowl)edge|chromium|omaha", re.I), "brave": re.compile(r"brave|sparkle|chromium|omaha", re.I)}
 NEAR = {"edge": re.compile(r"(?<!knowl)edge", re.I), "brave": re.compile(r"brave", re.I)}
 INSTALLED = {"edge": pathlib.Path("/Applications/Microsoft Edge.app"), "brave": pathlib.Path("/Applications/Brave Browser.app")}
+SIDE = {"edge": [], "brave": [HOME / "Library/Application Support/Google"]}
 STRICT = ("/Applications", "/Library/LaunchAgents", "/Library/LaunchDaemons", "/Library/PrivilegedHelperTools", "/Users/Shared")
 NOISE = re.compile(r"/com\.apple\.|/DiagnosticReports|/Library/Logs/|\.DS_Store")
 ASKING = re.compile(r"SecurityAgent|coreauth|UserNotificationCenter|universalAccessAuthWarn|CoreServicesUIAgent|Installer", re.I)
@@ -262,6 +263,30 @@ def apps(tools, bundle, other=None, name=OTHER):
     return found if found["account"] == (other or os.getuid()) else None
 
 
+def pictures_of(accounts):
+    found = set()
+    for name in accounts:
+        words = run("/usr/bin/dscl", ".", "-read", f"/Users/{name}", "GeneratedUID", words=False)[1]
+        number = re.fullmatch(r"GeneratedUID: ([0-9A-F]{8}(?:-[0-9A-F]{4}){3}-[0-9A-F]{12})", words)
+        if number:
+            found.add(f"/Library/Caches/Desktop Pictures/{number[1]}")
+    return found
+
+
+def without(new, ours):
+    return {**new, **{key: [path for path in new[key] if path not in ours] for key in ("mac", "mac that counts", "newly closed")}}
+
+
+def side(browser, new):
+    found = {}
+    for path in SIDE[browser]:
+        if str(path) in new["others"]:
+            inside = [os.path.join(at, name) for at, folders, files in os.walk(path) for name in folders + files]
+            files = [one for one in inside if not os.path.isdir(one) or os.path.islink(one)]
+            found[str(path)] = {"inside": sorted(inside)[:40], "only empty folders": not files}
+    return found
+
+
 def installed_before(browser):
     app = INSTALLED[browser]
     if not os.path.lexists(app):
@@ -394,7 +419,9 @@ def main(kind, tools):
     in_new = sorted({path for found in (fresh_account or {}).values() for path in (found if isinstance(found, list) else [found]) if isinstance(path, str) and (path.startswith(str(folder) + "/") or near.search(path))})
     say("NEW ACCOUNT", known=fresh_account, older_account_noticed_the_later_app=noticed)
     shutil.rmtree(later)
-    places = new["maker"]
+    beside = side(browser, new)
+    say("BESIDE", found=beside)
+    places = new["maker"] + [path for path, how in beside.items() if how["only empty folders"]]
     for path in new["new agents"]:
         say("SERVICE", path=path, ended=run("/bin/launchctl", "bootout", f"gui/{os.getuid()}", path)[0])
     still = end(folder, places)
@@ -402,12 +429,15 @@ def main(kind, tools):
     say("REMOVED", results=results, still_running=still)
     time.sleep(AFTER)
     last, late, (agents_late, whole_late) = fresh(before, listed(), maker), keychain(), services()
+    pictures = pictures_of((OTHER, THIRD))
+    made_by_us = sorted(pictures & {*last["mac"], *last["newly closed"]})
+    last = without(last, pictures)
     mine_late, theirs_late = apps(tools, bundle), number and apps(tools, bundle, number)
     watching = look.thread.is_alive() and time.time() - look.good < 60
     look.ends.set()
     look.thread.join(30)
     say("WINDOWS", before=sorted(windows), owners=look.owners, failed_in_a_row=look.failed)
-    say("AFTER", **last, services=sorted((agents_late or set()) - (agents or set())), own_known=mine_late, other_known=theirs_late, keychain=more_of(late or [], chain or []))
+    say("AFTER", **last, pictures_of_the_accounts_made_here=made_by_us, services=sorted((agents_late or set()) - (agents or set())), own_known=mine_late, other_known=theirs_late, keychain=more_of(late or [], chain or []))
     complete["lists of services"] = None not in (agents, whole, agents_now, whole_now, agents_late, whole_late)
     complete["keychain list"] = None not in (chain, now, late)
     complete["windows watched"] = watching and look.failed < 3 and any(maker.search(name) for name in look.owners)
@@ -423,7 +453,7 @@ def main(kind, tools):
              "known in a new account": in_new, "known in the other account": elsewhere(theirs_now, theirs, folder, maker) + elsewhere(theirs_late, theirs, folder, maker), "default changed": any(mine and one and mine["default"] != one["default"] for one in (mine_now, mine_late)),
              "left": last["maker"] + service(agents_late, agents) + [path for path in results if os.path.lexists(path)], "something is gone": last["gone"], "still running": running or still, "complete": complete}
     say("RESULT", browser=kind, installed_before=had or "none", **verdict(facts), complete=complete, facts={name: found for name, found in facts.items() if name != "complete" and found},
-        new_in_own_account=new["maker"], others_new_at_the_end=last["others"], removal="complete" if not facts["left"] and not facts["still running"] and not facts["something is gone"] else "not complete", own_still_knows=elsewhere(mine_late, mine, folder, maker))
+        new_in_own_account=new["maker"] + list(beside), others_new_at_the_end=last["others"], removal="complete" if not facts["left"] and not facts["still running"] and not facts["something is gone"] else "not complete", own_still_knows=elsewhere(mine_late, mine, folder, maker))
 
 
 def too_long(*_):
@@ -446,6 +476,7 @@ def check():
     new = {"mac": {"/L/x", "/L/x/Edge", "/Library/Caches/com.apple.x", "/Library/LaunchAgents/com.apple.x"}, "own": {"/o/Library/LaunchAgents", "/o/Library/LaunchAgents/com.microsoft.x.plist", "/c/Edge", "/o/Knowledge"}, "closed": {"/c", "/z"}}
     same(fresh(old, new, maker), {"mac": ["/L/x/Edge", "/Library/Caches/com.apple.x", "/Library/LaunchAgents/com.apple.x"], "own": ["/o/Knowledge", "/o/Library/LaunchAgents"], "maker": ["/o/Library/LaunchAgents/com.microsoft.x.plist"],
                                   "new agents": ["/o/Library/LaunchAgents/com.microsoft.x.plist"], "others": ["/o/Knowledge", "/o/Library/LaunchAgents"], "gone": ["/o/y"], "newly closed": ["/z"], "mac that counts": ["/L/x/Edge", "/Library/LaunchAgents/com.apple.x"]})
+    same(without({"mac": ["/a", "/b"], "mac that counts": ["/b"], "newly closed": ["/b"], "own": ["/b"]}, {"/b"}), {"mac": ["/a"], "mac that counts": [], "newly closed": [], "own": ["/b"]})
     same([bool(maker.search(name)) for name in ("Knowledge", "com.apple.knowledge-agent", "EdgeUpdater", "Microsoft")], [False, False, True, True])
     same(asking({"SecurityAgent": 5, "Dock": 1, "Installer": 1}, {"Installer"}), ["SecurityAgent"])
     known = {"web": ["/a"], "x": [], "default": "/a", "account": 5}

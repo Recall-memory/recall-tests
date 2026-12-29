@@ -18,7 +18,7 @@ jobs:
         kind: [edge, edge-keychain, brave, brave-no-update, brave-keychain]
         include:
           - {kind: edge, first: 900, second: 120}
-          - {kind: brave, first: 900, second: 120}
+          - {kind: brave-no-update, first: 900, second: 120}
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 50
     steps:
